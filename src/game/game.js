@@ -1,0 +1,781 @@
+// Game orchestration: boot, loop, menus, HUD, shop, scoring, zombie callbacks,
+// flashlight, environmental storytelling and Playwright test hooks.
+import * as THREE from 'three';
+import { settings, saveSettings, quality, pixelRatio } from '../core/settings.js';
+import { Input } from '../core/input.js';
+import { Pipeline } from '../render/pipeline.js';
+import { PlanarReflection } from '../render/reflection.js';
+import { World } from '../world/world.js';
+import { ZombieManager } from '../zombies/manager.js';
+import { FlowField } from './nav.js';
+import { Player } from '../player/player.js';
+import { WeaponSystem, WEAPONS, WEAPON_ORDER } from '../weapons/weapons.js';
+import { Effects, DECAL } from '../fx/effects.js';
+import { Audio } from '../audio/audio.js';
+import { WaveDirector, STANDARD_WAVES } from './waves.js';
+import { rng } from '../world/props.js';
+import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, progress, loadProgress, saveProgress, levelFromXp, levelOf, computeMods } from './perks.js';
+
+const $ = (id) => document.getElementById(id);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _fr = new THREE.Frustum(), _pm = new THREE.Matrix4();
+
+export class Game {
+  constructor() {
+    this.canvas = $('view');
+    this.q = quality();
+    this.input = new Input(this.canvas);
+    this.audio = new Audio();
+    this.state = 'loading';
+    this.time = 0; this.last = performance.now();
+    this.fpsAcc = 0; this.fpsN = 0; this.fps = 0;
+    this.hudCache = {};
+  }
+
+  async load() {
+    const fill = $('load-fill'), label = $('load-label');
+    const prog = (p, l) => { fill.style.width = (p * 100).toFixed(1) + '%'; if (l) label.textContent = l; };
+    this.pipeline = new Pipeline(this.canvas);
+    this.pipeline.configure(this.q, pixelRatio());
+    this.pipeline.params.bright = settings.brightness;
+    this.camera = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.05, 160);
+    this.world = new World(this.pipeline, this.q);
+    const t0 = performance.now();
+    await this.world.build((p, l) => prog(p * 0.78, l));
+    this.level = this.world.level;
+    this.scene = this.world.scene;
+    this.refl = new PlanarReflection(); this.refl.hide = this.world.floorMeshes;
+    this.zombies = new ZombieManager(this.scene, this.q);
+    await this.zombies.build((p, l) => prog(0.78 + p * 0.12, l));
+    prog(0.91, 'Synthesizing audio');
+    await new Promise((r) => setTimeout(r, 0));
+    this.audio.synthesize();
+    this.audio.level = this.level;
+    prog(0.95, 'Arming');
+    this.flow = new FlowField(this.level);
+    this.player = new Player(this.level, this.camera);
+    this.fx = new Effects(this.scene, this.world.texgen, this.world.mats, this.q, this.level);
+    this.fx.onSound = (n, p, o = {}) => this.audio.play(n, p, { vol: (o.vol ?? 1) * 0.5, ref: 1 });
+    this.weapons = new WeaponSystem({ scene: this.scene, camera: this.camera, texgen: this.world.texgen, level: this.level, zombies: this.zombies, fx: this.fx, audio: this.audio, player: this.player,
+      hooks: { onNoGrenade: () => this.message('', 'NO GRENADES — BUY AT THE TERMINAL', 1.5), onHit: (l) => this._onHits(l), onShot: (p) => this._onShot(p), onExplosion: (p, d) => this._onExplosion(p, d) } });
+    this._flashlight();
+    this.waves = new WaveDirector(this);
+    this._storytelling();
+    this.player.onDamage = (a, from) => this._onPlayerDamage(a, from);
+    this.player.onSecondWind = () => { this.message('SECOND WIND', '', 1.5); this.audio.play('heartbeat', null, { vol: 0.9 }); };
+    loadProgress(); this.applyMods();
+    // warm up shaders: render one frame with everything visible
+    this.player.reset(); this.player.applyCamera(0);
+    this._spawnDecor();
+    this._render(0.016);
+    console.log('game loaded in', ((performance.now() - t0) / 1000).toFixed(1), 's');
+    prog(1, 'Ready');
+    this._wireUI();
+    this._buildShop();
+    this._wireClasses();
+    this.state = 'menu';
+    $('loading').classList.add('hidden');
+    $('menu-buttons').classList.remove('hidden');
+    addEventListener('resize', () => this._resize());
+    this._resize();
+    requestAnimationFrame(() => this._frame());
+  }
+
+  // ===================================================================== setup
+  _flashlight() {
+    const L = this.flash = new THREE.SpotLight(0xfff1dc, 0, 38, 0.44, 0.5, 2);
+    L.castShadow = true;
+    L.shadow.mapSize.set(this.q.flashShadow, this.q.flashShadow);
+    L.shadow.camera.near = 0.15; L.shadow.camera.far = 38; L.shadow.bias = -0.0004; L.shadow.normalBias = 0.02; L.shadow.radius = 2;
+    L.layers.enableAll();
+    this.scene.add(L); this.scene.add(L.target);
+    this.flashOn = true; this.flashI = 0; this.flashDir = new THREE.Vector3(0, 0, -1);
+  }
+
+  _spawnDecor() {
+    // environmental corpses with blood pools
+    const R = rng(77);
+    const spots = [[7.5, 18.5, 'walker'], [21.5, 6.5, 'walker'], [37, 12.5, 'walker'], [52.5, 20.5, 'walker'], [10.5, 27.8, 'walker'], [40.5, 28.2, 'walker'],
+      [22.5, 33.5, 'walker'], [36.5, 47.5, 'walker'], [63.5, 40.5, 'walker'], [8.5, 46.5, 'crawler'], [25.5, 49.5, 'walker'], [50.5, 35.5, 'walker']];
+    this.decorCorpses = [];
+    for (const [x, z, t] of spots) {
+      if (!this.level.walkable(Math.floor(x), Math.floor(z))) continue;
+      const c = this.zombies.corpse(t, x, z, R() * 6.28, R() < 0.5 ? 'back' : 'forward');
+      this.decorCorpses.push(c);
+      this.fx.decals.add(new THREE.Vector3(x + (R() - 0.5) * 0.5, 0, z + (R() - 0.5) * 0.5), new THREE.Vector3(0, 1, 0), DECAL.pool, 1.6 + R() * 1.4, { static: true, age: 0.75 });
+    }
+  }
+
+  _storytelling() {
+    const R = rng(4242), L = this.level, list = [];
+    const up = new THREE.Vector3(0, 1, 0);
+    // floor: dirt, oil, water, old blood trails
+    for (let i = 0; i < 260; i++) {
+      const x = 1 + R() * 70, z = 1 + R() * 54;
+      if (!L.walkable(Math.floor(x), Math.floor(z))) continue;
+      const zd = L.zoneData(x, z); const name = zd?.key || '';
+      const r = R();
+      let c = DECAL.dirt, s = 1 + R() * 2.5, age = 0.8;
+      if (r < 0.22) { c = DECAL.oil; s = 0.8 + R() * 1.8; if (!/bay|storage|generator|pump/.test(name)) c = DECAL.dirt; }
+      else if (r < 0.34) { c = DECAL.water; s = 1 + R() * 2; }
+      else if (r < 0.5) { c = (R() * 4) | 0; s = 0.4 + R() * 0.9; age = 0.7 + R() * 0.3; }
+      else if (r < 0.56) { c = DECAL.smear; s = 1.2 + R(); age = 0.8; }
+      list.push({ p: new THREE.Vector3(x, 0, z), n: up, c, s, age });
+    }
+    // drag trails: chains of smears
+    for (let k = 0; k < 9; k++) {
+      let x = 2 + R() * 68, z = 2 + R() * 52; let a = R() * 6.28;
+      for (let i = 0; i < 9; i++) {
+        if (!L.walkable(Math.floor(x), Math.floor(z))) break;
+        list.push({ p: new THREE.Vector3(x, 0, z), n: up, c: DECAL.smear, s: 1.0, sx: 0.7, sy: 1.4, roll: -a + Math.PI / 2, age: 0.85 });
+        x += Math.cos(a) * 0.9; z += Math.sin(a) * 0.9; a += (R() - 0.5) * 0.4;
+      }
+    }
+    // walls: old splatter and scorch, by casting from random points
+    for (let i = 0; i < 160; i++) {
+      const o = new THREE.Vector3(1 + R() * 70, 0.3 + R() * 1.8, 1 + R() * 54);
+      if (!L.walkable(Math.floor(o.x), Math.floor(o.z))) continue;
+      const a = R() * 6.28, d = new THREE.Vector3(Math.cos(a), (R() - 0.5) * 0.3, Math.sin(a));
+      const h = L.raycast(o, d, 6);
+      if (!h || Math.abs(h.normal.y) > 0.5) continue;
+      const p = o.clone().addScaledVector(d, h.t);
+      const r = R();
+      const c = r < 0.62 ? (R() * 4) | 0 : r < 0.75 ? DECAL.smear : r < 0.86 ? DECAL.scorch : DECAL.holeConcrete;
+      list.push({ p, n: h.normal, c, s: c === DECAL.holeConcrete ? 0.1 : 0.4 + R() * 0.9, age: 0.8 + R() * 0.2 });
+      if (c === DECAL.holeConcrete) for (let j = 0; j < 6; j++) list.push({ p: p.clone().add(new THREE.Vector3((R() - 0.5) * 0.6, (R() - 0.5) * 0.5, (R() - 0.5) * 0.6).projectOnPlane(h.normal)), n: h.normal, c, s: 0.08 + R() * 0.04 });
+    }
+    this.fx.dressDecals(list);
+  }
+
+  // ===================================================================== UI
+  _wireUI() {
+    const show = (id, on) => $(id).classList.toggle('hidden', !on);
+    this.show = show;
+    $('btn-play').onclick = () => {
+      const mode = document.querySelector('input[name=mode]:checked')?.value || 'standard';
+      this.startRun(mode);
+    };
+    $('btn-resume').onclick = () => this.resume();
+    $('btn-quit').onclick = () => this.toMenu();
+    $('btn-retry').onclick = () => this.startRun(this.waves.mode);
+    $('btn-menu').onclick = () => this.toMenu();
+    const openSettings = (from) => { this.settingsFrom = from; show(from, false); show('settings', true); this._syncSettings(); };
+    $('btn-settings').onclick = () => openSettings('menu');
+    $('btn-settings2').onclick = () => openSettings('pause');
+    $('btn-set-back').onclick = () => {
+      show('settings', false); show(this.settingsFrom, true); saveSettings();
+      if (settings.quality !== this.q.name) { location.reload(); }
+    };
+    const bind = (id, key, fmt, apply) => {
+      const el = $(id);
+      el.oninput = () => { settings[key] = el.type === 'checkbox' ? el.checked : (el.tagName === 'SELECT' ? el.value : parseFloat(el.value)); if (fmt) $(fmt).textContent = el.type === 'range' ? (+el.value).toFixed(key === 'fov' ? 0 : 2) : ''; apply && apply(); };
+    };
+    bind('set-quality', 'quality');
+    bind('set-res', 'resolution', null, () => { this.pipeline.configure(this.q, pixelRatio()); this._resize(); });
+    bind('set-fov', 'fov', 'fov-val');
+    bind('set-sens', 'sensitivity', 'sens-val');
+    bind('set-vol', 'volume', 'vol-val', () => this.audio.setVolume(settings.volume));
+    bind('set-bri', 'brightness', 'bri-val', () => { this.pipeline.params.bright = settings.brightness; });
+    bind('set-fps', 'showFps');
+    this.input.onLockChange = (locked) => {
+      if (!locked && this.state === 'playing' && !this.testMode && !this.shopOpen) this.pause();
+    };
+    this.canvas.addEventListener('click', () => { if (this.state === 'playing' && !this.input.locked && !this.shopOpen) this.input.lock(); });
+    addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && this.shopOpen) { this.closeShop(); }
+      if (e.code === 'F3') { this.showStats = !this.showStats; e.preventDefault(); }
+    });
+  }
+
+  _syncSettings() {
+    $('set-quality').value = settings.quality; $('set-res').value = settings.resolution;
+    $('set-fov').value = settings.fov; $('fov-val').textContent = settings.fov;
+    $('set-sens').value = settings.sensitivity; $('sens-val').textContent = (+settings.sensitivity).toFixed(2);
+    $('set-vol').value = settings.volume; $('vol-val').textContent = (+settings.volume).toFixed(2);
+    $('set-bri').value = settings.brightness; $('bri-val').textContent = (+settings.brightness).toFixed(2);
+    $('set-fps').checked = settings.showFps;
+  }
+
+  _resize() {
+    this.pipeline.resize();
+    this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
+  }
+
+  startRun(mode) {
+    this.audio.init(settings.volume);
+    this.zombies.clear();
+    this._spawnDecor();
+    this.applyMods();
+    this.player.reset();
+    this.weapons.reset();
+    const M = this.mods;
+    this.player.hp = this.player.maxHp = M.maxHp; this.player.armor = Math.min(M.maxArmor, Math.max(M.startArmor, M.waveArmor));
+    for (const w of M.extraStart) this.weapons.give(w, false);
+    if (M.extraStart.length) { this.weapons.models.pistol.groups.body.visible = false; this.weapons.cur = M.extraStart[0]; this.weapons.models[this.weapons.cur].groups.body.visible = true; this.weapons.state = 'draw'; this.weapons.t = 0; }
+    this.resupplyT = 0; this.slowT = 0; this.focusCd = 0;
+    this.waves.reset(mode);
+    this.stats = { kills: 0, heads: 0, score: 0, cash: 350, shots: 0, hits: 0, time: 0, dmgTaken: 0, bossKilled: false };
+    this.killStreak = 0;
+    $('wave-max').textContent = mode === 'endless' ? '∞' : STANDARD_WAVES;
+    for (const id of ['menu', 'pause', 'gameover', 'settings', 'shop']) this.show(id, false);
+    this.show('hud', true);
+    this.state = 'playing'; this.deadT = 0;
+    this.pipeline.resetAdaptation();
+    this.message('SECTOR 9', 'CONTAINMENT FAILURE — SURVIVE', 4);
+    if (!this.testMode) this.input.lock();
+  }
+
+  pause() {
+    if (this.state !== 'playing') return;
+    this.state = 'paused'; this.show('pause', true); this.audio.suspend(true);
+  }
+  resume() {
+    this.show('pause', false); this.state = 'playing'; this.audio.suspend(false);
+    if (!this.testMode) this.input.lock();
+  }
+  toMenu() {
+    this.state = 'menu'; this.zombies.clear();
+    for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings']) this.show(id, false);
+    this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
+  }
+
+  message(title, sub = '', dur = 3, red = false) {
+    $('cm-title').textContent = title; $('cm-title').classList.toggle('red', red); $('cm-sub').textContent = sub;
+    $('center-msg').classList.add('show');
+    clearTimeout(this._msgT); this._msgT = setTimeout(() => $('center-msg').classList.remove('show'), dur * 1000);
+  }
+
+  // ------------------------------------------------------------------ classes
+  applyMods() {
+    this.mods = computeMods(progress.selected);
+    this.weapons.setMods(this.mods);
+    const P = this.player;
+    P.mods = this.mods; P.maxHp = this.mods.maxHp; P.hp = Math.min(P.hp, P.maxHp); P.armor = Math.min(P.armor, this.mods.maxArmor);
+    this.weapons.grenadesN = Math.min(this.weapons.grenadesN, this.mods.maxNades);
+    this.hudCache = {};
+    const C = CLASSES[progress.selected];
+    $('menu-class').textContent = `${C.name} · LV ${this.mods.level}`;
+  }
+
+  addXp(id, amount) {
+    if (!CLASSES[id] || !(amount > 0) || this.state !== 'playing') return;
+    const before = levelOf(id);
+    progress.xp[id] = (progress.xp[id] || 0) + amount;
+    const after = levelOf(id);
+    if (after > before) {
+      const C = CLASSES[id];
+      const tier = TIERS.includes(after);
+      this.message(`${C.name} LEVEL ${after}`, tier ? 'NEW TALENT UNLOCKED — CHOOSE IT AT THE SUPPLY TERMINAL' : 'CLASS BONUSES INCREASED', 3);
+      this.audio.play('levelup', null, { vol: 0.35, verb: 0.8, rateVar: 0 });
+      if (id === progress.selected) this.applyMods();
+      saveProgress();
+    }
+  }
+
+  _wireClasses() {
+    $('btn-class').onclick = () => this.openClasses('menu');
+    $('btn-shop-class').onclick = () => this.openClasses('shop');
+    $('btn-cls-back').onclick = () => {
+      saveProgress(); this.applyMods();
+      this.show('classes', false); this.show(this.classFrom, true);
+      if (this.classFrom === 'shop') this._renderShop();
+    };
+    $('cls-list').addEventListener('click', (e) => {
+      const c = e.target.closest('.cls-card'); if (!c) return;
+      progress.selected = c.dataset.id; this._renderClasses();
+    });
+    $('cls-detail').addEventListener('click', (e) => {
+      const t = e.target.closest('.tal'); if (!t || t.classList.contains('locked')) return;
+      progress.talents[progress.selected][+t.dataset.tier] = +t.dataset.pick; this._renderClasses();
+    });
+  }
+
+  openClasses(from) {
+    if (from === 'shop' && this.waves.phase !== 'prep') return;
+    this.classFrom = from; this.show(from, false); this.show('classes', true); this._renderClasses();
+  }
+
+  _renderClasses() {
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    $('cls-list').innerHTML = CLASS_ORDER.map((id) => {
+      const C = CLASSES[id], L = levelFromXp(progress.xp[id] || 0);
+      const frac = L.need ? L.into / L.need : 1;
+      return `<div class="cls-card ${id === progress.selected ? 'sel' : ''}" data-id="${id}" style="--c:${C.color}"><svg viewBox="0 0 24 24"><path d="${C.icon}"/></svg><div class="cls-name">${C.name}</div><div class="cls-lvl">LV ${L.level}</div><div class="cls-role">${C.role}</div><div class="cls-xp"><i style="width:${(frac * 100).toFixed(1)}%"></i></div></div>`;
+    }).join('');
+    const id = progress.selected, C = CLASSES[id], L = levelFromXp(progress.xp[id] || 0), sel = progress.talents[id];
+    const lines = C.describe(C.passive(L.level));
+    const start = C.start.length ? `Starts with: ${C.start.map((w) => WEAPONS[w].name).join(', ')}` : 'Starts with: extra grenades';
+    const disc = C.weapons.filter((w) => WEAPONS[w]).length ? `<div class="note">${Math.min(45, L.level * 3)}% discount on class weapons</div>` : '';
+    $('cls-detail').style.setProperty('--c', C.color);
+    $('cls-detail').innerHTML = `<div class="cls-pass"><h3>LEVEL ${L.level} BONUSES</h3>${lines.map((l) => `<div>${esc(l)}</div>`).join('')}<div class="note">${esc(start)}</div>${disc}${C.xpNote ? `<div class="note">${esc(C.xpNote)}</div>` : ''}<div class="note">${L.need ? `${Math.floor(L.into)} / ${L.need} XP to level ${L.level + 1}` : 'MAX LEVEL'}</div></div>
+      <div class="cls-tal"><h3>TALENTS — ONE PER TIER</h3>${C.talents.map((pair, i) => `<div class="tier"><div class="tl">LV ${TIERS[i]}</div>${pair.map((t, j) => `<div class="tal ${L.level < TIERS[i] ? 'locked' : sel[i] === j ? 'on' : ''}" data-tier="${i}" data-pick="${j}"><b>${esc(t.name)}</b>${esc(t.desc)}</div>`).join('')}</div>`).join('')}</div>`;
+  }
+
+  // ------------------------------------------------------------------ shop
+  _shopItems() {
+    const W = this.weapons, S = this.stats, P = this.player;
+    const items = [];
+    for (const k of WEAPON_ORDER) {
+      const d = WEAPONS[k];
+      const price = Math.round(d.price * (1 - (this.mods.discount[k] || 0)));
+      if (!W.owned[k]) items.push({ id: 'w_' + k, name: d.name, price, desc: d.desc + (this.mods.discount[k] ? ` (${Math.round(this.mods.discount[k] * 100)}% class discount)` : ''), can: S.cash >= price, buy: () => { W.give(k); } });
+    }
+    for (const k of WEAPON_ORDER) {
+      if (!W.owned[k]) continue;
+      const d = W.defs[k], a = W.ammo[k];
+      const missing = d.maxReserve - a.res;
+      const mags = Math.ceil(missing / d.mag);
+      const price = Math.max(0, mags * d.ammoPrice);
+      items.push({ id: 'a_' + k, name: d.name.split(' ').slice(1).join(' ') + ' AMMO', price, desc: missing > 0 ? `Fill reserve (+${missing} rounds)` : 'Reserve full', can: missing > 0 && S.cash >= price, owned: true,
+        buy: () => { a.res = d.maxReserve; } });
+    }
+    const armorMissing = this.mods.maxArmor - Math.round(P.armor);
+    items.push({ id: 'armor', name: 'COMBAT VEST', price: armorMissing * 3, desc: `Absorbs 60% of incoming damage. Repair +${armorMissing}`, can: armorMissing > 0 && S.cash >= armorMissing * 3, buy: () => { P.armor = this.mods.maxArmor; } });
+    const hpMissing = Math.round(P.maxHp - P.hp);
+    items.push({ id: 'heal', name: 'FIELD TRAUMA KIT', price: Math.ceil(hpMissing * 1.5), desc: `Restore ${hpMissing} health`, can: hpMissing > 0 && S.cash >= Math.ceil(hpMissing * 1.5), buy: () => { P.hp = P.maxHp; } });
+    items.push({ id: 'nade', name: 'FRAG GRENADE', price: 60, desc: `Fragmentation grenade (${W.grenadesN}/${this.mods.maxNades})`, can: W.grenadesN < this.mods.maxNades && S.cash >= 60, buy: () => { W.grenadesN++; } });
+    return items;
+  }
+
+  _buildShop() {
+    $('shop-list').addEventListener('click', (e) => {
+      const el = e.target.closest('.shop-item'); if (!el) return;
+      const it = this._shopItems().find((i) => i.id === el.dataset.id);
+      if (!it || !it.can) return;
+      this.stats.cash -= it.price; it.buy(); this.audio.play('buy', null, { vol: 0.6 });
+      this._renderShop();
+    });
+  }
+
+  _renderShop() {
+    $('shop-cash').textContent = this.stats.cash;
+    $('shop-list').innerHTML = this._shopItems().map((i) => `<div class="shop-item ${i.can ? '' : 'disabled'} ${i.owned ? 'owned' : ''}" data-id="${i.id}"><div class="si-name">${i.name}</div><div class="si-price">${i.price}</div><div class="si-desc">${i.desc}</div></div>`).join('');
+  }
+
+  openShop() {
+    if (this.waves.phase !== 'prep' || this.shopOpen) return;
+    this.shopOpen = true; this._renderShop(); this.show('shop', true); this.input.unlock();
+  }
+  closeShop() {
+    if (!this.shopOpen) return;
+    this.shopOpen = false; this.show('shop', false);
+    if (this.state === 'playing' && !this.testMode) this.input.lock();
+  }
+
+  // ===================================================================== callbacks
+  spawnZombie(type, x, z, mods) {
+    const P = this.player.pos;
+    const yaw = Math.atan2(P.x - x, P.z - z);
+    const zb = this.zombies.spawn(type, x, z, { yaw, ...mods, riseDur: Math.random() < 0.45 ? rnd(1.4, 2.2) : 0.01 });
+    zb.groanT = rnd(0.5, 4); zb.stepAcc = 0; zb.prevX = x; zb.prevZ = z;
+    if (type === 'boss') {
+      this.boss = zb;
+      this.message('SUBJECT ZERO', 'THE PATRIARCH OF SECTOR 9 HAS AWAKENED', 4, true);
+      this.audio.play('roar', { x, y: 2, z }, { vol: 1.5, ref: 8, occlude: false });
+    }
+    return zb;
+  }
+
+  onWaveStart(w, boss, intro) {
+    this.message(boss ? 'FINAL WAVE' : `WAVE ${w}`, intro || (boss ? 'ELIMINATE SUBJECT ZERO' : 'HOSTILES INBOUND'), 3.5, boss);
+    this.audio.play('alarm', null, { vol: 0.12, verb: 1.2, rateVar: 0 });
+    const P = this.player; P.secondWindUsed = false;
+    if (this.mods.waveArmor) P.armor = Math.max(P.armor, Math.min(this.mods.maxArmor, this.mods.waveArmor));
+    this.closeShop();
+    if (!$('classes').classList.contains('hidden') && this.classFrom === 'shop') { saveProgress(); this.applyMods(); this.show('classes', false); if (!this.testMode) this.input.lock(); }
+  }
+
+  onWaveCleared(w) {
+    const bonus = 100 + w * 40;
+    this.stats.cash += bonus; this.stats.score += w * 100;
+    this.message('WAVE CLEARED', `+${bonus} CREDITS  ·  PRESS B FOR SUPPLY TERMINAL`, 4);
+    this.weapons.grenadesN = Math.min(this.mods.maxNades, this.weapons.grenadesN + 1);
+    saveProgress();
+  }
+
+  onVictory() {
+    this.stats.bossKilled = true;
+    setTimeout(() => this._endScreen(true), 3500);
+    this.message('FACILITY SECURED', 'SUBJECT ZERO TERMINATED', 4);
+  }
+
+  _onShot() { this.stats.shots++; }
+
+  _onHits(list) {
+    let kill = false, head = false;
+    for (const h of list) {
+      const z = h.zombie;
+      this.stats.hits++;
+      if (h.head) head = true;
+      if (z.def.boss && !z.dead) this._bossBar(z);
+      const xpDmg = Math.min(h.dmg, z.maxHp) * 0.15 + (h.killed ? z.def.score * 3 : 0);
+      const cls = WEAPON_CLASS[h.weapon];
+      if (cls) this.addXp(cls, xpDmg);
+      if (this.mods.id === 'surgeon' && cls !== 'surgeon') this.addXp('surgeon', xpDmg * 0.5);
+      if (!h.killed) {
+        if (Math.random() < 0.35) this.audio.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', z.pos.clone().setY(1.5), { vol: 0.6, rate: z.type === 'screamer' ? 1.4 : 1 });
+        continue;
+      }
+      kill = true;
+      this._kill(h);
+    }
+    const hm = $('hitmarker');
+    hm.className = kill ? 'kill' : head ? 'head' : '';
+    hm.style.transition = 'none'; hm.style.opacity = 1; void hm.offsetWidth; hm.style.transition = 'opacity .25s .05s'; hm.style.opacity = 0;
+    this.audio.play('hitmark', null, { vol: kill ? 0.5 : 0.25, rate: kill ? 0.7 : 1 });
+  }
+
+  _kill(h) {
+    const z = h.zombie, S = this.stats, fx = this.fx;
+    S.kills++;
+    const headK = h.zone === 'head';
+    if (headK) S.heads++;
+    const pts = z.def.score * (headK ? 1.5 : 1) * (1 + this.waves.wave * 0.05);
+    S.score += Math.round(pts); S.cash += z.def.cash + (headK ? 5 : 0);
+    this.waves.onKill();
+    this.audio.play('killconfirm', null, { vol: headK ? 0.55 : 0.35, rate: headK ? 1.3 : 1 });
+    if (headK && this.mods.focus && this.focusCd <= 0 && Math.random() < 0.25) { this.slowT = 0.45; this.focusCd = 10; this.pipeline.fx.flash = Math.max(this.pipeline.fx.flash, 0.15); }
+    this._feed(z, headK, z.def.cash + (headK ? 5 : 0));
+    // gore
+    const strong = h.dmg > 70 || h.weapon === 'shotgun' || h.weapon === 'sniper' || h.weapon === 'rifle' && Math.random() < 0.5;
+    if (headK && strong && z.dismember('head')) {
+      z.b.head.getWorldPosition(_v);
+      fx.goreBurst(_v.clone(), h.dir, 6);
+      this.audio.play('gib', _v.clone(), { vol: 0.9 });
+      fx.bloodFountain(() => z.active && z.dead ? z.b.neck.getWorldPosition(new THREE.Vector3()) : null, 1.6);
+    } else if (h.zone === 'arms' && h.dmg > 35 && Math.random() < 0.6 && h.bone) {
+      const side = h.bone.endsWith('L') ? 'L' : 'R';
+      if (z.dismember(side)) { z.b['farm' + side].getWorldPosition(_v); fx.goreBurst(_v.clone(), h.dir, 3); }
+    }
+    this.audio.play(z.def.mass > 3 ? 'groanDeep' : 'grunt', z.pos.clone().setY(1.2), { vol: 0.8, rate: z.type === 'screamer' ? 1.6 : 0.8 });
+    // blood pool where the body settles
+    setTimeout(() => { if (z.active && z.dead) fx.bloodPool(z.b.spine.getWorldPosition(new THREE.Vector3()), z.def.mass > 3 ? 1.8 : 1); }, 1500);
+    if (z.def.boss) { this.stats.bossKilled = true; this._bossBar(null); this.boss = null; }
+  }
+
+  _feed(z, head, cash) {
+    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', boss: 'SUBJECT ZERO' };
+    const el = document.createElement('div');
+    if (head) el.className = 'hs';
+    el.innerHTML = `${head ? 'HEADSHOT · ' : ''}${names[z.type]}<b>+${cash}</b>`;
+    const kf = $('kill-feed'); kf.prepend(el);
+    while (kf.children.length > 6) kf.lastChild.remove();
+    setTimeout(() => el.remove(), 3000);
+  }
+
+  _bossBar(z) {
+    let el = $('boss-bar');
+    if (!z) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('div'); el.id = 'boss-bar';
+      el.innerHTML = '<div class="bb-name">SUBJECT ZERO</div><div class="bb-track"><div class="bb-fill"></div></div>';
+      $('hud').appendChild(el);
+    }
+    el.querySelector('.bb-fill').style.width = (clamp(z.hp / z.maxHp, 0, 1) * 100).toFixed(1) + '%';
+  }
+
+  _onExplosion(p, dist) {
+    this.pipeline.fx.flash = Math.max(this.pipeline.fx.flash, clamp(1 - dist / 25, 0, 1) * 0.6);
+  }
+
+  _onPlayerDamage(a, from) {
+    this.stats.dmgTaken += a;
+    this.pipeline.fx.damage = Math.min(1, this.pipeline.fx.damage + 0.35 + a / 60);
+    if (Math.random() < 0.6) this.audio.play('grunt', null, { vol: 0.5, rate: 1.15 });
+    this.audio.play('imp_flesh', null, { vol: 0.6 });
+    if (from) {
+      const P = this.player;
+      const ang = Math.atan2(from.x - P.pos.x, from.z - P.pos.z);
+      const rel = ang - P.yaw + Math.PI;
+      const el = document.createElement('div'); el.className = 'dmg-ind';
+      el.style.transform = `rotate(${(-rel * 180 / Math.PI).toFixed(1)}deg)`;
+      $('dmg-indicators').appendChild(el);
+      setTimeout(() => el.remove(), 1200);
+    }
+  }
+
+  _zombieCtx() {
+    if (this._zctx) return this._zctx;
+    const P = this.player, A = this.audio;
+    const zpos = (z, y = 1.5) => ({ x: z.pos.x, y: z.pos.y + y * z.scale, z: z.pos.z });
+    this._zctx = {
+      player: { pos: P.pos, damage: (amt, from, knock) => P.damage(amt, from, knock) },
+      flow: this.flow, level: this.level, time: 0,
+      speedBoost: (z) => this.waves.speedBoost(z),
+      onScreamStart: (z) => A.play('scream', zpos(z), { vol: 1.3, ref: 5, occlude: false }),
+      onScream: (z, dt) => {
+        const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z);
+        if (d < 11 && this.level.los(z.pos.x, z.pos.z, P.pos.x, P.pos.z, 1.5)) {
+          const k = 1 - d / 11;
+          this.pipeline.fx.scream = Math.max(this.pipeline.fx.scream, k);
+          P.damage(5 * k * dt, null, 0, true); P.shake = Math.max(P.shake, 0.35 * k);
+        }
+      },
+      onBossRage: (z) => { A.play('roar', zpos(z, 2), { vol: 1.6, ref: 8, occlude: false }); this.message('SUBJECT ZERO IS ENRAGED', '', 2.5, true); },
+      onBossCharge: (z) => A.play('roar', zpos(z, 2), { vol: 1.2, ref: 6, rate: 1.15 }),
+      onBossSlam: (z) => { A.play('explosion', zpos(z, 1), { vol: 0.7, rate: 1.5 }); const d = z.pos.distanceTo(P.pos); P.shake = Math.max(P.shake, clamp(1.3 - d / 12, 0, 1)); },
+      onRage: (z) => A.play('groanDeep', zpos(z), { vol: 1.2, rate: 1.2 }),
+      onAttackStart: (z) => A.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', zpos(z), { vol: 0.9, rate: z.type === 'screamer' ? 1.5 : z.type === 'runner' ? 1.15 : 1 }),
+      onAttackSwing: (z, close) => A.play('swish', zpos(z, 1.2), { vol: close ? 0.6 : 0.35, rate: z.def.mass > 3 ? 0.6 : 1 }),
+      unstick: (z) => {
+        if (this.inView(z.pos.x, 1, z.pos.z) && this.level.los(z.pos.x, z.pos.z, P.pos.x, P.pos.z)) return;
+        const p = this.waves.spawnPoint(10); if (p) { z.pos.x = p.x; z.pos.z = p.z; z.prevX = p.x; z.prevZ = p.z; }
+      },
+    };
+    return this._zctx;
+  }
+
+  _flashReach(o, d) {
+    const h = this.level.raycast(o, d, 0.9);
+    return h ? Math.max(0.05, h.t - 0.12) : 0.8;
+  }
+
+  inView(x, y, z) {
+    _pm.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    _fr.setFromProjectionMatrix(_pm);
+    return _fr.containsPoint(_v2.set(x, y, z));
+  }
+
+  _zombieAudio(dt) {
+    const P = this.player.pos;
+    for (const z of this.zombies.active) {
+      if (z.decor) continue;
+      const dx = z.pos.x - z.prevX, dz = z.pos.z - z.prevZ;
+      z.prevX = z.pos.x; z.prevZ = z.pos.z;
+      if (z.dead) continue;
+      const dist = Math.hypot(z.pos.x - P.x, z.pos.z - P.z);
+      z.groanT -= dt;
+      if (z.groanT <= 0 && z.state !== 'rise') {
+        z.groanT = z.type === 'runner' ? rnd(1.5, 4) : rnd(3.5, 9);
+        if (dist < 32) {
+          const name = z.def.mass > 3 ? 'groanDeep' : z.type === 'runner' && Math.random() < 0.6 ? 'snarl' : 'groan';
+          this.audio.play(name, { x: z.pos.x, y: 1.55 * z.scale, z: z.pos.z }, { vol: z.def.boss ? 1.4 : 0.75, ref: 2.5, rate: z.type === 'screamer' ? 1.45 : z.type === 'crawler' ? 1.1 : z.def.boss ? 0.7 : 1, rateVar: 0.12 });
+        }
+      }
+      z.stepAcc += Math.hypot(dx, dz);
+      const stride = z.def.stride * 0.5 * z.scale;
+      if (z.stepAcc > stride) {
+        z.stepAcc = 0;
+        if (dist < 16) this.audio.play(z.def.mass > 3 ? 'zstepHeavy' : 'zstep', { x: z.pos.x, y: 0.1, z: z.pos.z }, { vol: z.def.mass > 3 ? 0.9 : z.type === 'runner' ? 0.55 : 0.35, ref: 1.5, verb: 0.5 });
+      }
+    }
+  }
+
+  // ===================================================================== frame
+  _frame() {
+    requestAnimationFrame(() => this._frame());
+    const now = performance.now();
+    let dt = Math.min((now - this.last) / 1000, 0.05); this.last = now;
+    this.fpsAcc += dt; this.fpsN++;
+    if (this.fpsAcc > 0.5) { this.fps = this.fpsN / this.fpsAcc; this.fpsAcc = 0; this.fpsN = 0; }
+    if (this.state === 'paused' || this.state === 'loading') { this.input.endFrame(); if (this.state === 'paused') this._render(0); return; }
+    if (this.timeScale) dt *= this.timeScale;
+    if (this.slowT > 0) { this.slowT -= dt; dt *= 0.35; }
+    this.focusCd = Math.max(0, (this.focusCd || 0) - dt);
+    this.time += dt;
+    const playing = this.state === 'playing' || this.state === 'dead' || this.state === 'won';
+    if (playing) this._update(dt);
+    else this._menuCam(dt);
+    this._render(dt);
+    this.input.endFrame();
+  }
+
+  _menuCam(dt) {
+    // slow drift through the bay for the title screen
+    const t = this.time * 0.05;
+    this.camera.position.set(14 + Math.sin(t) * 5, 2.2 + Math.sin(t * 1.3) * 0.3, 14 + Math.cos(t * 0.8) * 4);
+    this.camera.rotation.set(-0.05, t * 0.8 + 2.4, 0, 'YXZ');
+    this.camera.fov = 70; this.camera.updateProjectionMatrix(); this.camera.updateMatrixWorld();
+    this.world.update(dt, this.time, this.camera.position);
+    this.weapons.holder.visible = false;
+    this.flash.intensity = 0;
+    this._zombieCtx().time = this.time;
+    this.zombies.update(dt, this._zombieCtx(), this.camera);
+    this.fx.update(dt);
+  }
+
+  _update(dt) {
+    const P = this.player, W = this.weapons, I = this.input, S = this.stats;
+    const alive = !P.dead;
+    S.time += dt;
+    // ---- input
+    if (alive && I.locked) P.look(I.mouse.dx, I.mouse.dy, settings.sensitivity);
+    if (I.hit('KeyF')) { this.flashOn = !this.flashOn; this.audio.play('dry', null, { vol: 0.4, rate: 1.4 }); }
+    if (I.hit('KeyB')) { if (this.shopOpen) this.closeShop(); else this.openShop(); }
+    if (I.hit('KeyH') && P.medCharge >= 1 && P.hp < P.maxHp && alive) {
+      const before = P.hp, amt = Math.round(this.mods.stimHeal); P.heal(amt); P.medCharge = 0;
+      if (this.mods.combatStim) P.buffT = 5;
+      this.addXp('surgeon', (P.hp - before) * 4);
+      this.audio.play('magIn', null, { vol: 0.5, rate: 0.7 }); this.message('', `STIM INJECTED +${amt}`, 1.2);
+    }
+    // demolisher grenade resupply
+    if (this.mods.resupply && alive) { this.resupplyT += dt; if (this.resupplyT > this.mods.resupply) { this.resupplyT = 0; if (this.weapons.grenadesN < this.mods.maxNades) { this.weapons.grenadesN++; this.audio.play('pin', null, { vol: 0.3 }); } } }
+    if (I.hit('Enter') && this.waves.phase === 'prep' && this.waves.prepT > 3) this.waves.prepT = 3;
+
+    // ---- player
+    if (alive) {
+      P.update(dt, I, {
+        blockSprint: W.state === 'reload' && false, firing: W.firing,
+        onStep: (sprint, crouch) => {
+          const zd = this.level.zoneData(P.pos.x, P.pos.z);
+          const surf = P.pos.y > 0.3 ? 'step_metal' : zd?.floor === 'floorDiamond' ? 'step_metal' : (zd?.wet || /Wet/.test(zd?.floor || '')) ? 'step_wet' : 'step_concrete';
+          this.audio.play(surf, null, { vol: crouch ? 0.12 : sprint ? 0.42 : 0.26, verb: 0.5, rateVar: 0.1 });
+        },
+        onLand: (k) => this.audio.play('step_concrete', null, { vol: 0.3 + k * 0.4, rate: 0.8 }),
+      });
+    } else {
+      // death camera: fall over
+      this.deadT += dt;
+      P.pos.y = Math.max(-1.2, -this.deadT * 2.2);
+      P.roll = Math.min(1.1, this.deadT * 1.4);
+      P.bobAmt = 0;
+      if (this.state === 'playing') { this.state = 'dead'; this.audio.play('grunt', null, { vol: 0.8, rate: 0.7 }); this.input.unlock(); setTimeout(() => this._endScreen(false), 2600); }
+    }
+    const bob = P.applyCamera(this.time);
+    if (!alive) { this.camera.position.y = Math.max(0.25, P.eye.y); }
+    // fov / zoom
+    this.camera.fov = settings.fov / (W.zoom || 1) + W.fovKick / (W.zoom || 1); this.camera.updateProjectionMatrix();
+
+    // ---- weapons
+    W.update(dt, I, P, this.time, bob);
+
+    // ---- world / AI
+    this.world.update(dt, this.time, this.camera.position);
+    this.flow.update(P.pos.x, P.pos.z);
+    const zc = this._zombieCtx(); zc.time = this.time;
+    if (!this.freezeAI) this.zombies.update(dt, zc, this.camera);
+    this._zombieAudio(dt);
+    if (this.state === 'playing') this.waves.update(dt);
+    this.fx.update(dt);
+
+    // ---- flashlight (lags slightly behind view)
+    const cam = this.camera;
+    const fwd = _v.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    this.flashDir.lerp(fwd, 1 - Math.exp(-dt * 18)).normalize();
+    this.flashI += ((this.flashOn && alive ? 1 : 0) - this.flashI) * Math.min(1, dt * 20);
+    const right = _v2.set(1, 0, 0).applyQuaternion(cam.quaternion);
+    const upv = _v3.set(0, 1, 0).applyQuaternion(cam.quaternion);
+    // weapon-mounted light: sits just beyond the muzzle so it never lights the viewmodel itself
+    this.flash.position.copy(cam.position).addScaledVector(right, 0.09 * (1 - W.ads)).addScaledVector(fwd, this._flashReach(cam.position, fwd)).addScaledVector(upv, -0.07);
+    this.flash.target.position.copy(this.flash.position).addScaledVector(this.flashDir, 10);
+    this.flash.target.updateMatrixWorld();
+    const flick = 1 - (Math.random() < 0.003 ? 0.4 : 0);
+    this.flash.intensity = this.flashI * 85 * flick;
+
+    // ---- screen fx
+    const fxp = this.pipeline.fx;
+    fxp.damage = Math.max(0, fxp.damage - dt * 1.6);
+    fxp.lowHP = clamp((40 - P.hp) / 40, 0, 1);
+    fxp.scream = Math.max(0, fxp.scream - dt * 1.2);
+    fxp.flash = Math.max(0, fxp.flash - dt * 2.5);
+    this.audio.ambientTick(dt, P.pos);
+    const zd = this.level.zoneData(P.pos.x, P.pos.z);
+    this.audio.updateListener(cam.position, fwd, _v2.set(0, 1, 0).applyQuaternion(cam.quaternion), zd?.h || 4);
+    if (P.hp < 30 && alive) { this.hbT = (this.hbT || 0) - dt; if (this.hbT <= 0) { this.hbT = 0.55 + P.hp / 60; this.audio.play('heartbeat', null, { vol: 0.5 * (1 - P.hp / 30) + 0.15, verb: 0 }); } }
+    this._hud(dt);
+  }
+
+  _render(dt) {
+    const W = this.weapons, P = this.player;
+    const flashVol = this.flash && this.flash.intensity > 0.1 ? {
+      on: true, pos: this.flash.position, dir: this.flashDir, color: this.flash.color, intensity: this.flash.intensity * 0.05,
+      angle: this.flash.angle, penumbra: this.flash.penumbra, range: this.flash.distance, light: this.flash,
+    } : null;
+    const points = [];
+    if (W && W.muzzleI > 0.5) points.push({ pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.02, range: 6 });
+    if (W && W.explI > 1) points.push({ pos: W.explLight.position, color: W.explLight.color, intensity: W.explI * 0.004, range: 14 });
+    if (this.fx) this.fx.setFlash(flashVol && { ...flashVol, intensity: this.flash.intensity * 0.05 }, W && W.muzzleI > 0.5 ? { pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.05 } : null);
+    const vm = W && (this.state === 'playing' || this.state === 'dead' || this.state === 'paused' || this.state === 'won') ? { scene: this.scene, camera: W.vmCam } : null;
+    this.pipeline.render(this.scene, this.camera, vm, { flash: flashVol, fixtures: this.world.lights.volFixtures, points }, dt, this.time,
+      () => this.pipeline.reflectRT && this.refl.render(this.pipeline.renderer, this.scene, this.camera, this.pipeline.reflectRT));
+  }
+
+  // ===================================================================== HUD
+  _set(id, val, prop = 'textContent') {
+    if (this.hudCache[id + prop] === val) return;
+    this.hudCache[id + prop] = val;
+    $(id)[prop] = val;
+  }
+
+  _hud() {
+    const P = this.player, W = this.weapons, S = this.stats, Wv = this.waves;
+    const h = W.hud();
+    this._set('wave-num', String(Math.max(1, Wv.wave)));
+    this._set('zeds-left', String(Wv.phase === 'combat' ? Wv.remaining : 0));
+    const prep = Wv.phase === 'prep';
+    $('timer-block').style.display = prep ? '' : 'none';
+    if (prep) this._set('prep-timer', String(Math.ceil(Wv.prepT)));
+    this._set('score', String(S.score)); this._set('kills', String(S.kills)); this._set('cash', String(S.cash));
+    this._set('hp-num', String(Math.ceil(P.hp))); this._set('ar-num', String(Math.ceil(P.armor)));
+    const hpw = (P.hp / P.maxHp * 100) + '%'; $('hp-bar').style.width = hpw; $('hp-ghost').style.width = hpw; $('ar-bar').style.width = Math.min(100, P.armor / this.mods.maxArmor * 100) + '%';
+    $('hp-bar').classList.toggle('low', P.hp < 30);
+    this._set('nades', String(h.nades));
+    {
+      const C = CLASSES[progress.selected], L = levelFromXp(progress.xp[progress.selected] || 0);
+      if (this.hudCache.cls !== progress.selected) { this.hudCache.cls = progress.selected; $('hud-class').style.setProperty('--c', C.color); $('hc-icon').setAttribute('d', C.icon); $('hc-name').textContent = C.name; }
+      this._set('hc-lvl', 'LV ' + L.level);
+      const w = (L.need ? L.into / L.need * 100 : 100).toFixed(1) + '%';
+      if (this.hudCache.hcw !== w) { this.hudCache.hcw = w; $('hc-fill').style.width = w; }
+    }
+    this._set('weapon-name', h.name);
+    this._set('ammo-mag', String(h.mag)); this._set('ammo-res', String(h.res));
+    $('ammo-mag').classList.toggle('low', h.mag <= Math.ceil(h.magMax * 0.25));
+    const pipKey = h.mag + '/' + h.magMax;
+    if (this.hudCache.pips !== pipKey) {
+      this.hudCache.pips = pipKey;
+      const n = Math.min(h.magMax, 40);
+      $('ammo-pips').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < h.mag ? '' : 'spent'}"></i>`).join('');
+    }
+    const slotKey = WEAPON_ORDER.map((k) => (W.owned[k] ? 1 : 0)).join('') + h.slot;
+    if (this.hudCache.slots !== slotKey) {
+      this.hudCache.slots = slotKey;
+      $('weapon-slots').innerHTML = WEAPON_ORDER.map((k, i) => `<div class="${k === h.slot ? 'active' : ''} ${W.owned[k] ? '' : 'locked'}">${i + 1} ${WEAPONS[k].name.split(' ')[0]}</div>`).join('');
+    }
+    // crosshair
+    const ch = $('crosshair');
+    const gap = 4 + W.spreadNow * this.pipeline.h / this.pipeline.pixelRatio / Math.tan(this.camera.fov * Math.PI / 360) * 0.5;
+    if (this.hudCache.gap !== Math.round(gap)) {
+      this.hudCache.gap = Math.round(gap);
+      const g = Math.round(gap);
+      ch.querySelector('.t').style.top = (-g - 9) + 'px'; ch.querySelector('.b').style.top = g + 'px';
+      ch.querySelector('.l').style.left = (-g - 9) + 'px'; ch.querySelector('.r').style.left = g + 'px';
+    }
+    ch.style.opacity = W.ads > 0.5 || P.sprinting || P.dead ? 0 : 1;
+    $('scope-overlay').style.opacity = W.scoped ? 1 : 0;
+    // interact prompt
+    let prompt = '';
+    if (Wv.phase === 'prep' && !this.shopOpen) prompt = `[B] SUPPLY TERMINAL   ·   [ENTER] START WAVE NOW`;
+    else if (h.mag === 0 && h.res === 0) prompt = 'OUT OF AMMO — SWITCH WEAPON';
+    else if (h.mag <= Math.ceil(h.magMax * 0.2) && !h.reloading && h.res > 0) prompt = '[R] RELOAD';
+    else if (P.medCharge >= 1 && P.hp < 50) prompt = '[H] INJECT STIM';
+    this._set('interact-prompt', prompt);
+    if (this.shopOpen) { this._set('shop-timer', String(Math.ceil(Wv.prepT))); if (Wv.phase !== 'prep') this.closeShop(); }
+    // fps / stats
+    const fpsEl = $('fps');
+    fpsEl.style.display = settings.showFps || this.showStats ? '' : 'none';
+    if (settings.showFps || this.showStats) {
+      const info = this.pipeline.renderer.info;
+      fpsEl.textContent = `${this.fps.toFixed(0)} FPS` + (this.showStats ? `\ncalls ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k\nzombies ${this.zombies.active.length}  q ${this.q.name}` : '');
+      fpsEl.style.whiteSpace = 'pre';
+    }
+  }
+
+  _endScreen(win) {
+    if (this.state !== 'dead' && this.state !== 'playing') return;
+    this.state = win ? 'won' : 'over';
+    const S = this.stats;
+    $('go-title').textContent = win ? 'FACILITY SECURED' : 'YOU DIED';
+    $('go-title').classList.toggle('win', win);
+    $('go-sub').textContent = win ? 'SUBJECT ZERO TERMINATED' : `OVERRUN ON WAVE ${this.waves.wave}`;
+    const acc = S.shots ? Math.round(S.hits / S.shots * 100) : 0;
+    const t = Math.floor(S.time);
+    const rows = [
+      ['Waves survived', win ? this.waves.wave : Math.max(0, this.waves.wave - 1)], ['Score', S.score], ['Kills', S.kills], ['Headshots', S.heads],
+      ['Accuracy', acc + '%'], ['Damage taken', Math.round(S.dmgTaken)], ['Time', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`],
+    ];
+    $('go-stats').innerHTML = rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('');
+    this.show('gameover', true); this.show('hud', false);
+    this.input.unlock();
+  }
+}

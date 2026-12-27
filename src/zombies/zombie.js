@@ -1,0 +1,589 @@
+// Zombie entity: procedural animation + AI.
+import * as THREE from 'three';
+import { createSkeleton, BONE_INDEX, armAngle } from './body.js';
+import { MAX_HITS } from './zmaterial.js';
+
+export const ZTYPES = {
+  walker:   { hp: 110, speed: [0.85, 1.35], dmg: 11, reach: 1.15, atkTime: 1.15, scale: [0.94, 1.06], score: 10, cash: 14, gait: 'walk', stride: 1.15, mass: 1, radius: 0.32 },
+  runner:   { hp: 75, speed: [4.3, 5.3], dmg: 8, reach: 1.1, atkTime: 0.75, scale: [0.95, 1.04], score: 20, cash: 20, gait: 'sprint', stride: 2.5, mass: 0.8, radius: 0.3 },
+  brute:    { hp: 720, speed: [1.5, 1.8], rage: 4.8, dmg: 32, reach: 1.55, atkTime: 1.45, scale: [1.14, 1.2], score: 90, cash: 70, gait: 'heavy', stride: 1.55, mass: 5, radius: 0.48 },
+  crawler:  { hp: 65, speed: [1.7, 2.3], dmg: 9, reach: 1.0, atkTime: 0.85, scale: [0.95, 1.05], score: 15, cash: 16, gait: 'crawl', stride: 0.9, mass: 0.8, radius: 0.34 },
+  screamer: { hp: 150, speed: [1.9, 2.3], dmg: 10, reach: 1.1, atkTime: 1.0, scale: [1.0, 1.04], score: 45, cash: 40, gait: 'walk', stride: 1.3, mass: 1, radius: 0.3, scream: true },
+  boss:     { hp: 9000, speed: [2.0, 2.1], rage: 3.4, dmg: 38, reach: 2.4, atkTime: 1.5, scale: [1.5, 1.5], score: 1500, cash: 600, gait: 'heavy', stride: 2.0, mass: 30, radius: 0.85, boss: true },
+};
+
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _wp = { x: 0, z: 0 };
+const TAU = Math.PI * 2;
+const ease = (t) => t * t * (3 - 2 * t);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
+
+let ZID = 0;
+
+export class Zombie {
+  constructor(type, assets, material) {
+    this.id = ZID++;
+    this.type = type;
+    this.def = ZTYPES[type];
+    this.assets = assets;           // { lods, variant, height }
+    this.material = material;
+    const bones = createSkeleton(assets.variant);
+    this.bones = bones;
+    this.b = Object.fromEntries(bones.map((b) => [b.name, b]));
+    this.skeleton = new THREE.Skeleton(bones);
+    this.mesh = new THREE.SkinnedMesh(assets.lods[0], material);
+    this.mesh.add(bones[0]);
+    this.mesh.bind(this.skeleton);
+    this.mesh.castShadow = true; this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    this.mesh.userData.zombie = this;
+    this.lod = 0;
+    this.pos = new THREE.Vector3();
+    this.vel = new THREE.Vector3();
+    this.alive = false;
+    this.active = false;
+  }
+
+  spawn(x, z, opts = {}) {
+    const d = this.def;
+    this.pos.set(x, 0, z);
+    this.vel.set(0, 0, 0);
+    this.yaw = opts.yaw ?? Math.random() * TAU;
+    this.scale = d.scale[0] + Math.random() * (d.scale[1] - d.scale[0]);
+    this.mesh.scale.setScalar(this.scale);
+    this.maxHp = d.hp * (opts.hpMul || 1);
+    this.hp = this.maxHp;
+    this.speedBase = (d.speed[0] + Math.random() * (d.speed[1] - d.speed[0])) * (opts.speedMul || 1);
+    this.dmgMul = opts.dmgMul || 1;
+    this.atkMul = opts.atkMul || 1;
+    this.alive = true; this.active = true; this.dead = false;
+    this.state = 'rise'; this.stateT = 0;
+    this.phase = Math.random();
+    this.atk = -1; this.atkCd = 0.5 + Math.random();
+    this.springs = { sx: 0, sz: 0, svx: 0, svz: 0, hx: 0, hz: 0, hvx: 0, hvz: 0 };
+    this.stagger = 0; this.stumble = 0;
+    this.limp = 0.55 + Math.random() * 0.45;
+    this.limpSide = Math.random() < 0.5 ? 1 : -1;
+    this.armStyle = Math.random();         // reach styles
+    this.deadArm = Math.random() < 0.3 ? (Math.random() < 0.5 ? 'L' : 'R') : null;
+    this.headTilt = (Math.random() - 0.5) * 0.7;
+    this.twitchT = 0; this.twitch = 0;
+    this.noiseSeed = Math.random() * 100;
+    this.waypoint = { x, z }; this.wpT = 0;
+    this.losT = 0; this.hasLOS = false;
+    this.aggro = 0;
+    this.screamCd = 4 + Math.random() * 4; this.screaming = 0;
+    this.chargeCd = 6; this.charging = 0;
+    this.enraged = false;
+    this.pauseT = 0;
+    this.lastProgress = 0; this.stuckT = 0; this.bestDist = Infinity;
+    this.deathT = 0; this.corpseT = 0;
+    this.headless = false; this.armless = {};
+    this.hitN = 0;
+    this.lastHitDir = new THREE.Vector3(0, 0, 1);
+    this.material.userData.local.zHitN.value = 0;
+    for (const b of this.bones) { b.position.copy(b.userData.restLocal); b.rotation.set(0, 0, 0); b.scale.set(1, 1, 1); }
+    this.mesh.visible = true;
+    this.mesh.position.copy(this.pos);
+    this.riseDur = opts.riseDur ?? 1.2;
+    this.footT = 0;
+    this.groanT = 1 + Math.random() * 5;
+  }
+
+  get radius() { return this.def.radius * this.scale; }
+
+  // ================================================================== AI
+  update(dt, ctx) {
+    if (!this.active) return;
+    const d = this.def;
+    this.stateT += dt;
+    if (this.dead) { this._updateDeath(dt, ctx); return; }
+    const P = ctx.player.pos;
+    const dx = P.x - this.pos.x, dz = P.z - this.pos.z;
+    const dist = Math.hypot(dx, dz);
+    this.distToPlayer = dist;
+
+    // perception (staggered)
+    this.losT -= dt;
+    if (this.losT <= 0) {
+      this.losT = 0.18 + Math.random() * 0.12;
+      this.hasLOS = dist < 30 && ctx.level.los(this.pos.x, this.pos.z, P.x, P.z, 1.5);
+      this.directOK = this.hasLOS && dist < 14 && ctx.level.walkLine(this.pos.x, this.pos.z, P.x, P.z);
+    }
+    this.aggro = Math.max(0, this.aggro - dt * 0.2);
+    this.stagger = Math.max(0, this.stagger - dt);
+    this.stumble = Math.max(0, this.stumble - dt);
+    this.atkCd -= dt;
+
+    // ---------------- rise from spawn
+    if (this.state === 'rise') {
+      if (this.stateT > this.riseDur) this.state = 'chase';
+      this._animate(dt, 0, ctx);
+      return;
+    }
+
+    // ---------------- screamer
+    if (d.scream) {
+      this.screamCd -= dt;
+      if (this.screaming > 0) {
+        this.screaming -= dt;
+        if (this.screaming <= 0) { this.state = 'chase'; this.screamCd = 9 + Math.random() * 4; }
+        else ctx.onScream && ctx.onScream(this, dt);
+        this.vel.multiplyScalar(Math.max(0, 1 - dt * 8));
+        this._face(Math.atan2(dx, dz), dt, 4);
+        this._integrate(dt, ctx);
+        this._animate(dt, 0, ctx);
+        return;
+      }
+      if (this.screamCd <= 0 && this.hasLOS && dist < 13 && dist > 3) {
+        this.screaming = 2.2; this.state = 'scream'; ctx.onScreamStart && ctx.onScreamStart(this);
+      }
+    }
+
+    // ---------------- boss charge
+    if (d.boss) {
+      this.chargeCd -= dt;
+      if (!this.enraged && this.hp < this.maxHp * 0.5) { this.enraged = true; ctx.onBossRage && ctx.onBossRage(this); }
+      if (this.charging > 0) {
+        this.charging -= dt;
+        const sp = 9.5;
+        this.vel.set(Math.sin(this.yaw) * sp, 0, Math.cos(this.yaw) * sp);
+        this._integrate(dt, ctx);
+        if (dist < 2.2 && !this.chargeHit) { this.chargeHit = true; ctx.player.damage(d.dmg * 1.2 * this.dmgMul, this.pos, 9); }
+        if (this.hitWall || this.charging <= 0) { this.charging = 0; this.stagger = this.hitWall ? 1.4 : 0.3; this.chargeCd = 7 + Math.random() * 4; if (this.hitWall) ctx.onBossSlam && ctx.onBossSlam(this); }
+        this._animate(dt, sp, ctx);
+        return;
+      }
+      if (this.chargeCd <= 0 && this.directOK && dist > 6 && dist < 22 && this.atk < 0) {
+        this.charging = Math.min(2.2, dist / 9.5 + 0.4); this.chargeHit = false;
+        this.yaw = Math.atan2(dx, dz);
+        ctx.onBossCharge && ctx.onBossCharge(this);
+      }
+    }
+
+    // ---------------- brute rage
+    if (d.rage && !this.enraged && !d.boss && (this.hp < this.maxHp * 0.55)) { this.enraged = true; ctx.onRage && ctx.onRage(this); }
+
+    // ---------------- navigation target
+    let tx, tz;
+    if (this.directOK || dist < 1.5) { tx = P.x; tz = P.z; }
+    else {
+      this.wpT -= dt;
+      if (this.wpT <= 0) {
+        this.wpT = 0.25 + Math.random() * 0.15;
+        ctx.flow.waypoint(this.pos.x, this.pos.z, _wp);
+        this.waypoint.x = _wp.x; this.waypoint.z = _wp.z;
+      }
+      tx = this.waypoint.x; tz = this.waypoint.z;
+    }
+
+    // ---------------- speed
+    let speed = this.speedBase * (1 + this.aggro * 0.18) * (ctx.speedBoost?.(this) || 1);
+    if (this.enraged && d.rage) speed = d.rage * (d.boss ? 1 : 1) * (0.95 + 0.1 * Math.sin(this.noiseSeed));
+    if (this.stagger > 0) speed *= 0.15;
+    if (this.stumble > 0) speed *= 0.4;
+    if (this.type === 'walker') {
+      this.pauseT -= dt;
+      if (this.pauseT < -6 - Math.random() * 6 && dist > 8) this.pauseT = 0.6 + Math.random() * 0.8;
+      if (this.pauseT > 0) speed *= 0.1;
+    }
+
+    // ---------------- attack
+    const reach = d.reach * this.scale;
+    const dy = Math.abs(ctx.player.pos.y - this.pos.y);
+    if (this.atk >= 0) {
+      const prev = this.atk;
+      this.atk += dt / (d.atkTime / this.atkMul);
+      if (prev < 0.5 && this.atk >= 0.5) {
+        const facing = Math.abs(angDiff(this.yaw, Math.atan2(dx, dz))) < 1.1;
+        if (dist < reach * 1.3 + 0.2 && dy < 1.9 && facing) ctx.player.damage(d.dmg * this.dmgMul, this.pos, d.mass > 3 ? 5 : 1.5);
+        ctx.onAttackSwing && ctx.onAttackSwing(this, dist < reach * 1.3);
+      }
+      if (this.atk >= 1) { this.atk = -1; this.atkCd = 0.25 + Math.random() * 0.5; }
+      speed *= d.gait === 'sprint' ? 0.5 : 0.25;
+    } else if (dist < reach && dy < 1.9 && this.atkCd <= 0 && this.stagger <= 0) {
+      this.atk = 0;
+      ctx.onAttackStart && ctx.onAttackStart(this);
+    }
+
+    // ---------------- steering
+    let ddx = tx - this.pos.x, ddz = tz - this.pos.z;
+    const dl = Math.hypot(ddx, ddz) || 1;
+    ddx /= dl; ddz /= dl;
+    const stopDist = reach * 0.75;
+    if (dist < stopDist && (this.directOK || dist < 1.2)) speed *= clamp((dist - stopDist * 0.6) / (stopDist * 0.4), 0, 1);
+    // separation
+    let sx = 0, sz = 0;
+    for (const o of ctx.neighbors(this)) {
+      if (o === this || o.dead || !o.active) continue;
+      const ox = this.pos.x - o.pos.x, oz = this.pos.z - o.pos.z;
+      const rr = this.radius + o.radius + 0.15;
+      const d2 = ox * ox + oz * oz;
+      if (d2 < rr * rr && d2 > 1e-6) {
+        const dd = Math.sqrt(d2), push = (rr - dd) / rr;
+        const w = o.def.mass / (o.def.mass + d.mass);
+        sx += (ox / dd) * push * 2.2 * w; sz += (oz / dd) * push * 2.2 * w;
+      }
+    }
+    const desX = ddx * speed + sx * Math.max(1.2, speed), desZ = ddz * speed + sz * Math.max(1.2, speed);
+    const acc = d.gait === 'sprint' ? 7 : d.mass > 3 ? 2.5 : 4.5;
+    this.vel.x += (desX - this.vel.x) * Math.min(1, acc * dt);
+    this.vel.z += (desZ - this.vel.z) * Math.min(1, acc * dt);
+    this._integrate(dt, ctx);
+
+    // facing
+    const vlen = Math.hypot(this.vel.x, this.vel.z);
+    const faceYaw = (dist < 3.5 && this.hasLOS) || this.atk >= 0 ? Math.atan2(dx, dz) : (vlen > 0.15 ? Math.atan2(this.vel.x, this.vel.z) : this.yaw);
+    this._face(faceYaw, dt, d.gait === 'sprint' ? 7 : d.mass > 3 ? 2.2 : 3.5);
+
+    // stuck detection
+    const fd = ctx.flow.distAt(this.pos.x, this.pos.z);
+    if (fd < this.bestDist - 0.5) { this.bestDist = fd; this.stuckT = 0; } else this.stuckT += dt;
+    if (this.stuckT > 4 && dist > 3 && this.atk < 0) {
+      this.stuckT = 0; this.bestDist = Infinity;
+      ctx.unstick && ctx.unstick(this);
+    }
+    this._animate(dt, vlen, ctx);
+  }
+
+  _face(target, dt, rate) { this.yaw += angDiff(this.yaw, target) * Math.min(1, rate * dt); }
+
+  _integrate(dt, ctx) {
+    const ox = this.pos.x, oz = this.pos.z;
+    this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
+    this.hitWall = ctx.level.collide(this.pos, this.radius, 1.6, 0.25);
+    if (this.hitWall) { this.vel.x = (this.pos.x - ox) / Math.max(dt, 1e-4); this.vel.z = (this.pos.z - oz) / Math.max(dt, 1e-4); }
+  }
+
+  // ================================================================== damage
+  /** apply damage; returns { killed, zone } */
+  damage(amount, zone, hitPoint, dir, opts = {}) {
+    if (this.dead) return { killed: false };
+    this.hp -= amount;
+    this.aggro = 1;
+    this.lastHitDir.copy(dir);
+    // hit reaction springs (local frame)
+    const lx = dir.x * Math.cos(this.yaw) - dir.z * Math.sin(this.yaw);
+    const lz = dir.x * Math.sin(this.yaw) + dir.z * Math.cos(this.yaw);
+    const k = clamp(amount / (25 * this.def.mass), 0.15, 2.2);
+    if (zone === 'head') { this.springs.hvx += -lz * 17 * k; this.springs.hvz += lx * 17 * k; }
+    this.springs.svx += -lz * (zone === 'torso' ? 9 : 6) * k; this.springs.svz += lx * 8 * k;
+    if (amount > 45 * this.def.mass || (opts.stagger && this.def.mass < 3)) this.stagger = Math.max(this.stagger, 0.35 + Math.min(0.5, amount / 200));
+    if (zone === 'legs' && this.def.mass < 3 && Math.random() < 0.35) this.stumble = 0.7;
+    // knockback
+    this.vel.x += dir.x * amount * 0.02 / this.def.mass; this.vel.z += dir.z * amount * 0.02 / this.def.mass;
+    // wound decal in rest space
+    if (hitPoint && opts.bone) this._addWound(hitPoint, opts.bone, zone === 'head' ? 0.025 : 0.035);
+    if (this.hp <= 0) { this._die(zone, dir, opts); return { killed: true, zone }; }
+    return { killed: false, zone };
+  }
+
+  _addWound(hitPoint, boneName, r) {
+    const bone = this.b[boneName];
+    if (!bone) return;
+    bone.updateWorldMatrix(true, false);
+    bone.getWorldPosition(_v);
+    bone.getWorldQuaternion(_q).invert();
+    _v2.copy(hitPoint).sub(_v).applyQuaternion(_q).divideScalar(this.scale);
+    const rest = bone.userData.rest;
+    const u = this.material.userData.local;
+    const i = this.hitN % MAX_HITS;
+    u.zHits.value[i].set(rest.x + _v2.x, rest.y + _v2.y, rest.z + _v2.z, r);
+    this.hitN++;
+    u.zHitN.value = Math.min(this.hitN, MAX_HITS);
+  }
+
+  dismember(part) {
+    if (part === 'head' && !this.headless) { this.headless = true; this.b.head.scale.setScalar(0.001); return true; }
+    if ((part === 'L' || part === 'R') && !this.armless[part]) { this.armless[part] = true; this.b['farm' + part].scale.setScalar(0.001); return true; }
+    return false;
+  }
+
+  _die(zone, dir, opts) {
+    this.dead = true; this.alive = false;
+    this.hp = 0;
+    this.deathT = 0;
+    const lz = dir.x * Math.sin(this.yaw) + dir.z * Math.cos(this.yaw);
+    const r = Math.random();
+    this.deathStyle = this.type === 'crawler' ? 'flat' : opts.explosive ? 'blast' : zone === 'legs' ? 'crumple' : lz < -0.2 ? (r < 0.75 ? 'back' : 'crumple') : (r < 0.7 ? 'forward' : 'crumple');
+    if (this.def.mass > 3 && this.deathStyle !== 'blast') this.deathStyle = r < 0.5 ? 'kneel' : 'back';
+    this.deathSide = Math.random() < 0.5 ? -1 : 1;
+    this.deathArms = [Math.random(), Math.random(), Math.random(), Math.random()];
+    this.vel.x += dir.x * (opts.explosive ? 5 : 1.2); this.vel.z += dir.z * (opts.explosive ? 5 : 1.2);
+    this.atk = -1; this.screaming = 0; this.charging = 0;
+    this.material.userData.local.zBlood.value = Math.min(1, this.material.userData.local.zBlood.value + 0.3);
+  }
+
+  _updateDeath(dt, ctx) {
+    this.deathT += dt;
+    this.vel.multiplyScalar(Math.max(0, 1 - dt * 4));
+    this._integrate(dt, ctx);
+    if (this.deathT > 1.6) this.corpseT += dt;
+    this._animate(dt, 0, ctx);
+  }
+
+  // ================================================================== animation
+  _animate(dt, speed, ctx) {
+    const d = this.def, B = this.b, sp = this.springs;
+    const T = ctx.time;
+    // springs
+    const kS = 60, cS = 9;
+    sp.svx += (-kS * sp.sx - cS * sp.svx) * dt; sp.sx += sp.svx * dt;
+    sp.svz += (-kS * sp.sz - cS * sp.svz) * dt; sp.sz += sp.svz * dt;
+    sp.hvx += (-80 * sp.hx - 10 * sp.hvx) * dt; sp.hx += sp.hvx * dt;
+    sp.hvz += (-80 * sp.hz - 10 * sp.hvz) * dt; sp.hz += sp.hvz * dt;
+    // distance-driven gait phase -> no foot sliding
+    const stride = d.stride * this.scale * (this.enraged && d.rage ? 1.6 : 1);
+    this.phase = (this.phase + (speed * dt) / stride) % 1;
+    const ph = this.phase * TAU;
+    const s = Math.sin(ph), c = Math.cos(ph), s2 = Math.cos(ph * 2);
+    const mv = clamp(speed / Math.max(0.5, this.speedBase * 0.8), 0, 1.2);
+    // twitch noise
+    this.twitchT -= dt;
+    if (this.twitchT <= 0) { this.twitchT = 0.4 + Math.random() * 2.5; this.twitch = (Math.random() - 0.5) * 0.6; }
+    const tw = this.twitch * Math.exp(-Math.max(0, this.twitchT - 0.2) * 0);
+    const n1 = Math.sin(T * 1.3 + this.noiseSeed) * 0.5 + Math.sin(T * 2.7 + this.noiseSeed * 2) * 0.3;
+
+    // reset (arms modelled in A-pose: rotate them down to hang)
+    for (const b of this.bones) b.rotation.set(0, 0, 0);
+    const a0 = this.armA ?? (this.armA = armAngle(this.assets.variant));
+    B.uarmL.rotation.z = -a0 * 0.92; B.uarmR.rotation.z = a0 * 0.92;
+    const hips = B.hips;
+    hips.position.copy(hips.userData.restLocal);
+    let rootY = 0;
+
+    let gait = d.gait;
+    if (this.enraged && d.rage) gait = 'run';
+    const A = (n, x, y, z) => { const r = B[n].rotation; r.x += x; r.y += y; r.z += z; };
+
+    if (gait === 'crawl') {
+      hips.position.y = 0.3; hips.position.z = -0.35;
+      A('hips', 1.42, 0, 0.08 * s);
+      A('spine', -0.12, 0.1 * s, 0); A('chest', -0.15, 0.12 * s, 0);
+      A('neck', -0.5, 0, 0); A('head', -0.75 + sp.hx, 0.2 * n1, this.headTilt * 0.4 + sp.hz);
+      for (const [L, sg] of [['L', 1], ['R', -1]]) {
+        const p = sg > 0 ? s : -s, cc = sg > 0 ? c : -c;
+        A('uarm' + L, -2.35 + 0.55 * p, 0, sg * (0.25 + 0.1 * cc));
+        A('farm' + L, -0.5 - 0.5 * Math.max(0, cc), 0, 0);
+        A('hand' + L, 0.7, 0, 0);
+        A('thigh' + L, 0.15 + 0.12 * p, 0, sg * 0.15);
+        A('shin' + L, 0.4, 0, 0);
+      }
+      A('jaw', 0.25 + 0.1 * Math.sin(T * 9 + this.noiseSeed), 0, 0);
+    } else {
+      // ---------------- upright gaits
+      let thA, knA, lean, bob, armSw, roll;
+      if (gait === 'sprint' || gait === 'run') { thA = 0.85; knA = 1.35; lean = 0.42; bob = 0.055; armSw = 0.85; roll = 0.05; }
+      else if (gait === 'heavy') { thA = 0.42; knA = 0.55; lean = 0.32; bob = 0.035; armSw = 0.3; roll = 0.09; }
+      else { thA = 0.42; knA = 0.6; lean = 0.24; bob = 0.025; armSw = 0.25; roll = 0.07; }
+      thA *= mv; knA *= Math.min(1, mv + 0.15); bob *= mv;
+      const limpL = this.limpSide > 0 ? this.limp : 1, limpR = this.limpSide < 0 ? this.limp : 1;
+      hips.position.y -= bob * (1 - s2) * 0.5 + (gait === 'heavy' ? 0.04 : 0.015);
+      A('hips', 0.04, 0.12 * s * mv, roll * s * mv);
+      A('spine', lean * 0.5 + 0.03 * s2 * mv + sp.sx * 0.6, -0.06 * s * mv, -roll * 0.6 * s * mv + sp.sz * 0.6);
+      A('chest', lean * 0.5 + sp.sx * 0.4, -0.14 * s * mv, sp.sz * 0.4);
+      A('neck', -lean * 0.4, 0, 0);
+      A('head', -lean * 0.35 + sp.hx + tw * 0.4 + 0.05 * n1, 0.25 * n1 + tw, this.headTilt + sp.hz + 0.1 * n1);
+      // legs
+      A('thighL', -thA * s * limpL - 0.05, 0, 0.03);
+      A('thighR', thA * s * limpR - 0.05, 0, -0.03);
+      A('shinL', 0.12 + knA * Math.max(0, c) * limpL, 0, 0);
+      A('shinR', 0.12 + knA * Math.max(0, -c) * limpR, 0, 0);
+      A('footL', -(B.thighL.rotation.x + B.shinL.rotation.x) * 0.7 + (this.limpSide > 0 ? 0.25 : 0), 0, 0);
+      A('footR', -(B.thighR.rotation.x + B.shinR.rotation.x) * 0.7 + (this.limpSide < 0 ? 0.25 : 0), 0, 0);
+      // arms
+      const reachD = this.distToPlayer ?? 99;
+      const reach = (gait === 'walk' || gait === 'heavy') ? clamp((6 - reachD) / 4, 0, 1) * (this.type === 'screamer' ? 0.4 : 1) : 0;
+      for (const [L, sg] of [['L', 1], ['R', -1]]) {
+        const sw = (sg > 0 ? s : -s) * armSw * mv;
+        const dead = this.deadArm === L;
+        if (gait === 'sprint' || gait === 'run') {
+          A('uarm' + L, -0.35 - sw * 1.1, 0, sg * 0.35);
+          A('farm' + L, -1.1 - 0.3 * Math.max(0, sw), 0, 0);
+          A('hand' + L, 0.3, 0, 0);
+        } else if (dead) {
+          A('uarm' + L, 0.05 + sw * 0.3, 0, sg * 0.08);
+          A('farm' + L, -0.1, 0, 0);
+        } else {
+          const style = this.armStyle;
+          const r = style < 0.5 ? reach : reach * (sg > 0 ? 1 : 0.35);
+          const lift = -1.25 * r - 0.15 * (1 - r) + sw * (1 - r);
+          A('uarm' + L, lift + 0.08 * Math.sin(T * 2 + this.noiseSeed + sg), 0, sg * (0.12 + 0.15 * r));
+          A('farm' + L, -0.25 - 0.35 * r + 0.1 * Math.sin(T * 3 + sg), 0, 0);
+          A('hand' + L, 0.15 + 0.1 * r, 0, 0);
+        }
+      }
+      A('jaw', 0.12 + 0.12 * Math.max(0, Math.sin(T * 1.7 + this.noiseSeed)) + (reach > 0.5 ? 0.15 : 0), 0, 0);
+      // stumble overlay
+      if (this.stumble > 0) {
+        const k = Math.sin((this.stumble / 0.7) * Math.PI);
+        A('spine', 0.5 * k, 0, 0.2 * k * this.limpSide); A('uarmL', -0.8 * k, 0, 0.5 * k); A('uarmR', -0.8 * k, 0, -0.5 * k);
+        A('thighL', -0.4 * k, 0, 0); A('shinL', 0.6 * k, 0, 0);
+        hips.position.y -= 0.08 * k;
+      }
+      if (this.stagger > 0) { const k = Math.min(1, this.stagger * 3); A('spine', -0.25 * k, 0, 0); A('head', -0.25 * k, 0, 0); }
+      // scream pose
+      if (this.screaming > 0 || this.state === 'scream') {
+        const p = clamp(1 - this.screaming / 2.2, 0, 1), k = Math.sin(p * Math.PI) ** 0.5;
+        A('spine', -0.35 * k, 0, 0); A('chest', -0.3 * k, 0, 0);
+        A('neck', -0.35 * k, 0, 0); A('head', -0.4 * k + 0.08 * Math.sin(T * 40) * k, 0.06 * Math.sin(T * 31) * k, 0);
+        A('jaw', 0.75 * k, 0, 0);
+        for (const [L, sg] of [['L', 1], ['R', -1]]) { A('uarm' + L, 0.5 * k, 0, sg * 1.1 * k); A('farm' + L, -0.6 * k, 0, 0); A('hand' + L, -0.6 * k, 0, 0); }
+      }
+      // boss charge pose
+      if (this.charging > 0) { A('spine', 0.4, 0, 0); A('chest', 0.25, 0, 0); A('head', -0.3, 0, 0); A('uarmL', 0.6, 0, 0.5); A('uarmR', 0.6, 0, -0.5); }
+    }
+
+    // ---------------- attack overlay
+    if (this.atk >= 0 && !this.dead) this._attackPose(this.atk, A, gait);
+
+    // ---------------- rise from vent / floor
+    if (this.state === 'rise') {
+      const p = ease(clamp(this.stateT / this.riseDur, 0, 1));
+      if (gait !== 'crawl') {
+        hips.position.y = hips.userData.restLocal.y * (0.35 + 0.65 * p);
+        A('thighL', -1.5 * (1 - p), 0, 0.2 * (1 - p)); A('thighR', -1.4 * (1 - p), 0, -0.2 * (1 - p));
+        A('shinL', 2.2 * (1 - p), 0, 0); A('shinR', 2.1 * (1 - p), 0, 0);
+        A('footL', -0.6 * (1 - p), 0, 0); A('footR', -0.6 * (1 - p), 0, 0);
+        A('spine', 0.6 * (1 - p), 0, 0); A('head', 0.5 * (1 - p), 0, 0);
+        A('uarmL', -0.6 * (1 - p), 0, 0); A('uarmR', -0.6 * (1 - p), 0, 0);
+      }
+    }
+
+    // ---------------- death
+    if (this.dead) this._deathPose(A, hips);
+
+    this.mesh.position.set(this.pos.x, this.pos.y + rootY - (this.corpseT > 18 ? (this.corpseT - 18) * 0.12 : 0), this.pos.z);
+    this.mesh.rotation.set(0, this.yaw, 0);
+  }
+
+  _attackPose(p, A, gait) {
+    const t = this.type;
+    const wind = clamp(p / 0.45, 0, 1), strike = clamp((p - 0.4) / 0.2, 0, 1), rec = clamp((p - 0.6) / 0.4, 0, 1);
+    const w = ease(wind) * (1 - ease(rec));
+    if (t === 'crawler') {
+      A('chest', -0.5 * w + 0.4 * strike * (1 - rec), 0, 0); A('head', -0.4 * w, 0, 0); A('jaw', 0.6 * w, 0, 0);
+      A('uarmL', -0.4 * w, 0, 0); A('uarmR', -0.4 * w, 0, 0);
+      return;
+    }
+    if (t === 'runner') {
+      const side = (this.id % 2) ? 'L' : 'R', sg = side === 'L' ? 1 : -1;
+      A('uarm' + side, -2.3 * ease(wind) * (1 - strike) + (-0.7) * strike * (1 - rec), 0, sg * (0.7 * (1 - strike)));
+      A('farm' + side, -1.0 * (1 - strike) - 0.2, 0, 0);
+      A('chest', 0.0, -sg * 0.5 * w + sg * 0.6 * strike * (1 - rec), 0); A('spine', 0.2 * strike * (1 - rec), 0, 0);
+      A('jaw', 0.4 * w, 0, 0);
+      return;
+    }
+    if (t === 'brute' || t === 'boss') {
+      const up = ease(wind) * (1 - strike);
+      for (const [L, sg] of [['L', 1], ['R', -1]]) {
+        A('uarm' + L, -2.7 * up - 0.9 * strike * (1 - rec), 0, sg * 0.25 * up);
+        A('farm' + L, -0.9 * up - 0.2, 0, 0);
+      }
+      A('spine', -0.3 * up + 0.55 * strike * (1 - rec), 0, 0); A('chest', -0.2 * up + 0.3 * strike * (1 - rec), 0, 0);
+      A('head', 0.2 * up, 0, 0); A('jaw', 0.5 * w, 0, 0);
+      return;
+    }
+    // walker / screamer: two-armed grab + lunge bite
+    for (const [L, sg] of [['L', 1], ['R', -1]]) {
+      A('uarm' + L, -1.9 * ease(wind) * (1 - strike) - 1.1 * strike * (1 - rec), 0, sg * 0.25 * w);
+      A('farm' + L, -0.6 * w, 0, 0);
+      A('hand' + L, 0.5 * strike * (1 - rec), 0, 0);
+    }
+    A('spine', 0.35 * strike * (1 - rec) - 0.1 * ease(wind) * (1 - strike), 0, 0);
+    A('head', 0.25 * strike * (1 - rec), 0, 0); A('jaw', 0.55 * w, 0, 0);
+  }
+
+  _deathPose(A, hips) {
+    const t = this.deathT;
+    const style = this.deathStyle, sd = this.deathSide, R = this.deathArms;
+    const dur = style === 'kneel' ? 1.5 : style === 'blast' ? 0.7 : 1.0;
+    let p = clamp(t / dur, 0, 1);
+    // gravity-like ease-in with a small settle bounce
+    let f = p * p;
+    if (p >= 1) f = 1 + Math.sin(Math.min(1, (t - dur) / 0.25) * Math.PI) * 0.04 * Math.exp(-(t - dur) * 6);
+    const restY = hips.userData.restLocal.y;
+    const limp = clamp((t - 0.1) * 2, 0, 1);
+    if (style === 'flat') {
+      hips.position.y = 0.3 - 0.15 * f; hips.position.z = -0.35;
+      A('hips', 1.5, 0, 0.3 * sd * f); A('head', -0.2 * (1 - f), 0, 0.6 * sd * f);
+      A('uarmL', -2.0 + 0.6 * f, 0, 0.6 * f); A('uarmR', -2.0 + 0.5 * f, 0, -0.6 * f);
+      return;
+    }
+    if (style === 'back' || style === 'blast') {
+      hips.position.y = restY - (restY - 0.16) * f;
+      hips.position.z = -0.25 * f - (style === 'blast' ? 0.3 * f : 0);
+      A('hips', -1.48 * f, 0.15 * sd * f, 0.1 * sd * f);
+      A('spine', -0.1 * f, 0, 0); A('chest', -0.1 * f, 0, 0);
+      A('head', -0.4 * f + 0.2 * Math.sin(t * 8) * (1 - p), 0.3 * sd * limp, 0.5 * sd * limp);
+      A('thighL', 0.2 * (1 - f) + 1.3 * Math.sin(p * Math.PI) * 0.5, 0, 0.15 * f); A('thighR', 0.5 * Math.sin(p * Math.PI), 0, -0.2 * f);
+      A('shinL', 0.6 * Math.sin(p * Math.PI) + 0.1, 0, 0); A('shinR', 0.9 * Math.sin(p * Math.PI) + 0.2 * f, 0, 0);
+    } else if (style === 'forward') {
+      hips.position.y = restY - (restY - 0.18) * f;
+      hips.position.z = 0.35 * f;
+      A('hips', 1.48 * f, 0.1 * sd * f, 0.08 * sd * f);
+      A('head', -0.3 * f, 0.9 * sd * limp, 0);
+      A('thighL', -0.4 * Math.sin(p * Math.PI), 0, 0.1 * f); A('thighR', -0.2 * Math.sin(p * Math.PI), 0, -0.12 * f);
+      A('shinL', 0.5 * Math.sin(p * Math.PI) + 0.15 * f, 0, 0); A('shinR', 0.3 * f, 0, 0);
+    } else {
+      // crumple / kneel: knees buckle, then topple sideways/forward
+      const k1 = ease(clamp(p / 0.45, 0, 1)), k2 = ease(clamp((p - 0.4) / 0.6, 0, 1));
+      hips.position.y = restY - (restY - 0.5) * k1 - 0.34 * k2;
+      hips.position.z = 0.15 * k2;
+      A('thighL', -1.4 * k1 + 0.6 * k2, 0, 0.2 * k1); A('thighR', -1.3 * k1 + 0.5 * k2, 0, -0.2 * k1);
+      A('shinL', 2.3 * k1 - 0.8 * k2, 0, 0); A('shinR', 2.2 * k1 - 0.7 * k2, 0, 0);
+      A('footL', 0.6 * k1, 0, 0); A('footR', 0.6 * k1, 0, 0);
+      A('hips', 0.25 * k1 + 1.1 * k2, 0, 0.9 * sd * k2);
+      A('spine', 0.35 * k1, 0, 0); A('head', 0.5 * k1, 0.3 * sd * limp, 0.4 * sd * limp);
+    }
+    // limp arms
+    for (const [L, sg, i] of [['L', 1, 0], ['R', -1, 2]]) {
+      A('uarm' + L, (-0.6 + R[i] * 1.6) * limp, 0, sg * (0.3 + R[i + 1] * 1.1) * limp);
+      A('farm' + L, -(0.2 + R[i + 1] * 0.9) * limp, 0, 0);
+      A('hand' + L, 0.4 * limp, 0, 0);
+    }
+    A('jaw', 0.4 * limp, 0, 0);
+  }
+
+  setLOD(camDist, bias) {
+    const l = camDist < 9 * bias ? 0 : camDist < 22 * bias ? 1 : 2;
+    if (l !== this.lod) { this.lod = l; this.mesh.geometry = this.assets.lods[l]; }
+  }
+
+  // ================================================================== hitboxes
+  /** returns array of {a:Vector3, b:Vector3, r, zone, bone} (cached per frame) */
+  hitboxes(frame) {
+    if (this._hbFrame === frame) return this._hb;
+    this._hbFrame = frame;
+    const B = this.b, s = this.scale, g = this.assets.variant.girth;
+    if (!this._hb) {
+      this._hb = [];
+      const mk = (zone, bone) => { const o = { a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0.1, zone, bone }; this._hb.push(o); return o; };
+      this._hbH = mk('head', 'head'); this._hbT = mk('torso', 'chest'); this._hbP = mk('torso', 'hips');
+      this._hbArms = ['L', 'R'].flatMap((L) => [mk('arms', 'uarm' + L), mk('arms', 'farm' + L)]);
+      this._hbLegs = ['L', 'R'].flatMap((L) => [mk('legs', 'thigh' + L), mk('legs', 'shin' + L)]);
+    }
+    const wp = (n, o) => B[n].getWorldPosition(o);
+    // head
+    wp('head', this._hbH.a); this._hbH.b.set(0, 0.11, 0.03).applyQuaternion(B.head.getWorldQuaternion(_q)).multiplyScalar(s).add(this._hbH.a);
+    this._hbH.r = this.headless ? 0 : 0.105 * s;
+    wp('spine', this._hbT.a); wp('neck', this._hbT.b); this._hbT.r = 0.17 * s * Math.max(1, g * 0.9);
+    wp('hips', this._hbP.a); wp('spine', this._hbP.b); this._hbP.r = 0.16 * s * Math.max(1, g * 0.85);
+    let i = 0;
+    for (const L of ['L', 'R']) {
+      const ua = this._hbArms[i++], fa = this._hbArms[i++];
+      wp('uarm' + L, ua.a); wp('farm' + L, ua.b); ua.r = 0.055 * s * g;
+      wp('farm' + L, fa.a); wp('hand' + L, fa.b); fa.b.sub(fa.a).multiplyScalar(1.35).add(fa.a); fa.r = this.armless[L] ? 0 : 0.045 * s * g;
+    }
+    i = 0;
+    for (const L of ['L', 'R']) {
+      const th = this._hbLegs[i++], sh = this._hbLegs[i++];
+      wp('thigh' + L, th.a); wp('shin' + L, th.b); th.r = 0.085 * s * g;
+      wp('shin' + L, sh.a); wp('foot' + L, sh.b); sh.r = this.assets.variant.legsMissing ? 0.05 * s : 0.06 * s;
+      if (this.assets.variant.legsMissing) sh.b.lerpVectors(sh.a, sh.b, 0.3);
+    }
+    return this._hb;
+  }
+}
+
+export { BONE_INDEX };

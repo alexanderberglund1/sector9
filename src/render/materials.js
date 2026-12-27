@@ -1,0 +1,405 @@
+// Material library. All world materials are MeshStandardMaterial instances patched
+// with: baked irradiance-volume GI (L1 SH, diffuse + glossy), world-space
+// anti-tiling, procedural grime/paint/water damage, wet floors and planar reflections.
+import * as THREE from 'three';
+
+// ---------- shared uniforms (same object refs in every patched material) ----------
+const dummy3D = new THREE.Data3DTexture(new Uint16Array(4).fill(0), 1, 1, 1);
+dummy3D.type = THREE.HalfFloatType; dummy3D.format = THREE.RGBAFormat; dummy3D.needsUpdate = true;
+
+export const SHARED = {
+  giT0: { value: dummy3D }, giT1: { value: dummy3D },
+  giOrigin: { value: new THREE.Vector3() },
+  giSpacing: { value: new THREE.Vector3(1, 1, 1) },
+  giDims: { value: new THREE.Vector3(1, 1, 1) },
+  giStrength: { value: 0.0 },
+  giAmbient: { value: new THREE.Color(0.012, 0.013, 0.015) },
+  uNoise: { value: null },
+  uTime: { value: 0 },
+  tReflect: { value: null },
+  reflectMatrix: { value: new THREE.Matrix4() },
+  reflectOn: { value: 0 },
+};
+
+export const GI_PARS = /* glsl */`
+uniform highp sampler3D giT0, giT1;
+uniform vec3 giOrigin, giSpacing, giDims;
+uniform float giStrength;
+uniform vec3 giAmbient;
+vec3 giA, giB;
+void giFetch(vec3 wp, vec3 gn){
+  vec3 p = wp + gn * 0.4;
+  vec3 uvw = ((p - giOrigin) / giSpacing + 0.5) / giDims;
+  uvw = clamp(uvw, 0.5/giDims, 1.0 - 0.5/giDims);
+  vec4 t0 = texture(giT0, uvw);
+  float w = max(t0.a, 1e-3);
+  float conf = smoothstep(0.02, 0.25, t0.a);
+  giA = t0.rgb / w * conf;
+  giB = texture(giT1, uvw).xyz / w;
+  float bl = length(giB); if (bl > 0.95) giB *= 0.95 / bl;
+}
+vec3 giIrr(vec3 n){ return giA * max(1.0 + dot(giB, n), 0.0) * giStrength + giAmbient; }
+vec3 giRad(vec3 r){ return giA * (0.3183 * max(1.0 + 1.5 * dot(giB, r), 0.0)) * giStrength + giAmbient*0.3183; }
+`;
+
+export const COMMON_PARS = /* glsl */`
+varying vec3 vWPos;
+uniform sampler2D uNoise;
+uniform float uTime;
+float n2(vec2 p){ return texture2D(uNoise, p).r; }
+`;
+
+/**
+ * Patch a standard material.
+ * opts: { gi, antiTile, grime: 'wall'|'floor'|'metal'|null, paint: {lower, upper, band}, planar, wet, emissiveFlicker }
+ */
+export function patchMaterial(mat, opts = {}) {
+  const o = { gi: true, antiTile: false, grime: null, planar: false, wet: 0, ...opts };
+  mat.userData.patch = o;
+  const local = {};
+  if (o.paint) {
+    local.uPaintLower = { value: new THREE.Color(o.paint.lower) };
+    local.uPaintUpper = { value: new THREE.Color(o.paint.upper) };
+    local.uPaintStripe = { value: new THREE.Color(o.paint.stripe ?? 0x202020) };
+    local.uBand = { value: o.paint.band ?? 1.2 };
+  }
+  if (o.tint) local.uTint = { value: new THREE.Color(o.tint) };
+  local.uWet = { value: o.wet };
+  mat.userData.local = local;
+
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, SHARED, local);
+    const defs = [];
+    if (o.gi) defs.push('#define USE_GI');
+    if (o.antiTile) defs.push('#define ANTI_TILE');
+    if (o.grime === 'wall') defs.push('#define GRIME_WALL');
+    if (o.grime === 'floor') defs.push('#define GRIME_FLOOR');
+    if (o.grime === 'metal') defs.push('#define GRIME_METAL');
+    if (o.paint) defs.push('#define USE_PAINT');
+    if (o.tint) defs.push('#define USE_TINT');
+    if (o.planar) defs.push('#define USE_PLANAR');
+    if (o.orm) defs.push('#define USE_ORM');
+    const header = defs.join('\n') + '\n';
+
+    // ---------- vertex ----------
+    shader.vertexShader = header + 'varying vec3 vWPos;\n' + (o.planar ? 'uniform mat4 reflectMatrix; varying vec4 vReflCoord;\n' : '') + shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+      vec4 _wp = vec4(transformed, 1.0);
+      #ifdef USE_BATCHING
+        _wp = batchingMatrix * _wp;
+      #endif
+      #ifdef USE_INSTANCING
+        _wp = instanceMatrix * _wp;
+      #endif
+      _wp = modelMatrix * _wp;
+      vWPos = _wp.xyz;
+      #ifdef USE_PLANAR
+        vReflCoord = reflectMatrix * _wp;
+      #endif`
+    );
+
+    // ---------- fragment ----------
+    let fs = shader.fragmentShader;
+    fs = header + COMMON_PARS + (o.gi ? GI_PARS : '') +
+      (o.paint ? 'uniform vec3 uPaintLower, uPaintUpper, uPaintStripe; uniform float uBand;\n' : '') +
+      (o.tint ? 'uniform vec3 uTint;\n' : '') +
+      'uniform float uWet;\n' +
+      (o.planar ? 'uniform sampler2D tReflect; uniform float reflectOn; varying vec4 vReflCoord;\n' : '') +
+      /* glsl */`
+      float atBlend = 0.0; vec2 atUv2 = vec2(0.0);
+      const mat2 atRot = mat2(0.8, -0.6, 0.6, 0.8);
+      vec4 sampleAT(sampler2D t, vec2 uv){
+        vec4 a = texture2D(t, uv);
+        #ifdef ANTI_TILE
+          if (atBlend > 0.001) a = mix(a, texture2D(t, atUv2), atBlend);
+        #endif
+        return a;
+      }
+      float wetMask = 0.0; float grimeRough = 0.0; float puddle = 0.0;
+      ` + fs;
+
+    // start of main: compute anti-tile blend
+    fs = fs.replace('#include <clipping_planes_fragment>', /* glsl */`
+      #include <clipping_planes_fragment>
+      #if defined(ANTI_TILE) && defined(USE_MAP)
+        atUv2 = atRot * vMapUv * 0.71 + vec2(0.37, 0.61);
+        atBlend = smoothstep(0.38, 0.62, n2(vWPos.xz * 0.021 + vWPos.y * 0.013 + 0.5));
+      #endif
+    `);
+
+    // albedo + paint + grime
+    fs = fs.replace('#include <map_fragment>', /* glsl */`
+      #ifdef USE_MAP
+        vec4 texelColor = sampleAT(map, vMapUv);
+        #ifdef USE_PAINT
+          float yb = vWPos.y;
+          float stripe = smoothstep(0.0, 0.006, yb - uBand) - smoothstep(0.0, 0.006, yb - uBand - 0.09);
+          vec3 pc = mix(uPaintLower, uPaintUpper, step(uBand + 0.09, yb));
+          pc = mix(pc, uPaintStripe, stripe);
+          texelColor.rgb *= mix(vec3(1.0), pc, texelColor.a);
+        #endif
+        #ifdef USE_TINT
+          texelColor.rgb *= mix(vec3(1.0), uTint, texelColor.a);
+        #endif
+        diffuseColor *= vec4(texelColor.rgb, 1.0);
+      #endif
+      {
+        vec3 wp = vWPos;
+        float macro = texture2D(uNoise, wp.xz * 0.013 + wp.y * 0.007).g;
+        float macro2 = texture2D(uNoise, wp.zx * 0.041 + wp.y * 0.023 + 0.3).r;
+        diffuseColor.rgb *= 0.82 + 0.36 * macro;
+        #ifdef GRIME_WALL
+          float along = wp.x + wp.z;
+          // floor-contact dirt & splash
+          float base = smoothstep(0.8, 0.0, wp.y + (macro2 - 0.5) * 0.5);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.38, 0.33, 0.27), base * 0.8);
+          grimeRough += base * 0.1;
+          // vertical water streaks
+          float st = texture2D(uNoise, vec2(along * 0.35, wp.y * 0.012)).b;
+          float st2 = texture2D(uNoise, vec2(along * 1.3 + 0.2, wp.y * 0.03)).a;
+          float streak = smoothstep(0.58, 0.72, st) * smoothstep(0.35, 0.75, st2) * smoothstep(0.6, 3.5, wp.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.47, 0.36), streak * 0.75);
+          // water damage blotches with tide lines
+          float wd = texture2D(uNoise, vec2(along, wp.y) * 0.045 + 0.13).r;
+          float blot = smoothstep(0.62, 0.66, wd);
+          float tide = smoothstep(0.6, 0.62, wd) - smoothstep(0.62, 0.64, wd);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.66, 0.52), blot * 0.6);
+          diffuseColor.rgb *= 1.0 - tide * 0.35;
+          // mould near bottom corners
+          float mould = smoothstep(0.7, 0.78, texture2D(uNoise, vec2(along, wp.y) * 0.11).g) * smoothstep(1.5, 0.0, wp.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.07, 0.04), mould * 0.7);
+        #endif
+        #ifdef GRIME_FLOOR
+          float traffic = texture2D(uNoise, wp.xz * 0.025 + 0.7).g;
+          diffuseColor.rgb *= 0.85 + 0.25 * traffic;
+          float dirt = smoothstep(0.55, 0.8, texture2D(uNoise, wp.xz * 0.06).b);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.45, 0.4, 0.33), dirt * 0.7);
+          grimeRough += dirt * 0.1;
+          // puddles / wet areas
+          float pn = texture2D(uNoise, wp.xz * 0.011 + 0.21).r * 0.85 + texture2D(uNoise, wp.xz * 0.05).g * 0.15;
+          float thr = 0.7 - uWet * 0.1;
+          puddle = smoothstep(thr, thr + 0.015, pn);
+          wetMask = smoothstep(thr - 0.06, thr, pn);
+          diffuseColor.rgb *= 1.0 - wetMask * 0.45;
+        #endif
+        #ifdef GRIME_METAL
+          float gm = smoothstep(0.5, 0.85, texture2D(uNoise, wp.xz * 0.07 + wp.y * 0.09).b);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.42, 0.34), gm * 0.6);
+          float lowDirt = smoothstep(0.6, 0.0, wp.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.4, 0.35, 0.3), lowDirt * 0.6);
+          grimeRough += gm * 0.15;
+        #endif
+      }
+    `);
+
+    fs = fs.replace('#include <roughnessmap_fragment>', /* glsl */`
+      float roughnessFactor = roughness;
+      float ormMetal = 1.0, ormAO = 1.0;
+      #ifdef USE_ROUGHNESSMAP
+        vec4 texelRoughness = sampleAT(roughnessMap, vRoughnessMapUv);
+        roughnessFactor *= texelRoughness.g;
+        #ifdef USE_ORM
+          ormMetal = texelRoughness.b; ormAO = texelRoughness.r;
+        #endif
+      #endif
+      roughnessFactor = clamp(roughnessFactor + grimeRough, 0.03, 1.0);
+      roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.35), wetMask);
+      roughnessFactor = mix(roughnessFactor, 0.025, puddle);
+    `);
+    fs = fs.replace('#include <metalnessmap_fragment>', /* glsl */`
+      float metalnessFactor = metalness * ormMetal;
+      metalnessFactor *= 1.0 - puddle;
+    `);
+    fs = fs.replace('#include <normal_fragment_maps>', /* glsl */`
+      #ifdef USE_NORMALMAP_TANGENTSPACE
+        vec3 mapN = texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0;
+        #ifdef ANTI_TILE
+          if (atBlend > 0.001) {
+            vec3 m2 = texture2D(normalMap, atUv2).xyz * 2.0 - 1.0;
+            m2.xy = transpose(atRot) * m2.xy;
+            mapN = normalize(mix(mapN, m2, atBlend));
+          }
+        #endif
+        mapN.xy *= normalScale * (1.0 - puddle * 0.92);
+        normal = normalize(tbn * mapN);
+      #elif defined(USE_NORMALMAP_OBJECTSPACE)
+        normal = normalize(normalMatrix * (texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0));
+      #endif
+    `);
+    fs = fs.replace('#include <aomap_fragment>', /* glsl */`
+      #ifdef USE_ORM
+        float ambientOcclusion = (ormAO - 1.0) * 0.85 + 1.0;
+        reflectedLight.indirectDiffuse *= ambientOcclusion;
+        #if defined(USE_CLEARCOAT)
+          clearcoatSpecularIndirect *= ambientOcclusion;
+        #endif
+        #if defined(USE_SHEEN)
+          sheenSpecularIndirect *= ambientOcclusion;
+        #endif
+        float dotNV = saturate(dot(geometryNormal, geometryViewDir));
+        reflectedLight.indirectSpecular *= computeSpecularOcclusion(dotNV, ambientOcclusion, material.roughness);
+      #endif
+    `);
+
+    if (o.gi) {
+      fs = fs.replace('#include <lights_fragment_maps>', GI_LIGHTS_CHUNK);
+
+    }
+    shader.fragmentShader = fs;
+  };
+  // ensure distinct programs for distinct option sets
+  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm });
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
+
+export const GI_LIGHTS_CHUNK = /* glsl */`
+        #include <lights_fragment_maps>
+        {
+          vec3 wN = inverseTransformDirection(normal, viewMatrix);
+          vec3 wG = inverseTransformDirection(geometryNormal, viewMatrix);
+          giFetch(vWPos, wG);
+          irradiance += giIrr(wN);
+          vec3 wV = normalize(cameraPosition - vWPos);
+          vec3 wR = reflect(-wV, wN);
+          vec3 specGI = giRad(normalize(mix(wR, wN, material.roughness * material.roughness)));
+          #ifdef USE_PLANAR
+            if (reflectOn > 0.5) {
+              vec4 rc = vReflCoord;
+              rc.xy += (normal.xy) * 0.06 * rc.w * (1.0 - puddle * 0.7);
+              vec2 ruv = rc.xy / rc.w;
+              float lod = material.roughness * 9.0;
+              vec3 refl = textureLod(tReflect, ruv, lod).rgb;
+              float edge = smoothstep(0.0, 0.05, ruv.x) * smoothstep(1.0, 0.95, ruv.x) * smoothstep(0.0, 0.05, ruv.y) * smoothstep(1.0, 0.95, ruv.y);
+              float rw = smoothstep(0.75, 0.05, material.roughness) * edge;
+              specGI = mix(specGI, refl, rw);
+            }
+          #endif
+          radiance += specGI;
+        }
+`;
+
+// ---------- material library ----------
+export class MaterialLib {
+  constructor(texgen) {
+    this.tg = texgen;
+    this.mats = {};
+    SHARED.uNoise.value = texgen.noise();
+    SHARED.uNoise.value.wrapS = SHARED.uNoise.value.wrapT = THREE.RepeatWrapping;
+  }
+
+  _std(texName, params, patch, seed = 1) {
+    const t = this.tg.get(texName, seed);
+    const m = new THREE.MeshStandardMaterial({
+      map: t.map, normalMap: t.normalMap, roughnessMap: t.ormMap,
+      roughness: 1, metalness: 1, ...params,
+    });
+    return patchMaterial(m, { orm: true, ...patch });
+  }
+
+  build() {
+    const M = this.mats;
+    M.floorConcrete = this._std('concreteFloor', { normalScale: new THREE.Vector2(1, 1) }, { antiTile: true, grime: 'floor', planar: true, wet: 0.2 });
+    M.floorConcreteWet = this._std('concreteFloor', { normalScale: new THREE.Vector2(1, 1) }, { antiTile: true, grime: 'floor', planar: true, wet: 1.0 }, 1);
+    M.floorTile = this._std('tiles', {}, { antiTile: false, grime: 'floor', planar: true, wet: 0.35 }, 2);
+    M.floorDiamond = this._std('diamondPlate', {}, { antiTile: false, grime: 'floor', planar: true, wet: 0.1 }, 3);
+    M.ceiling = this._std('ceiling', {}, { antiTile: false });
+    M.wallTile = this._std('tiles', { color: 0xe8ece8 }, { grime: 'wall' }, 5);
+    M.rusty = this._std('rustyMetal', {}, { antiTile: true, grime: 'metal' });
+    M.wood = this._std('wood', {}, { grime: 'metal' });
+    M.burlap = this._std('concreteFloor', { color: 0xb3a27e, normalScale: new THREE.Vector2(2.5, 2.5) }, { grime: 'metal' }, 6);
+    M.woodDark = this._std('wood', { color: 0x8a7a68 }, { grime: 'metal' }, 4);
+
+    const walls = {
+      bay:       { lower: 0x5d6155, upper: 0xb9b6aa, stripe: 0xc9a21c, band: 1.4 },
+      storage:   { lower: 0x45535e, upper: 0xa9aca6, stripe: 0x1d1f22, band: 1.6 },
+      corridor:  { lower: 0x56664f, upper: 0xc2c1b4, stripe: 0x2a2a26, band: 1.1 },
+      generator: { lower: 0x5b4a3c, upper: 0x9b9a90, stripe: 0xc9a21c, band: 1.3 },
+      office:    { lower: 0x6c6e72, upper: 0xd4d2c8, stripe: 0x444444, band: 0.95 },
+      locker:    { lower: 0x3d5a63, upper: 0xc8cbc4, stripe: 0x1d2c30, band: 1.2 },
+      lab:       { lower: 0xc8ccc8, upper: 0xdcdedb, stripe: 0x9b2a20, band: 1.0 },
+      vault:     { lower: 0x4c5a66, upper: 0x9aa4aa, stripe: 0x2b4f7a, band: 1.5 },
+      pump:      { lower: 0x534c43, upper: 0xa6a296, stripe: 0x9b2a20, band: 1.2 },
+    };
+    M.walls = {};
+    for (const [k, p] of Object.entries(walls)) {
+      M.walls[k] = this._std('blockWall', {}, { antiTile: false, grime: 'wall', paint: p });
+    }
+
+    const paints = {
+      yellow: 0xc79a12, green: 0x3f5a3a, gray: 0x6b6f70, blue: 0x2d4f7c, red: 0x8a2017, white: 0xd8d8d0,
+      orange: 0xc2561a, teal: 0x2f6c6a, dark: 0x2b2d2f, cream: 0xbab296,
+    };
+    M.painted = {};
+    for (const [k, c] of Object.entries(paints)) {
+      M.painted[k] = this._std('paintedMetal', {}, { grime: 'metal', tint: c }, 3);
+    }
+    M.corrugated = {};
+    for (const [k, c] of Object.entries({ red: 0x7d2a1c, blue: 0x24456b, green: 0x3e5a3a, gray: 0x7d807c, orange: 0xa5501f })) {
+      M.corrugated[k] = this._std('corrugated', {}, { grime: 'metal', tint: c }, 8);
+    }
+
+    // simple materials (still GI-lit)
+    const simple = (params, patch = {}) => patchMaterial(new THREE.MeshStandardMaterial(params), patch);
+    M.steel = simple({ color: 0x8a8d90, roughness: 0.35, metalness: 1 });
+    M.darkSteel = simple({ color: 0x2c2e30, roughness: 0.45, metalness: 1 });
+    M.rubber = simple({ color: 0x111111, roughness: 0.85, metalness: 0 });
+    M.plasticBlue = simple({ color: 0x1f4f8a, roughness: 0.4, metalness: 0 });
+    M.plasticWhite = simple({ color: 0xd2d4cf, roughness: 0.45, metalness: 0 });
+    M.plasticBlack = simple({ color: 0x151617, roughness: 0.5, metalness: 0 });
+    M.cardboard = simple({ color: 0x8c6a42, roughness: 0.92, metalness: 0 });
+    M.fabric = simple({ color: 0x2a3036, roughness: 0.95, metalness: 0 });
+    M.mattress = simple({ color: 0x9fa49a, roughness: 0.95, metalness: 0 });
+    M.paper = simple({ color: 0xd8d4c8, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+    M.screen = simple({ color: 0x050607, roughness: 0.15, metalness: 0, emissive: 0x2a6a5a, emissiveIntensity: 0.6 });
+    M.glass = simple({ color: 0x9fb2b0, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide });
+    M.glassTank = simple({ color: 0x9fc0b8, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+    M.liquidGreen = new THREE.MeshStandardMaterial({ color: 0x0b2a12, roughness: 0.1, metalness: 0, emissive: 0x3cff6a, emissiveIntensity: 1.6, transparent: true, opacity: 0.85 });
+    M.liquidBlue = new THREE.MeshStandardMaterial({ color: 0x0b1a2a, roughness: 0.1, metalness: 0, emissive: 0x58b6ff, emissiveIntensity: 1.3, transparent: true, opacity: 0.8 });
+    M.lampWhite = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xfff3dc, emissiveIntensity: 12 });
+    M.lampSodium = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffa14a, emissiveIntensity: 16 });
+    M.lampRed = new THREE.MeshStandardMaterial({ color: 0x100000, emissive: 0xff1a0a, emissiveIntensity: 14 });
+    M.lampCold = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xbfe0ff, emissiveIntensity: 10 });
+    M.lampGreen = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0x30ff70, emissiveIntensity: 6 });
+    M.lampOff = simple({ color: 0x202224, roughness: 0.2, metalness: 0 });
+    M.hazard = this._hazardMat();
+    M.signs = {};
+    return M;
+  }
+
+  _hazardMat() {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#c49a14'; g.fillRect(0, 0, 256, 64);
+    g.fillStyle = '#111';
+    for (let i = -2; i < 10; i++) { g.beginPath(); g.moveTo(i * 32, 64); g.lineTo(i * 32 + 16, 64); g.lineTo(i * 32 + 48, 0); g.lineTo(i * 32 + 32, 0); g.fill(); }
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 8;
+    const t = this.tg.get('paintedMetal', 3);
+    return patchMaterial(new THREE.MeshStandardMaterial({ map: tex, roughnessMap: t.ormMap, normalMap: t.normalMap, roughness: 1.1, metalness: 0 }), { grime: 'metal' });
+  }
+
+  sign(text, opts = {}) {
+    const key = text + JSON.stringify(opts);
+    if (this.mats.signs[key]) return this.mats.signs[key];
+    const w = opts.w || 512, h = opts.h || 160;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = opts.bg || '#d9d4c4'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = opts.fg || '#1a1a1a'; g.lineWidth = 8; g.strokeRect(10, 10, w - 20, h - 20);
+    g.fillStyle = opts.fg || '#1a1a1a';
+    g.font = `700 ${opts.size || 64}px Rajdhani, Arial Narrow, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const lines = text.split('\n');
+    lines.forEach((ln, i) => g.fillText(ln, w / 2, h / 2 + (i - (lines.length - 1) / 2) * (opts.size || 64) * 1.05));
+    // grime
+    for (let i = 0; i < 1600; i++) {
+      g.fillStyle = `rgba(${40 + Math.random() * 40},${30 + Math.random() * 20},10,${Math.random() * 0.12})`;
+      const r = Math.random() * 6; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, r, 0, 6.3); g.fill();
+    }
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    const m = patchMaterial(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0, emissive: opts.glow ? 0xffffff : 0x000000, emissiveMap: opts.glow ? tex : null, emissiveIntensity: opts.glow || 0 }), {});
+    this.mats.signs[key] = m;
+    return m;
+  }
+}

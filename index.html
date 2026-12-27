@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SECTOR 9 — Outbreak</title>
+<meta name="claude:search" content="A browser first-person zombie survival shooter set in a dark, abandoned industrial research facility. Fight waves of infected with pistols, shotguns and rifles, buy gear between waves, and face a final boss. Realistic lighting, volumetric fog and gore, similar to co-op wave shooters." />
+<link rel="stylesheet" href="/src/ui/style.css" />
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/" } }</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="view"></canvas>
+
+  <!-- ============ HUD ============ -->
+  <div id="hud" class="hidden">
+    <div id="damage-vignette"></div>
+    <div id="dmg-indicators"></div>
+    <div id="scope-overlay"><div class="scope-ring"></div></div>
+
+    <div id="crosshair">
+      <i class="ch t"></i><i class="ch b"></i><i class="ch l"></i><i class="ch r"></i><i class="dot"></i>
+    </div>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+
+    <div id="hud-top">
+      <div class="wave-block">
+        <div class="wave-label">WAVE</div>
+        <div class="wave-num"><span id="wave-num">1</span><span class="wave-of">/<span id="wave-max">10</span></span></div>
+      </div>
+      <div class="zeds-block">
+        <div class="zeds-num" id="zeds-left">0</div>
+        <div class="zeds-label">HOSTILES</div>
+      </div>
+      <div class="timer-block" id="timer-block">
+        <div class="zeds-num" id="prep-timer">30</div>
+        <div class="zeds-label">NEXT WAVE</div>
+      </div>
+    </div>
+
+    <div id="hud-score">
+      <div><span class="lbl">SCORE</span><span id="score">0</span></div>
+      <div><span class="lbl">KILLS</span><span id="kills">0</span></div>
+      <div class="cash"><span class="lbl">CREDITS</span><span id="cash">0</span></div>
+    </div>
+
+    <div id="hud-health">
+      <div class="vital">
+        <svg viewBox="0 0 24 24"><path d="M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7z"/></svg>
+        <div class="vital-num" id="hp-num">100</div>
+        <div class="bar"><div class="fill hp" id="hp-bar"></div><div class="ghost" id="hp-ghost"></div></div>
+      </div>
+      <div class="vital armor">
+        <svg viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.5 9.5-8 11-4.5-1.5-8-6-8-11V5z"/></svg>
+        <div class="vital-num" id="ar-num">0</div>
+        <div class="bar"><div class="fill ar" id="ar-bar"></div></div>
+      </div>
+      <div class="nades"><span class="nade-ico"></span><span id="nades">2</span></div>
+      <div id="hud-class"><svg viewBox="0 0 24 24"><path id="hc-icon" d=""/></svg><span id="hc-name"></span><span id="hc-lvl"></span><div class="hc-bar"><div id="hc-fill"></div></div></div>
+    </div>
+
+    <div id="hud-ammo">
+      <div class="weapon-name" id="weapon-name">SERVICE PISTOL</div>
+      <div class="ammo-row">
+        <span class="mag" id="ammo-mag">15</span><span class="slash">/</span><span class="reserve" id="ammo-res">60</span>
+      </div>
+      <div class="ammo-pips" id="ammo-pips"></div>
+      <div class="weapon-slots" id="weapon-slots"></div>
+    </div>
+
+    <div id="interact-prompt"></div>
+    <div id="center-msg"><div class="cm-title" id="cm-title"></div><div class="cm-sub" id="cm-sub"></div></div>
+    <div id="kill-feed"></div>
+    <div id="stats-overlay"></div>
+  </div>
+
+  <!-- ============ SHOP ============ -->
+  <div id="shop" class="panel hidden">
+    <div class="panel-inner wide">
+      <div class="panel-head"><h2>SUPPLY TERMINAL</h2><button id="btn-shop-class" class="class-btn small">CHANGE CLASS</button><div class="shop-cash">CREDITS <span id="shop-cash">0</span></div></div>
+      <div id="shop-list"></div>
+      <div class="panel-foot">Press <b>B</b> or <b>ESC</b> to close &nbsp;·&nbsp; Next wave in <span id="shop-timer">0</span>s</div>
+    </div>
+  </div>
+
+  <!-- ============ MENUS ============ -->
+  <div id="menu" class="panel">
+    <div class="menu-bg"></div>
+    <div class="panel-inner">
+      <div class="title-block">
+        <div class="title-pre">BIOLOGICAL CONTAINMENT FAILURE</div>
+        <h1>SECTOR&nbsp;9</h1>
+        <div class="title-sub">OUTBREAK</div>
+      </div>
+      <div id="loading">
+        <div class="load-label" id="load-label">Initializing…</div>
+        <div class="load-bar"><div id="load-fill"></div></div>
+      </div>
+      <div id="menu-buttons" class="hidden">
+        <button id="btn-play" class="primary">ENTER FACILITY</button>
+        <button id="btn-class" class="class-btn">CLASS: <span id="menu-class">BREACHER</span></button>
+        <div class="mode-row">
+          <label><input type="radio" name="mode" value="standard" checked /> 10 Waves + Boss</label>
+          <label><input type="radio" name="mode" value="endless" /> Endless</label>
+        </div>
+        <button id="btn-settings">SETTINGS</button>
+        <div class="controls-help">
+          <div><b>WASD</b> move · <b>SHIFT</b> sprint · <b>CTRL/C</b> crouch · <b>SPACE</b> jump · <b>Q/E</b> lean</div>
+          <div><b>LMB</b> fire · <b>RMB</b> aim · <b>R</b> reload · <b>F</b> flashlight · <b>G</b> grenade · <b>V</b> melee · <b>H</b> stim</div>
+          <div><b>1-5 / Wheel</b> weapons · <b>B</b> supply terminal (between waves) · <b>ESC</b> pause</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="classes" class="panel hidden">
+    <div class="panel-inner wide">
+      <div class="panel-head"><h2>CHOOSE CLASS</h2><div class="cls-note">Classes level up from damage and kills with their own weapons, even while you play another class.</div></div>
+      <div id="cls-list"></div>
+      <div id="cls-detail"></div>
+      <button id="btn-cls-back" class="primary">CONFIRM</button>
+    </div>
+  </div>
+
+  <div id="pause" class="panel hidden">
+    <div class="panel-inner">
+      <h2>PAUSED</h2>
+      <button id="btn-resume" class="primary">RESUME</button>
+      <button id="btn-settings2">SETTINGS</button>
+      <button id="btn-quit">ABANDON RUN</button>
+    </div>
+  </div>
+
+  <div id="settings" class="panel hidden">
+    <div class="panel-inner">
+      <h2>SETTINGS</h2>
+      <div class="set-grid">
+        <label>Graphics Quality</label>
+        <select id="set-quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select>
+        <label>Render Resolution</label>
+        <select id="set-res"><option value="native">Native (device pixels)</option><option value="1">100% CSS</option><option value="0.85">85%</option><option value="0.7">70%</option><option value="0.5">50%</option></select>
+        <label>Field of View <span id="fov-val"></span></label>
+        <input type="range" id="set-fov" min="65" max="105" step="1" />
+        <label>Mouse Sensitivity <span id="sens-val"></span></label>
+        <input type="range" id="set-sens" min="0.2" max="3" step="0.05" />
+        <label>Master Volume <span id="vol-val"></span></label>
+        <input type="range" id="set-vol" min="0" max="1" step="0.01" />
+        <label>Brightness <span id="bri-val"></span></label>
+        <input type="range" id="set-bri" min="0.6" max="1.6" step="0.02" />
+        <label>Show FPS</label>
+        <input type="checkbox" id="set-fps" />
+      </div>
+      <div class="set-note">Quality changes rebuild shaders and may re-bake lighting.</div>
+      <button id="btn-set-back" class="primary">BACK</button>
+    </div>
+  </div>
+
+  <div id="gameover" class="panel hidden">
+    <div class="panel-inner">
+      <h2 id="go-title">YOU DIED</h2>
+      <div id="go-sub"></div>
+      <div id="go-stats"></div>
+      <button id="btn-retry" class="primary">TRY AGAIN</button>
+      <button id="btn-menu">MAIN MENU</button>
+    </div>
+  </div>
+
+  <div id="fps"></div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

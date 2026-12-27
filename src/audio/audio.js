@@ -1,0 +1,445 @@
+// Procedural audio: every sound is synthesized into AudioBuffers at startup
+// (several random variants each), then played through HRTF panners with distance
+// attenuation, occlusion low-pass and a shared convolution reverb whose send
+// follows the size of the room the listener is in.
+
+const SR = 44100;
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// ------------------------------------------------------------------ tiny DSP kit
+function biquad(type, f, q = 0.707, gainDb = 0) {
+  const w = 2 * Math.PI * f / SR, c = Math.cos(w), s = Math.sin(w), a = s / (2 * q), A = Math.pow(10, gainDb / 40);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0; a0 = 1 + a; a1 = -2 * c; a2 = 1 - a; }
+  else if (type === 'hp') { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0; a0 = 1 + a; a1 = -2 * c; a2 = 1 - a; }
+  else if (type === 'bp') { b0 = a; b1 = 0; b2 = -a; a0 = 1 + a; a1 = -2 * c; a2 = 1 - a; }
+  else { b0 = 1 + a * A; b1 = -2 * c; b2 = 1 - a * A; a0 = 1 + a / A; a1 = -2 * c; a2 = 1 - a / A; } // peak
+  b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  return (x) => { const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; };
+}
+const mk = (dur) => new Float32Array(Math.max(1, Math.floor(dur * SR)));
+function normalize(d, peak = 0.9) { let m = 0; for (const v of d) m = Math.max(m, Math.abs(v)); if (m > 0) for (let i = 0; i < d.length; i++) d[i] *= peak / m; return d; }
+function fadeEdges(d, inS = 0.002, outS = 0.01) {
+  const a = Math.floor(inS * SR), b = Math.floor(outS * SR);
+  for (let i = 0; i < a && i < d.length; i++) d[i] *= i / a;
+  for (let i = 0; i < b && i < d.length; i++) d[d.length - 1 - i] *= i / b;
+  return d;
+}
+let _brown = 0;
+const brown = () => { _brown = (_brown + (Math.random() * 2 - 1) * 0.02) * 0.998; return _brown * 3.5; };
+
+// ------------------------------------------------------------------ generators
+function gunshot(p) {
+  const d = mk(p.tail + 0.1);
+  const crackHP = biquad('hp', p.crackF), bodyLP = biquad('lp', p.bodyF, 0.9), tailLP = biquad('lp', p.tailF, 0.6), tailLP2 = biquad('lp', p.tailF * 0.5, 0.6);
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    const crack = crackHP(n) * Math.exp(-t / 0.004) * p.crack;
+    const body = bodyLP(n) * Math.exp(-t / p.bodyT) * p.body;
+    const f = p.thumpF * (0.35 + 0.65 * Math.exp(-t / 0.03));
+    ph += 2 * Math.PI * f / SR;
+    const thump = Math.sin(ph) * Math.exp(-t / p.thumpT) * p.thump;
+    const tail = tailLP2(tailLP(n)) * Math.exp(-t / (p.tail * 0.32)) * p.tailAmt * Math.min(1, t / 0.01);
+    d[i] = Math.tanh((crack + body + thump + tail) * p.drive);
+  }
+  return fadeEdges(normalize(d, 0.95), 0.0003, 0.05);
+}
+
+function click(o = {}) {
+  const dur = o.dur || 0.06;
+  const d = mk(dur);
+  const bp = biquad('bp', o.f || 3200, o.q || 4), bp2 = biquad('bp', (o.f || 3200) * 0.37, 6), lp = biquad('lp', 9000);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    const tr = Math.exp(-t / (o.decay || 0.006));
+    d[i] = lp(bp(n) * tr * 1.0 + bp2(n) * Math.exp(-t / ((o.decay || 0.006) * 2.5)) * (o.low ?? 0.6));
+    if (o.second && t > o.second) { const t2 = t - o.second; d[i] += bp(n) * Math.exp(-t2 / 0.005) * 0.7; }
+  }
+  return fadeEdges(normalize(d, o.vol || 0.7), 0.0002, 0.005);
+}
+
+function metalRing(freqs, dur, o = {}) {
+  const d = mk(dur);
+  const phs = freqs.map(() => Math.random() * 6.28);
+  const hp = biquad('hp', 400);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR;
+    let v = 0;
+    freqs.forEach((f, k) => { v += Math.sin(phs[k] + 2 * Math.PI * f * t) * Math.exp(-t / (o.decay || 0.15) * (1 + k * 0.4)) / (1 + k * 0.6); });
+    v += (Math.random() * 2 - 1) * Math.exp(-t / 0.003) * (o.hit ?? 0.8);
+    d[i] = hp(v);
+  }
+  return fadeEdges(normalize(d, o.vol || 0.6), 0.0002, 0.01);
+}
+
+function impact(kind) {
+  if (kind === 'metal') return metalRing([rnd(1800, 2600), rnd(3400, 4200), rnd(5100, 6100), rnd(900, 1200)], 0.35, { decay: 0.09, vol: 0.55 });
+  const d = mk(0.18);
+  const lp = biquad('lp', kind === 'flesh' ? 900 : kind === 'wood' ? 1800 : 3200, 0.8), lp2 = biquad('lp', 260, 0.9);
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    ph += 2 * Math.PI * (kind === 'flesh' ? 110 : 180) * (0.5 + 0.5 * Math.exp(-t / 0.02)) / SR;
+    let v = lp(n) * Math.exp(-t / (kind === 'flesh' ? 0.03 : 0.012)) + Math.sin(ph) * Math.exp(-t / 0.025) * 0.5;
+    if (kind === 'flesh') v += lp2(n) * Math.exp(-t / 0.06) * 1.2 * (1 + Math.sin(t * 380) * 0.5);
+    if (kind === 'concrete' || kind === 'floor') v += (Math.random() < 0.002 ? (Math.random() * 2 - 1) * 2 : 0) * Math.exp(-t / 0.08); // grit
+    d[i] = v;
+  }
+  return fadeEdges(normalize(d, 0.75), 0.0002, 0.02);
+}
+
+/** source-filter "voice": jittered glottal pulse train through formant resonators */
+function voice(o) {
+  const d = mk(o.dur);
+  const forms = o.formants.map(([f, q, g]) => ({ f: biquad('bp', f, q), g }));
+  const hp = biquad('hp', 70), lp = biquad('lp', o.lp || 4500);
+  let ph = 0, jit = 0, amp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, k = t / o.dur;
+    jit += ((Math.random() * 2 - 1) * 0.6 - jit * 0.02);
+    const f0 = o.f0(k) * (1 + jit * o.jitter) * (1 + Math.sin(t * o.vibF * 6.28) * o.vib);
+    ph += f0 / SR;
+    if (ph > 1) ph -= 1;
+    // LF-ish glottal pulse + aspiration noise + vocal-fry gating
+    const g = Math.pow(Math.max(0, Math.sin(ph * Math.PI)), 3) - 0.4 + (ph < 0.08 ? -1.6 * (1 - ph / 0.08) : 0);
+    const fry = o.fry ? (Math.sin(t * 6.28 * o.fry) > -0.2 ? 1 : 0.25) : 1;
+    const noise = (Math.random() * 2 - 1) * o.breath;
+    const src = (g * (1 - o.breath) + noise) * fry;
+    amp += (o.env(k) - amp) * 0.01;
+    let v = 0;
+    for (const fm of forms) v += fm.f(src) * fm.g;
+    d[i] = Math.tanh(lp(hp(v)) * amp * (o.drive || 3));
+  }
+  return fadeEdges(normalize(d, o.vol || 0.8), 0.01, 0.06);
+}
+
+const env = (a, s, r) => (k) => (k < a ? k / a : k > 1 - r ? Math.max(0, (1 - k) / r) : 1) * (s ?? 1);
+
+function groan(deep = 1) {
+  const base = rnd(70, 110) / deep;
+  const sh = Math.random();
+  return voice({
+    dur: rnd(1.2, 2.4), f0: (k) => base * (1 + Math.sin(k * 3.1 + sh * 6) * 0.18 - k * 0.15), jitter: 0.08, vib: 0.03, vibF: rnd(3, 6),
+    breath: 0.45, fry: rnd(18, 34), formants: [[rnd(450, 650) / Math.sqrt(deep), 4, 1], [rnd(900, 1200) / Math.sqrt(deep), 5, 0.6], [2500, 7, 0.25]],
+    env: env(0.15, 1, 0.35), drive: 4, lp: 3200, vol: 0.75,
+  });
+}
+function snarl() {
+  const base = rnd(120, 180);
+  return voice({
+    dur: rnd(0.5, 0.9), f0: (k) => base * (1.2 - k * 0.4), jitter: 0.12, vib: 0.05, vibF: 9, breath: 0.6, fry: rnd(30, 45),
+    formants: [[rnd(600, 800), 3, 1], [rnd(1300, 1700), 4, 0.8], [2800, 6, 0.4]], env: env(0.05, 1, 0.5), drive: 6, vol: 0.85,
+  });
+}
+function scream(female = true) {
+  const base = female ? rnd(480, 620) : rnd(250, 320);
+  return voice({
+    dur: rnd(1.6, 2.2), f0: (k) => base * (0.8 + 0.4 * Math.min(1, k * 4) - k * 0.2), jitter: 0.05, vib: 0.06, vibF: 7, breath: 0.35, fry: 0,
+    formants: [[900, 3, 1], [1600, 4, 0.9], [3000, 5, 0.6], [4200, 6, 0.3]], env: env(0.06, 1, 0.3), drive: 8, lp: 7000, vol: 0.95,
+  });
+}
+function roar() {
+  const base = rnd(55, 70);
+  return voice({
+    dur: 2.4, f0: (k) => base * (0.9 + 0.5 * Math.sin(k * Math.PI)), jitter: 0.15, vib: 0.04, vibF: 5, breath: 0.55, fry: 22,
+    formants: [[350, 3, 1], [800, 3, 0.9], [1900, 4, 0.5]], env: env(0.1, 1, 0.3), drive: 9, lp: 2600, vol: 1,
+  });
+}
+function grunt() {
+  const base = rnd(100, 130);
+  return voice({ dur: rnd(0.22, 0.35), f0: (k) => base * (1.1 - k * 0.3), jitter: 0.04, vib: 0, vibF: 1, breath: 0.4, fry: 0,
+    formants: [[550, 5, 1], [1100, 6, 0.5], [2400, 8, 0.2]], env: env(0.08, 1, 0.5), drive: 3, vol: 0.6 });
+}
+
+function footstep(surface, heavy = 1) {
+  const d = mk(0.16);
+  const lp = biquad('lp', surface === 'metal' ? 4000 : surface === 'wet' ? 2400 : 1500, 0.9), lp2 = biquad('lp', 180 / heavy, 0.7);
+  const bp = biquad('bp', rnd(2400, 3200), 5);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    const heel = Math.exp(-t / 0.012), toe = t > 0.035 ? Math.exp(-(t - 0.035) / 0.02) * 0.6 : 0;
+    let v = lp(n) * (heel + toe) * 0.6 + lp2(n) * Math.exp(-t / 0.03) * 2 * heavy;
+    if (surface === 'metal') v += bp(n) * Math.exp(-t / 0.04) * 0.6;
+    if (surface === 'wet') v += biquad('bp', 1200, 2)(n) * 0 + (Math.random() * 2 - 1) * Math.exp(-t / 0.05) * 0.25 * (Math.sin(t * 900) > 0.6 ? 1 : 0.2);
+    d[i] = v;
+  }
+  return fadeEdges(normalize(d, 0.5), 0.0005, 0.02);
+}
+
+function explosion() {
+  const d = mk(3.2);
+  const lp = biquad('lp', 1400, 0.7), lp2 = biquad('lp', 90, 0.8), tail = biquad('lp', 400, 0.6);
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    ph += 2 * Math.PI * (55 * (0.4 + 0.6 * Math.exp(-t / 0.15))) / SR;
+    const v = lp(n) * Math.exp(-t / 0.07) * 1.5 + lp2(n) * Math.exp(-t / 0.5) * 5 + Math.sin(ph) * Math.exp(-t / 0.35) * 1.4 + tail(n) * Math.exp(-t / 0.9) * 0.8;
+    d[i] = Math.tanh(v * 1.6);
+  }
+  return fadeEdges(normalize(d, 1), 0.0002, 0.2);
+}
+
+function swish() {
+  const d = mk(0.22);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, k = t / 0.22;
+    const f = biquad('bp', 600 + 2400 * Math.sin(k * Math.PI), 1.5);
+    d[i] = (Math.random() * 2 - 1) * Math.sin(k * Math.PI) ** 2;
+  }
+  const bp = biquad('bp', 1600, 0.9);
+  for (let i = 0; i < d.length; i++) d[i] = bp(d[i]);
+  return fadeEdges(normalize(d, 0.5));
+}
+
+function heartbeat() {
+  const d = mk(0.9);
+  const lp = biquad('lp', 70, 1);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR;
+    const p = (t < 0.12 ? Math.sin(t / 0.12 * Math.PI) : 0) + (t > 0.25 && t < 0.35 ? 0.7 * Math.sin((t - 0.25) / 0.1 * Math.PI) : 0);
+    d[i] = lp((Math.random() * 2 - 1) * 0.3 + p * Math.sin(t * 2 * Math.PI * 48));
+  }
+  return normalize(d, 0.8);
+}
+
+function loopNoise(dur, fn) {
+  const d = mk(dur);
+  for (let i = 0; i < d.length; i++) d[i] = fn(i / SR, Math.random() * 2 - 1);
+  // crossfade loop seam
+  const x = Math.floor(0.3 * SR);
+  for (let i = 0; i < x; i++) { const a = i / x; d[i] = d[i] * a + d[d.length - x + i] * (1 - a); }
+  return normalize(d.subarray(0, d.length - x), 0.6);
+}
+
+function ventilation() {
+  const lp = biquad('lp', 220, 0.6), lp2 = biquad('lp', 900, 0.5), pk = biquad('peak', 120, 4, 9);
+  return loopNoise(9, (t, n) => pk(lp(n) * (0.8 + 0.2 * Math.sin(t * 0.7 * 6.28)) + lp2(n) * 0.08) + Math.sin(t * 2 * Math.PI * 59) * 0.03);
+}
+function hum() {
+  return loopNoise(4.3, (t, n) => {
+    const h = Math.sin(t * 2 * Math.PI * 100) * 0.5 + Math.sin(t * 2 * Math.PI * 200) * 0.22 + Math.sin(t * 2 * Math.PI * 300) * 0.12 + Math.sin(t * 2 * Math.PI * 120) * 0.1;
+    return h * (0.9 + 0.1 * Math.sin(t * 13)) + n * 0.015;
+  });
+}
+function machinery() {
+  const lp = biquad('lp', 160, 0.7), bp = biquad('bp', 640, 3);
+  return loopNoise(6.4, (t, n) => {
+    const thud = Math.pow(Math.max(0, Math.sin(t * 2 * Math.PI * 2.5)), 30);
+    return lp(n) * 1.2 + Math.sin(t * 2 * Math.PI * 47) * 0.35 + bp(n) * thud * 2 + Math.sin(t * 2 * Math.PI * 94) * 0.1;
+  });
+}
+function drips() {
+  const d = mk(7);
+  for (let k = 0; k < 9; k++) {
+    const s = Math.floor(rnd(0, 6.6) * SR), f = rnd(900, 2200);
+    for (let i = 0; i < 0.12 * SR && s + i < d.length; i++) { const t = i / SR; d[s + i] += Math.sin(2 * Math.PI * f * (1 + t * 6) * t) * Math.exp(-t / 0.02) * rnd(0.3, 1); }
+  }
+  const lp = biquad('lp', 400);
+  for (let i = 0; i < d.length; i++) d[i] += lp(Math.random() * 2 - 1) * 0.15;
+  return normalize(d, 0.5);
+}
+function distantMetal() {
+  const base = rnd(120, 400);
+  const d = metalRing([base, base * 2.76, base * 5.4, base * 1.47], 3, { decay: 0.6, hit: 0.3, vol: 0.5 });
+  const lp = biquad('lp', 1200);
+  for (let i = 0; i < d.length; i++) d[i] = lp(d[i]);
+  return d;
+}
+
+function impulseResponse(ctx, dur, decay) {
+  const len = Math.floor(dur * ctx.sampleRate);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    const lp = biquad('lp', 5000, 0.5);
+    let lpk = 1;
+    for (let i = 0; i < len; i++) {
+      const t = i / ctx.sampleRate;
+      // early reflections + diffuse tail, darker over time
+      const er = (t < 0.08 && Math.random() < 0.004) ? (Math.random() * 2 - 1) * 2 : 0;
+      lpk = Math.exp(-t * 2.2);
+      const v = (Math.random() * 2 - 1) * Math.pow(1 - t / dur, decay) * Math.exp(-t * 2.6);
+      d[i] = lp(v) * (0.35 + 0.65 * lpk) + v * 0.15 * lpk + er;
+    }
+  }
+  return buf;
+}
+
+// ------------------------------------------------------------------ engine
+const WEAPON_SHOTS = {
+  pistol:  { crack: 1.0, crackF: 2500, body: 1.0, bodyF: 3400, bodyT: 0.03, thump: 0.9, thumpF: 150, thumpT: 0.05, tail: 0.9, tailF: 900, tailAmt: 0.35, drive: 2.2 },
+  smg:     { crack: 0.9, crackF: 2800, body: 0.9, bodyF: 3800, bodyT: 0.022, thump: 0.7, thumpF: 170, thumpT: 0.04, tail: 0.7, tailF: 1100, tailAmt: 0.3, drive: 2.0 },
+  rifle:   { crack: 1.3, crackF: 2200, body: 1.2, bodyF: 3000, bodyT: 0.04, thump: 1.1, thumpF: 120, thumpT: 0.06, tail: 1.3, tailF: 800, tailAmt: 0.45, drive: 2.8 },
+  shotgun: { crack: 1.0, crackF: 1500, body: 1.6, bodyF: 2200, bodyT: 0.07, thump: 1.6, thumpF: 85, thumpT: 0.11, tail: 1.6, tailF: 600, tailAmt: 0.55, drive: 3.2 },
+  sniper:  { crack: 1.6, crackF: 1800, body: 1.4, bodyF: 2600, bodyT: 0.06, thump: 1.5, thumpF: 90, thumpT: 0.1, tail: 2.2, tailF: 650, tailAmt: 0.6, drive: 3.6 },
+};
+
+export class Audio {
+  constructor() {
+    this.ctx = null; this.buffers = {}; this.voices = []; this.volume = 0.8; this.ready = false;
+    this.level = null; this.listenerPos = { x: 0, y: 0, z: 0 };
+  }
+
+  /** build buffers (CPU synthesis) — can run before the context exists */
+  synthesize() {
+    const B = this.buffers;
+    const v = (n, f) => Array.from({ length: n }, f);
+    for (const [k, p] of Object.entries(WEAPON_SHOTS)) B['shot_' + k] = v(3, () => gunshot({ ...p, bodyF: p.bodyF * rnd(0.9, 1.1), thumpF: p.thumpF * rnd(0.92, 1.08) }));
+    B.sub = [(() => { const d = mk(0.22); let ph = 0; for (let i = 0; i < d.length; i++) { const t = i / SR; ph += 2 * Math.PI * (62 * (0.55 + 0.45 * Math.exp(-t / 0.04))) / SR; d[i] = Math.tanh(Math.sin(ph) * Math.exp(-t / 0.07) * 2.2); } return fadeEdges(normalize(d, 0.95), 0.0005, 0.03); })()];
+    B.mech = v(3, () => click({ f: rnd(3500, 4500), decay: 0.004, low: 0.5, dur: 0.05, vol: 0.5 }));
+    B.headshot = v(3, () => { const d = impact('flesh'); const c = click({ f: 2200, decay: 0.005, low: 1.2, dur: 0.06, vol: 0.9 }); for (let i = 0; i < c.length; i++) d[i] += c[i] * 1.2; return normalize(d, 0.9); });
+    B.killconfirm = [click({ f: 900, decay: 0.03, low: 1.5, dur: 0.15, vol: 0.6 })];
+    B.levelup = [loopNoise(1.6, (t) => [523, 659, 784].reduce((a, f, i) => a + Math.sin(2 * Math.PI * f * t) * Math.exp(-Math.max(0, t - i * 0.12) * 3) * (t > i * 0.12 ? 1 : 0), 0) * 0.4)];
+    B.dry = v(2, () => click({ f: 2600, decay: 0.004, vol: 0.5 }));
+    B.magOut = v(2, () => click({ f: 1800, decay: 0.01, low: 1, second: 0.05, dur: 0.12 }));
+    B.magIn = v(2, () => click({ f: 1400, decay: 0.012, low: 1.2, second: 0.04, dur: 0.14, vol: 0.8 }));
+    B.boltBack = v(2, () => click({ f: 2200, decay: 0.008, low: 0.8, second: 0.07, dur: 0.14 }));
+    B.boltFwd = v(2, () => click({ f: 2800, decay: 0.006, low: 1, dur: 0.08, vol: 0.8 }));
+    B.pumpBack = v(2, () => click({ f: 1200, decay: 0.02, low: 1.4, dur: 0.12, vol: 0.8 }));
+    B.pumpFwd = v(2, () => click({ f: 1600, decay: 0.012, low: 1.3, second: 0.03, dur: 0.12, vol: 0.85 }));
+    B.shellIn = v(3, () => click({ f: 900, decay: 0.015, low: 1.5, dur: 0.1, vol: 0.6 }));
+    B.slide = v(2, () => click({ f: 3000, decay: 0.006, low: 0.6, second: 0.06, dur: 0.12 }));
+    B.equip = v(2, () => click({ f: 1500, decay: 0.02, low: 0.7, second: 0.08, dur: 0.16, vol: 0.5 }));
+    B.casing = v(4, () => metalRing([rnd(5200, 6800), rnd(8000, 9500), rnd(3000, 3800)], 0.18, { decay: 0.04, vol: 0.35, hit: 0.3 }));
+    B.shell = v(3, () => { const d = impact('wood'); return d; });
+    B.imp_concrete = v(3, () => impact('concrete'));
+    B.imp_floor = B.imp_concrete;
+    B.imp_wood = v(2, () => impact('wood'));
+    B.imp_metal = v(4, () => impact('metal'));
+    B.imp_flesh = v(4, () => impact('flesh'));
+    B.gib = v(3, () => impact('flesh'));
+    B.groan = v(8, () => groan(1));
+    B.groanDeep = v(3, () => groan(1.6));
+    B.snarl = v(5, () => snarl());
+    B.scream = v(2, () => scream(true));
+    B.roar = v(2, () => roar());
+    B.grunt = v(4, () => grunt());
+    B.step_concrete = v(4, () => footstep('concrete'));
+    B.step_metal = v(4, () => footstep('metal'));
+    B.step_wet = v(4, () => footstep('wet'));
+    B.zstep = v(4, () => footstep('concrete', 1.4));
+    B.zstepHeavy = v(3, () => footstep('concrete', 2.6));
+    B.explosion = v(2, () => explosion());
+    B.swish = v(2, () => swish());
+    B.heartbeat = [heartbeat()];
+    B.hitmark = [click({ f: 4200, decay: 0.003, vol: 0.35, low: 0.1 })];
+    B.pin = [metalRing([3200, 5400], 0.25, { decay: 0.06, vol: 0.4 })];
+    B.bounce = v(2, () => metalRing([rnd(700, 900), rnd(1800, 2300)], 0.2, { decay: 0.05, vol: 0.5 }));
+    B.metalDistant = v(4, () => distantMetal());
+    B.buy = [click({ f: 1800, decay: 0.03, dur: 0.2, vol: 0.4, second: 0.08 })];
+    B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.drips = [drips()];
+    // low warning drone for wave start (not music: a facility alarm tone)
+    B.alarm = [loopNoise(2.4, (t) => (Math.sin(2 * Math.PI * 440 * t) * 0.5 + Math.sin(2 * Math.PI * 554 * t) * 0.3) * (Math.sin(t * Math.PI / 1.2) > 0 ? 1 : 0.0) * Math.min(1, (t % 1.2) * 20) * Math.min(1, (1.2 - t % 1.2) * 10))];
+  }
+
+  init(volume) {
+    if (this.ctx) { this.ctx.resume(); return; }
+    const C = window.AudioContext || window.webkitAudioContext;
+    const ctx = this.ctx = new C({ latencyHint: 'interactive' });
+    // convert sample arrays into AudioBuffers
+    for (const [k, arr] of Object.entries(this.buffers)) {
+      this.buffers[k] = arr.map((d) => { const b = ctx.createBuffer(1, d.length, SR); b.copyToChannel(d, 0); return b; });
+    }
+    this.master = ctx.createGain();
+    this.comp = ctx.createDynamicsCompressor();
+    this.comp.threshold.value = -14; this.comp.knee.value = 10; this.comp.ratio.value = 5; this.comp.attack.value = 0.002; this.comp.release.value = 0.15;
+    this.master.connect(this.comp); this.comp.connect(ctx.destination);
+    this.dry = ctx.createGain(); this.dry.connect(this.master);
+    this.verb = ctx.createConvolver(); this.verb.buffer = impulseResponse(ctx, 2.6, 2.2);
+    this.verbIn = ctx.createGain(); this.verbIn.gain.value = 0.35;
+    this.verbOut = ctx.createGain(); this.verbOut.gain.value = 0.9;
+    this.verbIn.connect(this.verb); this.verb.connect(this.verbOut); this.verbOut.connect(this.master);
+    this.setVolume(volume);
+    this._startAmbience();
+    this.ready = true;
+  }
+
+  setVolume(v) { this.volume = v; if (this.master) this.master.gain.setTargetAtTime(v * 0.9, this.ctx.currentTime, 0.05); }
+
+  suspend(on) { if (!this.ctx) return; if (on) this.ctx.suspend(); else this.ctx.resume(); }
+
+  updateListener(pos, fwd, up, roomSize) {
+    if (!this.ready) return;
+    const L = this.ctx.listener, t = this.ctx.currentTime;
+    this.listenerPos = pos;
+    if (L.positionX) {
+      L.positionX.setTargetAtTime(pos.x, t, 0.01); L.positionY.setTargetAtTime(pos.y, t, 0.01); L.positionZ.setTargetAtTime(pos.z, t, 0.01);
+      L.forwardX.setTargetAtTime(fwd.x, t, 0.01); L.forwardY.setTargetAtTime(fwd.y, t, 0.01); L.forwardZ.setTargetAtTime(fwd.z, t, 0.01);
+      L.upX.setTargetAtTime(up.x, t, 0.01); L.upY.setTargetAtTime(up.y, t, 0.01); L.upZ.setTargetAtTime(up.z, t, 0.01);
+    } else { L.setPosition(pos.x, pos.y, pos.z); L.setOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z); }
+    // bigger rooms -> more reverb
+    const send = 0.18 + Math.min(1, roomSize / 9) * 0.4;
+    this.verbIn.gain.setTargetAtTime(send, t, 0.4);
+  }
+
+  /**
+   * play(name, pos?, opts) — pos null = 2D (player-local).
+   * opts: vol, rate, rateVar, ref (refDistance), occlude(bool), verb (send mul), loop
+   */
+  play(name, pos = null, o = {}) {
+    if (!this.ready) return null;
+    const list = this.buffers[name]; if (!list) return null;
+    const ctx = this.ctx;
+    if (this.voices.length > 56) { const v = this.voices.shift(); try { v.src.stop(); } catch { /* */ } }
+    const src = ctx.createBufferSource();
+    src.buffer = list[(Math.random() * list.length) | 0];
+    src.playbackRate.value = (o.rate || 1) * (1 + (Math.random() * 2 - 1) * (o.rateVar ?? 0.06));
+    src.loop = !!o.loop;
+    const g = ctx.createGain(); g.gain.value = o.vol ?? 1;
+    let node = src;
+    let lp = null;
+    if (pos) {
+      lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+      let occl = false;
+      if (o.occlude !== false && this.level) {
+        const lpPos = this.listenerPos;
+        occl = !this.level.los(pos.x, pos.z, lpPos.x, lpPos.z, Math.min(1.5, Math.max(0.4, pos.y)));
+      }
+      const dist = Math.hypot(pos.x - this.listenerPos.x, pos.z - this.listenerPos.z);
+      lp.frequency.value = occl ? 700 : Math.max(2500, 20000 - dist * 400);
+      if (occl) g.gain.value *= 0.55;
+      const p = ctx.createPanner();
+      p.panningModel = 'HRTF'; p.distanceModel = 'inverse';
+      p.refDistance = o.ref || 2; p.rolloffFactor = o.rolloff ?? 1.1; p.maxDistance = 120;
+      if (p.positionX) { p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z; } else p.setPosition(pos.x, pos.y, pos.z);
+      node.connect(lp); lp.connect(g); g.connect(p);
+      p.connect(this.dry);
+      const s = ctx.createGain(); s.gain.value = (o.verb ?? 1) * (occl ? 1.5 : 1); p.connect(s); s.connect(this.verbIn);
+      node = p;
+    } else {
+      node.connect(g); g.connect(this.dry);
+      const s = ctx.createGain(); s.gain.value = (o.verb ?? 0.6); g.connect(s); s.connect(this.verbIn);
+    }
+    src.start(ctx.currentTime + (o.delay || 0));
+    const voice = { src, gain: g, panner: pos ? node : null, lp };
+    this.voices.push(voice);
+    src.onended = () => { const i = this.voices.indexOf(voice); if (i >= 0) this.voices.splice(i, 1); };
+    return voice;
+  }
+
+  moveVoice(v, pos) { if (v && v.panner && v.panner.positionX) { const t = this.ctx.currentTime; v.panner.positionX.setTargetAtTime(pos.x, t, 0.03); v.panner.positionY.setTargetAtTime(pos.y, t, 0.03); v.panner.positionZ.setTargetAtTime(pos.z, t, 0.03); } }
+
+  _startAmbience() {
+    // global ventilation bed
+    this.play('vent', null, { loop: true, vol: 0.16, verb: 0.2, rateVar: 0 });
+    // positional machinery / hum / drips
+    const L = (name, x, y, z, vol, ref = 3) => this.play(name, { x, y, z }, { loop: true, vol, ref, occlude: false, rateVar: 0.02, rolloff: 1.3 });
+    L('machine', 8, 1.5, 42, 0.5, 4); L('machine', 12, 1.2, 50, 0.35, 3);
+    L('hum', 30, 3, 27.5, 0.08, 2); L('hum', 50, 3, 40, 0.08, 2); L('hum', 22, 2.8, 34, 0.07, 2);
+    L('drips', 64, 1, 12, 0.5, 3); L('drips', 10, 1, 10, 0.35, 3); L('drips', 63, 1, 44, 0.3, 3);
+    L('machine', 64, 1.2, 6, 0.25, 3);
+  }
+
+  /** random distant metal clanks / creaks */
+  ambientTick(dt, listener) {
+    if (!this.ready) return;
+    this._amb = (this._amb ?? 6) - dt;
+    if (this._amb <= 0) {
+      this._amb = rnd(7, 18);
+      const a = Math.random() * 6.28, r = rnd(18, 35);
+      this.play('metalDistant', { x: listener.x + Math.cos(a) * r, y: 3, z: listener.z + Math.sin(a) * r }, { vol: rnd(0.25, 0.5), ref: 6, occlude: false, verb: 2, rate: rnd(0.7, 1.1) });
+    }
+  }
+}

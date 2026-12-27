@@ -1,0 +1,10 @@
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage();
+page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+await page.goto('http://127.0.0.1:5173/?quality=high');
+await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 500 });
+await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.input.locked = true; g.player.god = true; g.waves.prepT = 0.1; });
+await page.waitForTimeout(3000);
+console.log(await page.evaluate(() => { const g = window.__game, w = g.waves; return JSON.stringify({ sp: w.spawnPoint(), cap: w.cap, cd: w.spawnCd, alive: g.zombies.alive, goal: g.flow.goal, d0: g.flow.distAt(3.5, 2.5), pl: g.player.pos.toArray(), mods: w.mods }); }));
+await ctx.close();

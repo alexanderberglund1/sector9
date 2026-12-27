@@ -1,0 +1,13 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = await b.newPage({ viewport: { width: 1280, height: 720 } });
+page.on('console', (m) => console.log(`[${m.type()}] ${m.text()}`.slice(0, 300)));
+page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+const t0 = Date.now();
+await page.goto('http://127.0.0.1:4173/'); const iv = setInterval(async () => { try { console.log(((Date.now()-t0)/1000).toFixed(1), await page.evaluate(() => document.getElementById('load-label').textContent)); } catch {} }, 1500);
+await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 300 });
+clearInterval(iv); console.log('fresh-profile menu after', (Date.now() - t0) / 1000, 's');
+await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.input.locked = true; });
+await page.waitForTimeout(2000);
+await page.screenshot({ path: 'test-shots/prod_start.png' });
+await b.close();

@@ -1,0 +1,154 @@
+// Zombie pooling, spawning, spatial hashing, LOD, hit-scan and area damage.
+import * as THREE from 'three';
+import { buildZombieGeometry } from './body.js';
+import { createZombieMaterial, randomizeLook } from './zmaterial.js';
+import { Zombie, ZTYPES } from './zombie.js';
+
+const TYPES = Object.keys(ZTYPES);
+const _ab = new THREE.Vector3(), _ao = new THREE.Vector3();
+
+/** ray vs capsule (iq). returns t or -1 */
+export function rayCapsule(ro, rd, pa, pb, r) {
+  _ab.subVectors(pb, pa); _ao.subVectors(ro, pa);
+  const baba = _ab.dot(_ab), bard = _ab.dot(rd), baoa = _ab.dot(_ao), rdoa = rd.dot(_ao), oaoa = _ao.dot(_ao);
+  let a = baba - bard * bard, b = baba * rdoa - baoa * bard, c = baba * oaoa - baoa * baoa - r * r * baba;
+  let h = b * b - a * c;
+  if (h >= 0 && a > 1e-9) {
+    const t = (-b - Math.sqrt(h)) / a;
+    const y = baoa + t * bard;
+    if (y > 0 && y < baba) return t;
+    // caps
+    const oc = y <= 0 ? _ao : new THREE.Vector3().subVectors(ro, pb);
+    b = rd.dot(oc); c = oc.dot(oc) - r * r; h = b * b - c;
+    if (h > 0) return -b - Math.sqrt(h);
+  } else if (a <= 1e-9) {
+    b = rd.dot(_ao); c = oaoa - r * r; h = b * b - c;
+    if (h > 0) return -b - Math.sqrt(h);
+  }
+  return -1;
+}
+
+export class ZombieManager {
+  constructor(scene, q) {
+    this.scene = scene; this.q = q;
+    this.assets = {};
+    this.pool = Object.fromEntries(TYPES.map((t) => [t, []]));
+    this.active = [];
+    this.grid = new Map();
+    this.frame = 0;
+  }
+
+  async build(progress) {
+    for (let i = 0; i < TYPES.length; i++) {
+      progress(i / TYPES.length, `Growing specimens — ${TYPES[i]}`);
+      await new Promise((r) => setTimeout(r, 0));
+      this.assets[TYPES[i]] = buildZombieGeometry(TYPES[i]);
+    }
+    progress(1, 'Specimens ready');
+  }
+
+  get alive() { let n = 0; for (const z of this.active) if (z.alive && !z.decor) n++; return n; }
+
+  spawn(type, x, z, opts = {}) {
+    let zb = this.pool[type].find((o) => !o.active);
+    if (!zb) {
+      zb = new Zombie(type, this.assets[type], createZombieMaterial());
+      this.pool[type].push(zb);
+    }
+    randomizeLook(zb.material, type);
+    zb.material.userData.local.zH.value = this.assets[type].height;
+    zb.spawn(x, z, opts);
+    zb.decor = !!opts.decor;
+    if (!zb.mesh.parent) this.scene.add(zb.mesh);
+    this.active.push(zb);
+    return zb;
+  }
+
+  /** a permanent corpse prop (environmental storytelling) */
+  corpse(type, x, z, yaw, style = 'back') {
+    const zb = this.spawn(type, x, z, { yaw, decor: true });
+    zb.state = 'chase';
+    zb._die('torso', new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), {});
+    zb.deathStyle = style; zb.deathT = 3; zb.corpseT = -1e9; zb.vel.set(0, 0, 0);
+    zb.material.userData.local.zBlood.value = 1;
+    return zb;
+  }
+
+  release(z) {
+    z.active = false; z.alive = false;
+    z.mesh.visible = false;
+    if (z.mesh.parent) z.mesh.parent.remove(z.mesh);
+    const i = this.active.indexOf(z); if (i >= 0) this.active.splice(i, 1);
+  }
+
+  clear() { for (const z of [...this.active]) this.release(z); }
+
+  _hash() {
+    this.grid.clear();
+    for (const z of this.active) {
+      if (z.dead) continue;
+      const k = (Math.floor(z.pos.x / 2) << 8) | Math.floor(z.pos.z / 2);
+      let l = this.grid.get(k); if (!l) this.grid.set(k, (l = [])); l.push(z);
+    }
+  }
+
+  *neighbors(z) {
+    const gx = Math.floor(z.pos.x / 2), gz = Math.floor(z.pos.z / 2);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const l = this.grid.get(((gx + dx) << 8) | (gz + dz)); if (l) yield* l;
+    }
+  }
+
+  update(dt, ctx, camera) {
+    this.frame++;
+    this._hash();
+    ctx.neighbors = (z) => this.neighbors(z);
+    const cam = camera.position;
+    let corpses = 0;
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const z = this.active[i];
+      z.update(dt, ctx);
+      if (z.dead && !z.decor) {
+        corpses++;
+        if (z.corpseT > 21) { this.release(z); continue; }
+      }
+      z.setLOD(cam.distanceTo(z.pos), this.q.zombieLodBias);
+      z.mesh.updateMatrixWorld(true);
+    }
+    // cap corpses
+    if (corpses > 14) {
+      const dead = this.active.filter((z) => z.dead && !z.decor).sort((a, b) => b.corpseT - a.corpseT);
+      for (let i = 0; i < corpses - 14; i++) dead[i].corpseT = Math.max(dead[i].corpseT, 18);
+    }
+  }
+
+  /** nearest zombie hit along a ray (alive or dead for blood) */
+  raycast(o, d, maxT, opts = {}) {
+    let best = null;
+    for (const z of this.active) {
+      if (z.decor && !opts.corpses) continue;
+      if (z.dead && !opts.corpses) continue;
+      if (opts.exclude && opts.exclude.has(z)) continue;
+      // broad phase: sphere around torso
+      const cx = z.pos.x - o.x, cy = z.pos.y + 1.0 * z.scale - o.y, cz = z.pos.z - o.z;
+      const tca = cx * d.x + cy * d.y + cz * d.z;
+      if (tca < -1.5 || tca > maxT + 1.5) continue;
+      const d2 = cx * cx + cy * cy + cz * cz - tca * tca;
+      const R = 1.3 * z.scale * Math.max(1, z.assets.variant.girth);
+      if (d2 > R * R) continue;
+      for (const hb of z.hitboxes(this.frame)) {
+        if (hb.r <= 0) continue;
+        const t = rayCapsule(o, d, hb.a, hb.b, hb.r);
+        if (t > 0 && t < maxT && (!best || t < best.t)) best = { t, zombie: z, zone: hb.zone, bone: hb.bone };
+      }
+    }
+    if (best) best.point = o.clone().addScaledVector(d, best.t);
+    return best;
+  }
+
+  inRadius(p, r) {
+    const out = [];
+    for (const z of this.active) if (!z.dead && !z.decor && z.pos.distanceTo(p) < r + z.radius) out.push(z);
+    return out;
+  }
+}
