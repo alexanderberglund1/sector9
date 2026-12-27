@@ -97,13 +97,15 @@
         <div class="load-bar"><div id="load-fill"></div></div>
       </div>
       <div id="menu-buttons" class="hidden">
-        <button id="btn-play" class="primary">ENTER FACILITY</button>
+        <button id="btn-continue" class="primary hidden">CONTINUE</button>
+        <button id="btn-play" class="primary">NEW RUN</button>
         <button id="btn-class" class="class-btn">CLASS: <span id="menu-class">BREACHER</span></button>
         <div class="mode-row">
           <label><input type="radio" name="mode" value="standard" checked /> 10 Waves + Boss</label>
           <label><input type="radio" name="mode" value="endless" /> Endless</label>
         </div>
         <button id="btn-settings">SETTINGS</button>
+        <div id="profile-line"></div>
         <div class="controls-help">
           <div><b>WASD</b> move · <b>SHIFT</b> sprint · <b>CTRL/C</b> crouch · <b>SPACE</b> jump · <b>Q/E</b> lean</div>
           <div><b>LMB</b> fire · <b>RMB</b> aim · <b>R</b> reload · <b>F</b> flashlight · <b>G</b> grenade · <b>V</b> melee · <b>H</b> stim</div>
@@ -127,6 +129,8 @@
       <h2>PAUSED</h2>
       <button id="btn-resume" class="primary">RESUME</button>
       <button id="btn-settings2">SETTINGS</button>
+      <button id="btn-savequit">SAVE &amp; QUIT</button>
+      <div class="save-hint">Your run is saved at the start of every wave break.</div>
       <button id="btn-quit">ABANDON RUN</button>
     </div>
   </div>
@@ -151,6 +155,13 @@
         <input type="checkbox" id="set-fps" />
       </div>
       <div class="set-note">Quality changes rebuild shaders and may re-bake lighting.</div>
+      <div class="save-box">
+        <div class="save-title">SAVE DATA</div>
+        <div class="save-desc">Progress saves automatically in this browser. To move it to another browser or PC, copy your save code and load it there.</div>
+        <div class="save-row"><button id="btn-save-copy">COPY SAVE CODE</button><button id="btn-save-load">LOAD SAVE CODE</button></div>
+        <textarea id="save-code" spellcheck="false" placeholder="Paste a save code here, then press LOAD SAVE CODE"></textarea>
+        <div id="save-msg"></div>
+      </div>
       <button id="btn-set-back" class="primary">BACK</button>
     </div>
   </div>

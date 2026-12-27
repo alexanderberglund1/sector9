@@ -14,6 +14,7 @@ import { Effects, DECAL } from '../fx/effects.js';
 import { Audio } from '../audio/audio.js';
 import { WaveDirector, STANDARD_WAVES } from './waves.js';
 import { rng } from '../world/props.js';
+import { profile, loadProfile, recordRun, loadRun, saveRun, clearRun, exportCode, importCode } from './save.js';
 import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, progress, loadProgress, saveProgress, levelFromXp, levelOf, computeMods } from './perks.js';
 
 const $ = (id) => document.getElementById(id);
@@ -64,7 +65,8 @@ export class Game {
     this._storytelling();
     this.player.onDamage = (a, from) => this._onPlayerDamage(a, from);
     this.player.onSecondWind = () => { this.message('SECOND WIND', '', 1.5); this.audio.play('heartbeat', null, { vol: 0.9 }); };
-    loadProgress(); this.applyMods();
+    loadProgress(); loadProfile(); this.applyMods();
+    addEventListener('beforeunload', () => saveProgress());
     // warm up shaders: render one frame with everything visible
     this.player.reset(); this.player.applyCamera(0);
     this._spawnDecor();
@@ -77,6 +79,7 @@ export class Game {
     this.state = 'menu';
     $('loading').classList.add('hidden');
     $('menu-buttons').classList.remove('hidden');
+    this._refreshMenu();
     addEventListener('resize', () => this._resize());
     this._resize();
     requestAnimationFrame(() => this._frame());
@@ -157,7 +160,20 @@ export class Game {
       this.startRun(mode);
     };
     $('btn-resume').onclick = () => this.resume();
-    $('btn-quit').onclick = () => this.toMenu();
+    $('btn-quit').onclick = () => { this._recordRun(false); clearRun(); this.toMenu(); };
+    $('btn-savequit').onclick = () => { saveProgress(); this.toMenu(); };
+    $('btn-continue').onclick = () => { const r = loadRun(); if (r) this.startRun(r.mode, r); };
+    $('btn-save-copy').onclick = async () => {
+      const code = exportCode(), box = $('save-code'), msg = $('save-msg');
+      box.value = code; msg.className = '';
+      try { await navigator.clipboard.writeText(code); msg.textContent = 'Save code copied to clipboard.'; }
+      catch { box.select(); msg.textContent = 'Select the code above and copy it (Ctrl+C).'; }
+    };
+    $('btn-save-load').onclick = () => {
+      const msg = $('save-msg'), err = importCode($('save-code').value);
+      msg.className = err ? 'err' : ''; msg.textContent = err || 'Save loaded.';
+      if (!err) { this.applyMods(); this._syncSettings(); this._refreshMenu(); }
+    };
     $('btn-retry').onclick = () => this.startRun(this.waves.mode);
     $('btn-menu').onclick = () => this.toMenu();
     const openSettings = (from) => { this.settingsFrom = from; show(from, false); show('settings', true); this._syncSettings(); };
@@ -202,8 +218,37 @@ export class Game {
     this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
   }
 
-  startRun(mode) {
+  /** checkpoint of everything needed to resume a run at a wave break */
+  _snapshot() {
+    const W = this.weapons, P = this.player;
+    return {
+      mode: this.waves.mode, wave: this.waves.wave, classId: progress.selected, stats: { ...this.stats },
+      hp: P.hp, armor: P.armor, nades: W.grenadesN, owned: { ...W.owned }, cur: W.cur,
+      ammo: Object.fromEntries(Object.entries(W.ammo).map(([k, a]) => [k, { mag: a.mag, res: a.res }])),
+    };
+  }
+
+  _recordRun(win) {
+    if (!this.stats || this._recorded) return;
+    this._recorded = true;
+    const w = this.waves.wave;
+    recordRun({ mode: this.waves.mode, wavesSurvived: (win || this.waves.phase === 'prep') ? w : Math.max(0, w - 1), kills: this.stats.kills, heads: this.stats.heads, time: this.stats.time, score: this.stats.score, win });
+    saveProgress();
+    this._refreshMenu();
+  }
+
+  _refreshMenu() {
+    const r = loadRun(), b = $('btn-continue');
+    b.classList.toggle('hidden', !r);
+    if (r) b.textContent = `CONTINUE — ${r.mode === 'endless' ? 'ENDLESS' : 'STANDARD'} · ${r.wave ? `WAVE ${r.wave} CLEARED` : 'WAVE 1'} · ${CLASSES[r.classId]?.name || ''}`;
+    const p = profile;
+    $('profile-line').textContent = p.runs ? `Runs ${p.runs} · Wins ${p.wins} · Kills ${p.kills} · Best wave ${p.best.standard || 0} (standard), ${p.best.endless || 0} (endless)` : '';
+  }
+
+  startRun(mode, snap = null) {
     this.audio.init(settings.volume);
+    this._recorded = false;
+    if (snap && CLASSES[snap.classId]) progress.selected = snap.classId;
     this.zombies.clear();
     this._spawnDecor();
     this.applyMods();
@@ -222,8 +267,25 @@ export class Game {
     this.show('hud', true);
     this.state = 'playing'; this.deadT = 0;
     this.pipeline.resetAdaptation();
-    this.message('SECTOR 9', 'CONTAINMENT FAILURE — SURVIVE', 4);
+    if (snap) this._restore(snap);
+    else { this.message('SECTOR 9', 'CONTAINMENT FAILURE — SURVIVE', 4); saveRun(this._snapshot()); }
+    this._refreshMenu();
     if (!this.testMode) this.input.lock();
+  }
+
+  _restore(s) {
+    const W = this.weapons, P = this.player;
+    Object.assign(this.stats, s.stats || {});
+    P.hp = Math.min(P.maxHp, s.hp ?? P.maxHp); P.armor = Math.min(this.mods.maxArmor, s.armor ?? P.armor);
+    W.grenadesN = Math.min(this.mods.maxNades, s.nades ?? W.grenadesN);
+    for (const k of Object.keys(W.ammo)) {
+      W.owned[k] = !!s.owned?.[k] || k === 'pistol';
+      if (s.ammo?.[k]) { W.ammo[k].mag = Math.min(W.defs[k].mag, s.ammo[k].mag); W.ammo[k].res = Math.min(W.defs[k].maxReserve, s.ammo[k].res); }
+    }
+    for (const k of Object.keys(W.models)) W.models[k].groups.body.visible = false;
+    W.cur = W.owned[s.cur] ? s.cur : 'pistol'; W.models[W.cur].groups.body.visible = true; W.state = 'draw'; W.t = 0;
+    this.waves.wave = s.wave || 0; this.waves.phase = 'prep'; this.waves.prepT = 30;
+    this.message('RUN RESUMED', s.wave ? `WAVE ${s.wave} CLEARED — PREPARE FOR WAVE ${s.wave + 1}` : 'PREPARE FOR WAVE 1', 4);
   }
 
   pause() {
@@ -238,6 +300,7 @@ export class Game {
     this.state = 'menu'; this.zombies.clear();
     for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings']) this.show(id, false);
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
+    this.show('classes', false); this._refreshMenu();
   }
 
   message(title, sub = '', dur = 3, red = false) {
@@ -371,7 +434,7 @@ export class Game {
     zb.groanT = rnd(0.5, 4); zb.stepAcc = 0; zb.prevX = x; zb.prevZ = z;
     if (type === 'boss') {
       this.boss = zb;
-      this.message('SUBJECT ZERO', 'THE PATRIARCH OF SECTOR 9 HAS AWAKENED', 4, true);
+      this.message('SUBJECT ZERO', 'THE FIRST INFECTED HAS BREACHED CONTAINMENT', 4, true);
       this.audio.play('roar', { x, y: 2, z }, { vol: 1.5, ref: 8, occlude: false });
     }
     return zb;
@@ -392,6 +455,7 @@ export class Game {
     this.message('WAVE CLEARED', `+${bonus} CREDITS  ·  PRESS B FOR SUPPLY TERMINAL`, 4);
     this.weapons.grenadesN = Math.min(this.mods.maxNades, this.weapons.grenadesN + 1);
     saveProgress();
+    saveRun(this._snapshot());
   }
 
   onVictory() {
@@ -763,6 +827,7 @@ export class Game {
 
   _endScreen(win) {
     if (this.state !== 'dead' && this.state !== 'playing') return;
+    this._recordRun(win); clearRun();
     this.state = win ? 'won' : 'over';
     const S = this.stats;
     $('go-title').textContent = win ? 'FACILITY SECURED' : 'YOU DIED';
