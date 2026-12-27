@@ -67,6 +67,7 @@ export class WeaponSystem {
     const ft = flashTexture();
     const fm = new THREE.MeshBasicMaterial({ map: ft, color: new THREE.Color(6, 5, 4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     this.flash = new THREE.Group();
+    this.flashMat = fm;
     const p1 = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16), fm);
     const p2 = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.3).translate(0, 0, 0), fm); p2.rotation.set(Math.PI / 2, 0, 0); p2.position.z = -0.1;
     const p3 = p2.clone(); p3.rotation.set(Math.PI / 2, Math.PI / 2, 0);
@@ -308,7 +309,9 @@ export class WeaponSystem {
     const fm = this.model.muzzle;
     this.flash.position.set(fm.x, fm.y, fm.z - 0.03);
     this.flash.rotation.z = Math.random() * 6.28;
-    this.flash.scale.setScalar(d.flash * rnd(0.75, 1.25));
+    // aiming down sights: the flash sits right in the sight picture, so keep it small and dim
+    this.flash.scale.setScalar(d.flash * rnd(0.75, 1.25) * (1 - this.ads * 0.55));
+    this.flashMat.color.setRGB(6, 5, 4).multiplyScalar(1 - this.ads * 0.8);
     this.muzzleI = 70 * d.flash;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
