@@ -228,6 +228,30 @@ export class Game {
     };
   }
 
+  // Player and zombies are solid to each other: the player can't walk through a horde.
+  _bodyBlock() {
+    const P = this.player, L = this.level;
+    let moved = false;
+    for (const z of this.zombies.active) {
+      if (z.dead || z.decor) continue;
+      if (P.pos.y > z.pos.y + (z.type === 'crawler' ? 0.6 : 1.6)) continue;   // standing on top / far above
+      const dx = P.pos.x - z.pos.x, dz = P.pos.z - z.pos.z;
+      const min = P.radius + (z.radius || 0.35) * 0.9;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= min * min) continue;
+      const d = Math.sqrt(d2) || 1e-4, nx = d2 > 1e-8 ? dx / d : 1, nz = d2 > 1e-8 ? dz / d : 0;
+      const pen = min - d;
+      // heavier zombies give way less; the player takes most of the correction
+      const zShare = 0.25 / (z.mass || 1);
+      P.pos.x += nx * pen * (1 - zShare); P.pos.z += nz * pen * (1 - zShare);
+      z.pos.x -= nx * pen * zShare; z.pos.z -= nz * pen * zShare;
+      const vn = P.vel.x * -nx + P.vel.z * -nz;          // velocity into the zombie
+      if (vn > 0) { P.vel.x += vn * nx; P.vel.z += vn * nz; }
+      moved = true;
+    }
+    if (moved) L.collide(P.pos, P.radius, P.height, 0.42);
+  }
+
   _recordRun(win) {
     if (!this.stats || this._recorded) return;
     this._recorded = true;
@@ -709,6 +733,7 @@ export class Game {
     this.flow.update(P.pos.x, P.pos.z);
     const zc = this._zombieCtx(); zc.time = this.time;
     if (!this.freezeAI) this.zombies.update(dt, zc, this.camera);
+    if (alive) this._bodyBlock();
     this._zombieAudio(dt);
     if (this.state === 'playing') this.waves.update(dt);
     this.fx.update(dt);
