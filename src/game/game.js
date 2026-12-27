@@ -27,6 +27,7 @@ export class Game {
     this.canvas = $('view');
     this.q = quality();
     this.input = new Input(this.canvas);
+    this.input.wantLock = () => this.state === 'playing' && !this.shopOpen && document.getElementById('classes').classList.contains('hidden');
     this.audio = new Audio();
     this.state = 'loading';
     this.time = 0; this.last = performance.now();

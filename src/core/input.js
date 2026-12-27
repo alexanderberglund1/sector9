@@ -49,9 +49,17 @@ export class Input {
     return /^(Key[A-Z]|Digit\d|Space|ShiftLeft|ControlLeft|Tab)$/.test(code);
   }
 
-  lock() {
-    const p = this.canvas.requestPointerLock?.({ unadjustedMovement: true });
-    if (p && p.catch) p.catch(() => this.canvas.requestPointerLock());
+  // Browsers refuse a re-lock for ~1 s after the user exits with Esc, and some reject
+  // unadjustedMovement. Never let either surface as an error; retry once the cooldown passes.
+  lock(retry = true) {
+    const req = (opts) => { try { const r = this.canvas.requestPointerLock?.(opts); return r && r.then ? r : Promise.resolve(); } catch (e) { return Promise.reject(e); } };
+    req({ unadjustedMovement: true })
+      .catch(() => req())
+      .catch(() => {
+        if (!retry) return;
+        clearTimeout(this._relockT);
+        this._relockT = setTimeout(() => { if (!document.pointerLockElement && this.wantLock?.() !== false) this.lock(false); }, 1200);
+      });
   }
 
   unlock() { if (document.pointerLockElement) document.exitPointerLock(); }
