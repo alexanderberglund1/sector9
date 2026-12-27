@@ -75,8 +75,12 @@ export class WeaponSystem {
     this.holder.add(this.flash);
     // muzzle light (world)
     this.muzzleLight = new THREE.PointLight(0xffb070, 0, 9, 2);
-    this.muzzleLight.layers.enableAll();
+    this.muzzleLight.layers.set(0);           // world only: at full strength it blew out the sights
     this.scene.add(this.muzzleLight);
+    // gentle fill for the viewmodel, out ahead of the barrel so sights/frames don't glow
+    this.vmMuzzleLight = new THREE.PointLight(0xffb070, 0, 1.6, 2);
+    this.vmMuzzleLight.layers.set(1);
+    this.scene.add(this.vmMuzzleLight);
     this.explLight = new THREE.PointLight(0xff9a50, 0, 22, 2);
     this.explLight.layers.enableAll();
     this.scene.add(this.explLight);
@@ -243,6 +247,7 @@ export class WeaponSystem {
     this.flash.visible = this.flashT > 0 && !this.scoped;
     this.muzzleI = Math.max(0, this.muzzleI - dt * 60);
     this.muzzleLight.intensity = this.muzzleI;
+    this.vmMuzzleLight.intensity = this.muzzleI * 0.04;
     this.explI = Math.max(0, this.explI * Math.exp(-dt * 7) - dt * 2);
     this.explLight.intensity = this.explI;
   }
@@ -311,6 +316,7 @@ export class WeaponSystem {
     const muzzleW = cam.position.clone().addScaledVector(fwd, 0.75 - this.ads * 0.2).addScaledVector(right, 0.12 * (1 - this.ads)).addScaledVector(up, -0.1 + this.ads * 0.05);
     this.muzzleWorld = muzzleW;
     this.muzzleLight.position.copy(muzzleW).addScaledVector(fwd, 0.1);
+    this.vmMuzzleLight.position.copy(muzzleW).addScaledVector(fwd, 0.45);
     this.fx.muzzleSmoke(muzzleW, fwd, d.pellets ? 2 : 1);
     this.audio.play('shot_' + d.snd, null, { vol: 1, rateVar: 0.04, verb: 1.4 });
     this.audio.play('sub', null, { vol: 0.35 + d.vmKick * 5, rate: d.pellets || d.scope ? 0.8 : 1.1, verb: 0 });
