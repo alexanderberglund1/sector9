@@ -23,6 +23,7 @@ export function weaponMaterials(texgen) {
     tan: mk({ color: 0x6b5c45, metalness: 0.0, roughness: 0.8 }, pm, 0.5),
     steel: mk({ color: 0x8e9194, metalness: 1, roughness: 0.4 }, pm, 0.15),
     wood: mk({ color: 0x7a4f2e, metalness: 0, roughness: 0.62, map: wd?.map }, wd, 0.6),
+    holoGlass: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.6, 0.55), transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending }),
     glass: patchMaterial(new THREE.MeshStandardMaterial({ color: 0x0a1418, metalness: 0.2, roughness: 0.05 }), { gi: true }),
     glove: mk({ color: 0x1e1d1b, metalness: 0, roughness: 0.82 }, fb, 0.7),
     sleeve: mk({ color: 0x353a2c, metalness: 0, roughness: 0.92 }, fb, 0.9),
@@ -179,17 +180,25 @@ function rifle(M) {
   b.cyl('polymer', 0.015, 0.07, 0, -0.005, -0.38, { vertical: true });             // vertical grip
   // holographic sight
   b.box('polymer', 0.034, 0.012, 0.075, 0, 0.1, -0.06, { round: 0.003 });
-  b.box('polymer', 0.042, 0.046, 0.008, 0, 0.128, -0.095, { round: 0.004 });
-  b.box('polymer', 0.042, 0.046, 0.008, 0, 0.128, -0.03, { round: 0.004 });
-  b.box('polymer', 0.042, 0.006, 0.065, 0, 0.152, -0.062);
-  b.box('glass', 0.03, 0.032, 0.002, 0, 0.13, -0.094);
-  b.sphere('dot', 0.0009, 0, 0.13, -0.094);
+  // open window frames front and rear (sight line y=0.13 passes through both openings)
+  for (const z of [-0.095, -0.03]) {
+    b.box('polymer', 0.005, 0.046, 0.008, -0.0185, 0.128, z, { round: 0.0015 });
+    b.box('polymer', 0.005, 0.046, 0.008, 0.0185, 0.128, z, { round: 0.0015 });
+    b.box('polymer', 0.042, 0.005, 0.008, 0, 0.1485, z, { round: 0.0015 });
+    b.box('polymer', 0.042, 0.004, 0.008, 0, 0.107, z);
+  }
+  b.box('polymer', 0.042, 0.005, 0.07, 0, 0.1525, -0.062);                       // hood
+  b.box('polymer', 0.008, 0.01, 0.012, 0.022, 0.12, -0.05);                      // brightness buttons
+  b.box('holoGlass', 0.032, 0.037, 0.0015, 0, 0.1285, -0.094);
+  // reticle: ring + centre dot, emissive red, drawn on the glass
+  { const ring = new THREE.TorusGeometry(0.0055, 0.00028, 6, 40); ring.translate(0, 0.13, -0.0932); b._push('body', 'dot', ring); }
+  b.sphere('dot', 0.0006, 0, 0.13, -0.0932);
   b.box('parkerized', 0.028, 0.16, 0.07, 0, -0.07, -0.11, { round: 0.005, rx: -0.22, part: 'mag' });
   rightHand(b, 0, 0.0, 0.02, 0.25);
   leftHand(b, 0, 0.02, -0.38);
   return { groups: b.build({ mag: new THREE.Vector3(0, -0.0, -0.11), lhand: new THREE.Vector3(0, 0.02, -0.38) }),
     sight: new THREE.Vector3(0, 0.13, 0), muzzle: new THREE.Vector3(0, 0.058, -0.72), eject: new THREE.Vector3(0.03, 0.06, -0.06),
-    hip: new THREE.Vector3(0.13, -0.16, -0.34), adsZ: -0.19, magDrop: new THREE.Vector3(0, -0.26, 0.05) };
+    hip: new THREE.Vector3(0.13, -0.16, -0.34), adsZ: -0.115, magDrop: new THREE.Vector3(0, -0.26, 0.05) };
 }
 
 function shotgun(M) {

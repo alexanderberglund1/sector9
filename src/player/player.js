@@ -59,7 +59,7 @@ export class Player {
     else if (this.crouching) {
       // stand up only if headroom
       const ceil = L.ceilAt(this.pos.x, this.pos.z);
-      const box = L.boxesNear(this.pos.x, this.pos.z, this.radius).some((b) => b.solid && b.min.y > this.pos.y + 1.15 && b.min.y < this.pos.y + 1.82 && this._overXZ(b));
+      const box = [...L.boxesNear(this.pos.x, this.pos.z, this.radius)].some((b) => b.solid && b.min.y > this.pos.y + 1.15 && b.min.y < this.pos.y + 1.82 && this._overXZ(b));
       if (this.pos.y + 1.82 < ceil && !box) this.crouching = false;
     }
     this.crouch = damp(this.crouch, this.crouching ? 1 : 0, 12, dt);
