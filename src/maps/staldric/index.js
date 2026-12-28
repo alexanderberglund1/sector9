@@ -139,8 +139,8 @@ function dress(kit, lights) {
     K.ivPole(x + 1.4, F2, 35);
   }
   K.gurney(22, F2, 38.5, 0.3, { tipped: true });
-  K.wallSign(19.5, F2 + 2.4, 30.51, 0, 'THEATRE 1', { w: 0.7 });
-  K.wallSign(28.5, F2 + 2.4, 30.51, 0, 'THEATRE 2', { w: 0.7 });
+  K.wallSign(20.5, F2 + 2.4, 29.99, Math.PI, 'THEATRE 1', { w: 0.7 });
+  K.wallSign(29.5, F2 + 2.4, 29.99, Math.PI, 'THEATRE 2', { w: 0.7 });
   K.railing([35.05, 37.95], [51.95, 37.95], F2, { glass: true });
   K.railing([51.95, 30.05], [51.95, 37.95], F2, { glass: true });
   K.hangSign(28, F2 + 2.55, 25.4, Math.PI, 'OR  ·  RECORDS  ·  STAIR B', ceil(2), { w: 2.0 });

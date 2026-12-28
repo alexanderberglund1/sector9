@@ -74,7 +74,7 @@ function dress(kit, lights) {
   // ---- corridor and lobby
   K.bumperRail([21, 6.03], [28.95, 6.03], F1, [0, 1]);
   K.bumperRail([21, 9.97], [28.95, 9.97], F1, [0, -1]);
-  K.wallSign(28.99, F1 + 1.7, 8, -Math.PI / 2, 'LOBBY · STAIRS ›', { w: 0.9 });
+  K.wallSign(25, F1 + 1.7, 6.01, 0, 'LOBBY · STAIRS ›', { w: 0.9 });
   K.vending(37.5, F1, 2.0, 0, { lit: true, lights });
   K.vending(36.4, F1, 2.0, 0, { broken: true, body: M.painted.blue });
   K.waitingSeats(34, F1, 8.5, 0, 4);
@@ -120,7 +120,7 @@ export default {
   floorY: [F0, F1, F2],
   set: 'hospital',
   zones: ZONES, doors: DOORS, windows: WINDOWS, innerWalls: INNER,
-  spawns: [[3.5, 3.5, 0], [10.5, 11.5, 0], [3.5, 21.5, 2], [15.5, 8.5, 2], [37.5, 21.5, 1], [3.5, 21.5, 1]],
+  spawns: [[3.5, 3.5, 0], [10.5, 11.5, 0], [9.5, 21.5, 2], [15.5, 8.5, 2], [37.5, 21.5, 1], [3.5, 21.5, 1]],
   playerStart: [35.5, 0, 5.5],
   corpses: [[6.5, 8.5, 'walker', 0], [9.5, 6.5, 'walker', 1], [12.6, 6.2, 'walker', 2], [16.5, 12.5, 'crawler', 2]],
   dress,

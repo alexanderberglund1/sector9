@@ -622,6 +622,9 @@ export class HospitalKit {
   /** wall-mounted sign (text faces +z of the frame) */
   wallSign(x, y, z, yaw, text, o = {}) {
     const w = o.w || 0.8, h = o.h || 0.22;
+    // must hang on a wall: the cell 10 cm behind the face is solid on this storey
+    { const L = this.level, f = L.floorAt(x, y - 1.2, z), bx = x - Math.sin(yaw) * 0.1, bz = z - Math.cos(yaw) * 0.1;
+      if (L.cell(Math.floor(bx), Math.floor(bz), f) !== 0) console.warn(`[hospital] wall sign "${text}" at ${x},${z} floor ${f} has no wall behind it`); }
     this.F(x, y, z, yaw).box(0, 0, -0.008, w + 0.02, h + 0.02, 0.012, this.M.painted.white, { cast: false });
     this.kit.sign(x + Math.sin(yaw) * 0.002, y, z + Math.cos(yaw) * 0.002, yaw, text, { bg: o.bg || '#e9e6dc', fg: o.fg || '#1d3550', size: o.size || 56, w: 512, h: Math.round(512 * h / w), pw: w, ph: h });
   }
