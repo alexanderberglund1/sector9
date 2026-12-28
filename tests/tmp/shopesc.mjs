@@ -1,0 +1,22 @@
+// real input: lock the pointer, open the terminal with B, close it with Esc
+import { chromium, firefox } from 'playwright';
+const ctx = process.env.BROWSER === 'firefox' ? await firefox.launchPersistentContext('test-profile-ff', { headless: true, viewport: { width: 1280, height: 720 } }) : await chromium.launchPersistentContext('test-profile', { headless: process.env.HEAD !== '1', viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage();
+await page.goto('http://127.0.0.1:5173/?map=' + (process.env.MAP || 'sector9'));
+await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
+const st = (tag) => page.evaluate((tag) => { const g = window.__game; return tag + ' ' + JSON.stringify({ state: g.state, shop: g.shopOpen, locked: g.input.locked, pause: !document.getElementById('pause').classList.contains('hidden'), menu: !document.getElementById('menu').classList.contains('hidden') }); }, tag);
+await page.click('#btn-survival'); await page.waitForTimeout(400);
+await page.click('#btn-play'); await page.waitForTimeout(1500);
+await page.mouse.click(640, 360); await page.waitForTimeout(600);
+console.log(await st('playing'));
+await page.keyboard.press('KeyB'); await page.waitForTimeout(600);
+console.log(await st('shop open'));
+await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+console.log(await st('after esc'));
+await page.waitForTimeout(1800);
+console.log(await st('after esc +2s'), 'prompt', await page.evaluate(() => !document.getElementById('click-resume').classList.contains('hidden')));
+await page.mouse.click(640, 360); await page.waitForTimeout(500); console.log(await st('after click'));
+await page.keyboard.press('KeyB'); await page.waitForTimeout(600);
+await page.keyboard.press('KeyB'); await page.waitForTimeout(600);
+console.log(await st('B open, B close'));
+await ctx.close();

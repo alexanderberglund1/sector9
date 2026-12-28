@@ -6,13 +6,17 @@ import { settings } from '../core/settings.js';
 // placeholder voices: the system's English text-to-speech voices, cast by speaker
 const FEMALE = /zira|female|samantha|susan|hazel|karen|moira|tessa|victoria|fiona|serena|libby|aria|jenny|sonia|catherine|natasha|clara|emma|ava|allison/i;
 const MALE = /david|male|mark|george|daniel|alex|fred|guy|ryan|thomas|james|christopher|eric|brian|oliver/i;
+// English voices only (the lines are English; a system default such as Swedish would read them
+// phonetically), best first: neural / natural / online voices sound far less robotic
+const QUALITY = (x) => (/natural|neural|online/i.test(x.name) ? 0 : /google/i.test(x.name) ? 1 : 2) + (/en-(us|gb)/i.test(x.lang) ? 0 : 0.5);
 function castVoice(v) {
   const S = window.speechSynthesis; if (!S) return null;
-  const all = S.getVoices().filter((x) => /^en/i.test(x.lang));
+  const all = S.getVoices().filter((x) => /^en([-_]|$)/i.test(x.lang)).sort((a, b) => QUALITY(a) - QUALITY(b));
   if (!all.length) return null;
+  const best = QUALITY(all[0]), top = all.filter((x) => QUALITY(x) <= best + 0.5);
   const re = v.sex === 'f' ? FEMALE : MALE;
-  const m = all.filter((x) => re.test(x.name) && !(v.sex === 'm' && FEMALE.test(x.name)));
-  const list = m.length ? m : all;
+  const pick = (l) => l.filter((x) => re.test(x.name) && !(v.sex === 'm' && FEMALE.test(x.name)));
+  const list = pick(top).length ? pick(top) : pick(all).length ? pick(all) : top;
   return list[(v.pick || 0) % list.length];
 }
 import { Shutter, Gate, buildPickup, disposeGroup, ownMat } from './props.js';
@@ -37,8 +41,9 @@ export class Radio {
   _speak(who, text) {
     const S = window.speechSynthesis, sp = SPEAKERS[who];
     if (!settings.voices || !S || !sp?.voice) return;
+    const v = castVoice(sp.voice); if (!v) return;   // no English voice installed: subtitles only
     const u = new SpeechSynthesisUtterance(text);
-    const v = castVoice(sp.voice); if (v) u.voice = v;
+    u.voice = v; u.lang = v.lang || 'en-US';
     u.pitch = sp.voice.pitch ?? 1; u.rate = sp.voice.rate ?? 1; u.volume = Math.min(1, (settings.volume ?? 0.8) * 1.1);
     u.onend = u.onerror = () => { if (this._utt === u) this.speaking = false; };
     this._utt = u; this.speaking = true;

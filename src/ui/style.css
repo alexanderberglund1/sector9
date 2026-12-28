@@ -511,3 +511,8 @@ button:disabled { opacity: .35; pointer-events: none; }
   .screen .set-grid select { padding: 5px 8px; }
   .screen .save-box { padding-top: 10px; } .screen #save-code { height: 44px; }
 }
+
+/* after closing the terminal with Esc the browser will not re-grab the mouse until a click */
+#click-resume { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); z-index: 9; pointer-events: none; font-size: 16px; letter-spacing: 5px; color: #e9e3d8; text-shadow: 0 2px 8px #000; display: flex; align-items: center; gap: 12px; animation: crPulse 1.6s ease-in-out infinite; }
+#click-resume kbd { font-family: 'Share Tech Mono', monospace; font-size: 11px; letter-spacing: 1px; padding: 3px 8px; border: 1px solid rgba(255,255,255,.4); border-radius: 2px; }
+@keyframes crPulse { 50% { opacity: .55; } }

@@ -37,6 +37,11 @@ export class World {
     await step(0.12, 'Constructing facility');
     this.level = new Level(this.map);
     const gb = this.level.buildGeometry(this.mats, this.staticGroup);
+    // town maps: small / medium props have a draw distance, far cells draw merged copies (HLOD);
+    // static shadow casters merge into depth-only proxies. ?nohlod / ?noproxy turn these off (A/B)
+    const qp = new URLSearchParams(location.search);
+    if (this.map.outdoor && !qp.has('nohlod')) { gb.cull = [60, 120]; gb.hlod = { cell: +(qp.get('hlodC') || 48), near: +(qp.get('hlodD') || 12) }; }
+    if (qp.has('noproxy')) gb.shadowProxies = false;
     this.kit = new PropKit(this.level, gb, this.mats, this.scene);
     this.lights = new Lights(this.scene, this.level, this.mats, this.q);
     // fragment texture units: the worst world material samples 8 textures (albedo, normal, ORM,
@@ -49,6 +54,8 @@ export class World {
     this.level.finalizeNav();
     this.meshes = gb.build(this.staticGroup);
     this.floorMeshes = this.meshes.filter((m) => m.material.userData.patch?.planar);
+    this.culled = this.meshes.filter((m) => m.userData.cullD);
+    this.hlod = gb.hlodCells || []; this.hlodCfg = gb.hlod;
     this.lights.createPool();
     this.scene.updateMatrixWorld(true);
     await step(0.2, 'Compiling shaders');
@@ -117,6 +124,22 @@ export class World {
   update(dt, time, camPos) {
     SHARED.uTime.value = time;
     this.grass?.update(camPos, this.pushAt);
+    // HLOD: a cell whose nearest edge is past 40 m draws its merged copy, nearer cells their pieces
+    for (const c of this.hlod || []) {
+      const C = this.hlodCfg.cell, N = this.hlodCfg.near;
+      const dx = Math.max(c.x0 - camPos.x, 0, camPos.x - c.x0 - C), dz = Math.max(c.z0 - camPos.z, 0, camPos.z - c.z0 - C);
+      const far = dx * dx + dz * dz > N * N;
+      if (far === c.isFar) continue;
+      c.isFar = far;
+      for (const m of c.far) m.userData.hlodOn = far;
+      for (const m of c.near) { m.userData.hlodHidden = far; if (!m.userData.cullD) m.visible = !far; }
+    }
+    for (const c of this.hlod || []) for (const m of c.far) {
+      if (!m.userData.hlodOn) { m.visible = false; continue; }
+      if (!m.userData.farCullD) { m.visible = true; continue; }
+      const b = m.geometry.boundingSphere.center; m.visible = (b.x - camPos.x) ** 2 + (b.z - camPos.z) ** 2 < m.userData.farCullD ** 2;
+    }
+    for (const m of this.culled || []) { const c = m.geometry.boundingSphere.center; m.visible = !m.userData.hlodHidden && (c.x - camPos.x) ** 2 + (c.z - camPos.z) ** 2 < m.userData.cullD ** 2; }
     if (this.moon) {
       // window centred a little ahead of the camera
       this._placeMoon(camPos.x, 0, camPos.z);

@@ -251,6 +251,7 @@ export class Game {
     bind('set-fps', 'showFps');
     bind('set-voices', 'voices', null, () => { if (!settings.voices) this.radio.hush(); });
     this.input.onLockChange = (locked) => {
+      if (locked) this.show('click-resume', false);
       if (!locked && this.state === 'playing' && !this.testMode && !this.shopOpen) this.pause();
     };
     this.canvas.addEventListener('click', () => { if (this.state === 'playing' && !this.input.locked && !this.shopOpen) this.input.lock(); });
@@ -425,7 +426,7 @@ export class Game {
     $('wave-max').textContent = mode === 'endless' ? '∞' : STANDARD_WAVES;
     document.querySelector('#hud-top .wave-block').style.display = mode === 'campaign' ? 'none' : '';
     this.show('objective', mode === 'campaign');
-    for (const id of ['menu', 'pause', 'gameover', 'settings', 'shop', 'campaign']) this.show(id, false);
+    for (const id of ['menu', 'pause', 'gameover', 'settings', 'shop', 'campaign', 'click-resume']) this.show(id, false);
     this.show('hud', true);
     this.state = 'playing'; this.deadT = 0; this.failReason = null; this.escort = null;
     this.pipeline.resetAdaptation();
@@ -531,13 +532,21 @@ export class Game {
   }
 
   /** a fresh chapter start: the loadout carried from the previous chapter, or the chapter's own */
-  _applyLoadout(l) {
-    if (!l) return;
+  _applyLoadout(l, start = null) {
     const W = this.weapons, P = this.player;
-    for (const k of Object.keys(W.ammo)) {
+    if (l) for (const k of Object.keys(W.ammo)) {
       if (l.owned?.[k]) W.owned[k] = true;
       if (W.owned[k] && l.ammo?.[k]) { W.ammo[k].mag = Math.min(W.defs[k].mag, l.ammo[k].mag); W.ammo[k].res = Math.min(W.defs[k].maxReserve, l.ammo[k].res); }
     }
+    // a chapter never starts dry: whatever was carried over, every owned gun has a full magazine
+    // and a spare, the class weapon its normal starting reserve, and the chapter's own start ammo
+    for (const k of Object.keys(W.ammo)) {
+      if (!W.owned[k]) continue;
+      const d = W.defs[k], a = W.ammo[k], s0 = start?.ammo?.[k];
+      a.mag = d.mag;
+      a.res = Math.min(d.maxReserve, Math.max(a.res, this.mods.extraStart.includes(k) ? d.reserve : d.mag, s0?.res || 0));
+    }
+    if (!l) return;
     if (l.nades != null) W.grenadesN = Math.min(this.mods.maxNades, Math.max(W.grenadesN, l.nades));
     if (l.armor != null) P.armor = Math.min(this.mods.maxArmor, Math.max(P.armor, l.armor));
     if (l.cash != null) this.stats.cash = Math.max(this.stats.cash, l.cash);
@@ -557,8 +566,8 @@ export class Game {
     if (!cp) {
       this.player.pos.fromArray(ch.start || this.map.playerStart); this.player.vel.set(0, 0, 0);
       if (ch.startYaw != null) this.player.yaw = ch.startYaw;
-      this._applyLoadout(campaign.carry?.[ch.id] || ch.startLoadout);
-    }
+      this._applyLoadout(campaign.carry?.[ch.id] || ch.startLoadout, ch.startLoadout);
+    } else this._applyLoadout(null, null);   // a retry from a checkpoint never starts dry either
     this._clockMark = this.stats.time;
     this.mission = new Mission(this, ch, cp ? cp.step : 0, cp?.taken || []);
     this.mission.start();
@@ -657,6 +666,7 @@ export class Game {
 
   pause() {
     if (this.state !== 'playing') return;
+    this.show('click-resume', false);
     this.state = 'paused'; this.show('pause', true); this.audio.suspend(true); this.radio.pauseVoice(true);
   }
   resume() {
@@ -665,7 +675,7 @@ export class Game {
   }
   toMenu() {
     this.state = 'menu'; this.zombies.clear();
-    for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings']) this.show(id, false);
+    for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings', 'click-resume']) this.show(id, false);
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
     this.show('classes', false); this.show('campaign', false); this._refreshMenu();
     this.stage?.enter(); this.audio.menuMusic(true);
@@ -810,7 +820,13 @@ export class Game {
   closeShop() {
     if (!this.shopOpen) return;
     this.shopOpen = false; this.show('shop', false);
-    if (this.state === 'playing' && !this.testMode) this.input.lock();
+    if (this.state === 'playing' && !this.testMode) {
+      this.input.lock();
+      // browsers refuse to re-grab the mouse from an Esc press (Esc is not a user gesture):
+      // stay in the game and ask for a click, never fall through to the pause menu
+      clearTimeout(this._resumeT);
+      this._resumeT = setTimeout(() => { if (this.state === 'playing' && !this.input.locked && !this.shopOpen) this.show('click-resume', true); }, 350);
+    }
   }
 
   // ===================================================================== callbacks
