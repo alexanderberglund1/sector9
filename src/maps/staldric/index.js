@@ -52,11 +52,12 @@ const DOORS = [
   [8, 40, 10, 40, 1], [16, 40, 18, 40, 1], [13, 32, 13, 33, 1], [6, 26, 7, 26, 1], [24, 26, 25, 26, 1],              // ground: bay, ER
   [34, 32, 34, 33, 1], [40, 26, 42, 26, 1], [20, 21, 21, 21, 1], [13, 16, 13, 17, 1],                                // lobby, admin, core
   [1, 21, 2, 21, 2], [20, 21, 21, 21, 2], [30, 21, 31, 21, 2], [45, 21, 46, 21, 2], [52, 21, 53, 21, 2],             // ward corridor north
-  [6, 26, 7, 26, 2], [13, 30, 13, 31, 2], [24, 26, 25, 26, 2], [43, 26, 45, 26, 2], [53, 26, 55, 26, 2],             // ward corridor south
+  [6, 26, 7, 26, 2], [13, 32, 13, 33, 2], [24, 26, 25, 26, 2], [18, 30, 19, 30, 2], [27, 30, 28, 30, 2], [43, 26, 45, 26, 2], [53, 26, 55, 26, 2],             // ward corridor south
   [13, 17, 13, 18, 3],                                                                                                // roof
 ];
-const WINDOWS = [[13, 36, 13, 37, 1], [20, 26, 21, 26, 1], [17, 26, 18, 26, 2]];
-const INNER = [];
+const WINDOWS = [[13, 36, 13, 37, 1], [20, 26, 21, 26, 1], [17, 26, 18, 26, 2], [21, 30, 22, 30, 2], [31, 30, 32, 30, 2]];
+// OR suite: a scrub room along the corridor side (z 27..29), theatre 1 and theatre 2 behind it
+const INNER = [[14, 30, 33, 30, 2], [24, 31, 24, 40, 2]];
 
 const SPAWNS = [
   [3.5, 50.5, 1], [18.5, 49.5, 1], [6.5, 37.5, 1], [32.5, 38.5, 1], [55.5, 24.5, 1], [45.5, 47.5, 1], [32.5, 14.5, 1],
@@ -119,9 +120,27 @@ function dress(kit, lights) {
   K.floorLine([[2, 24], [56, 24]], F2, 'green');
   K.wheelchair(28, F2, 24.6, 1.4); K.gurney(40, F2, 23.4, Math.PI / 2 + 0.2); K.ivPole(12, F2, 23); K.officeChair(48, F2, 24.8, 2.4, true);
   K.hangingTile(22.3, ceil(2), 23.3, 0.5); K.missingTile(37.3, ceil(2), 24.3); K.hangingTile(50.3, ceil(2), 22.3, -0.4);
-  K.orTable(24, F2, 34, 0); K.orLamp(24, ceil(2), 34, 0.3);
-  lights.add('cold', V(24, ceil(2) - 0.9, 34), { intensity: 60 });
-  K.crashCart(19, F2, 29, 0); K.ivPole(26.5, F2, 33);
+  // OR suite: scrub sinks and glazed doors in the scrub room, two theatres
+  for (const x of [16.5, 30.5]) {
+    kit.box(x, F2, 27.35, 2.4, 0.78, 0.6, M.stainless);                        // trough cabinet
+    kit.box(x, F2 + 0.78, 27.62, 2.4, 0.08, 0.06, M.stainless); kit.box(x, F2 + 0.78, 27.08, 2.4, 0.08, 0.06, M.stainless);   // rims
+    kit.box(x, F2 + 0.86, 27.07, 2.4, 0.5, 0.06, M.stainless);                 // splashback
+    for (const k of [-0.7, 0, 0.7]) {                                          // knee-operated taps: gooseneck spouts
+      const fx = K.F(x + k, F2, 27.1);
+      fx.pipe([V(0, 1.0, 0), V(0, 1.18, 0), V(0, 1.22, 0.12), V(0, 1.1, 0.22)], 0.012, M.chrome, { cast: false });
+    }
+  }
+  for (const w of WINDOWS) if (!(w[2] === 30 || w[1] === 30)) K.windowPane(w[0], w[1], w[2], w[3], FY[w[4]]);
+  K.windowPane(21, 30, 22, 30, F2); K.windowPane(31, 30, 32, 30, F2);
+  K.crashCart(25.5, F2, 28.4, 0, { open: true });
+  for (const [i, x] of [[0, 19], [1, 29]]) {
+    K.orTable(x, F2, 36, 0); K.orLamp(x, ceil(2), 36, 0.3 + i * 0.5);
+    lights.add('cold', V(x, ceil(2) - 0.9, 36), { intensity: 60, flicker: i });
+    K.ivPole(x + 1.4, F2, 35);
+  }
+  K.gurney(22, F2, 38.5, 0.3, { tipped: true });
+  K.wallSign(19.5, F2 + 2.4, 30.51, 0, 'THEATRE 1', { w: 0.7 });
+  K.wallSign(28.5, F2 + 2.4, 30.51, 0, 'THEATRE 2', { w: 0.7 });
   K.railing([35.05, 37.95], [51.95, 37.95], F2, { glass: true });
   K.railing([51.95, 30.05], [51.95, 37.95], F2, { glass: true });
   K.hangSign(28, F2 + 2.55, 25.4, Math.PI, 'OR  ·  RECORDS  ·  STAIR B', ceil(2), { w: 2.0 });
