@@ -264,6 +264,111 @@ Surf ceilingSlab(vec2 uv){
   return s;
 }
 
+// --- hospital set ---
+// sheet vinyl (one repeat = 2.4 m): homogeneous flecked sheet, a heat-welded seam rod along one
+// edge, heel scuffs, dull traffic paths and dirt held in the grain. mask = 1: tintable
+Surf vinyl(vec2 uv){
+  Surf s;
+  float big = fbm(uv+.31, 2., 5, .55), mid = fbm(uv+.77, 9., 4, .5), fine = fbm(uv+.12, 72., 2, .5);
+  vec3 v = voronoi(uv+.13, 150.);
+  float fl = 1. - smoothstep(.10, .2, v.x);
+  vec3 v2 = voronoi(uv+.57, 260.);
+  float fl2 = 1. - smoothstep(.08, .16, v2.x);
+  float sx = min(uv.x, 1. - uv.x) * 2.4;                       // metres from the seam
+  float rod = 1. - smoothstep(.0025, .0042, sx);
+  float rodEdge = smoothstep(.0035, .005, sx) * (1. - smoothstep(.005, .009, sx));
+  // heel scuffs: short dark strokes in random cells
+  vec2 sc = uv * 16.; vec2 sci = floor(sc), scf = fract(sc) - .5;
+  float sh = hash(mod(sci, 16.) + 4.4), ang = hash(mod(sci, 16.) + 1.9) * 6.283;
+  vec2 dd = vec2(cos(ang), sin(ang)); vec2 q = vec2(dot(scf, dd), dot(scf, vec2(-dd.y, dd.x)));
+  float scuff = step(.8, sh) * (1. - smoothstep(.0, .01, abs(q.y) - .006 * (1. - abs(q.x) * 3.))) * (1. - smoothstep(.12, .3, abs(q.x)));
+  float wear = smoothstep(.42, .78, big), dirt = smoothstep(.55, .85, fbm(uv+.4, 6., 6, .6));
+  vec3 base = vec3(.78,.79,.76) * (.95 + .06*mid + .02*fine);
+  vec3 fleck = mix(vec3(.42,.43,.42), vec3(.98,.98,.96), step(.45, v.z));
+  vec3 c = mix(base, fleck, fl * (.25 + .35 * step(.7, v.z)));
+  c = mix(c, vec3(.96,.96,.94), fl2 * .25);
+  c = mix(c, c * vec3(.86,.83,.76), dirt * .55);
+  c = mix(c, vec3(.55,.56,.54), rod * .6);
+  c *= 1. - .25 * rodEdge;
+  c = mix(c, vec3(.08,.08,.08), scuff * .75);
+  s.albedo = c; s.mask = 1. - rod * .7 - scuff;
+  s.height = .5 + .01 * fine + .006 * fl - .08 * rodEdge + .03 * rod;
+  s.rough = .3 + .25 * wear + .12 * dirt + .06 * fine + .2 * rodEdge;
+  s.metal = 0.; s.ao = 1. - .35 * rodEdge - .1 * dirt;
+  return s;
+}
+
+// drop ceiling (one repeat = 2.4 m = 4 x 4 tiles of 600 mm): fissured mineral fibre in a white
+// T-bar grid, the odd yellowed or water-stained tile and sagging corners
+Surf dropTile(vec2 uv){
+  Surf s;
+  vec2 t = uv * 4.; vec2 ti = floor(t), tf = fract(t);
+  float ed = min(min(tf.x, 1.-tf.x), min(tf.y, 1.-tf.y));
+  float bar = 1. - smoothstep(.016, .02, ed);                // 24 mm T-bar
+  float lip = smoothstep(.02, .024, ed) * (1. - smoothstep(.024, .04, ed));   // shadowed reveal at the tile edge
+  float id = hash(mod(ti, 4.) + 1.3), id2 = hash(mod(ti, 4.) + 6.6);
+  vec2 lu = uv + id;
+  // fine fissured mineral fibre: many small worm-like pits, low contrast
+  float fis = smoothstep(.62, .8, ridged(warp(lu, 30., .02), 48., 3));
+  float pin = 1. - smoothstep(.0, .3, voronoi(lu, 260.).x);
+  float mott = fbm(lu, 12., 4, .5);
+  float stain = step(.82, id2) * smoothstep(.4, .75, fbm(uv + id2, 6., 5, .55));
+  float rn = fbm(uv + id2, 6., 5, .55);
+  float ring = step(.82, id2) * (smoothstep(.73, .745, rn) - smoothstep(.745, .77, rn));
+  float sag = smoothstep(.75, 1., id) * (1. - ed * 2.);      // older tiles bow a little at the middle
+  vec3 tileC = mix(vec3(.9,.9,.87), vec3(.86,.83,.75), smoothstep(.6, 1., id)) * (.97 + .04 * mott);
+  tileC = mix(tileC, tileC * vec3(.8,.7,.52), stain * .7);
+  tileC *= 1. - .4 * ring;
+  tileC *= 1. - .1 * fis - .06 * pin;
+  vec3 barC = vec3(.92,.92,.9);
+  vec3 c = mix(tileC, barC, bar);
+  c *= 1. - .35 * lip;
+  s.albedo = c; s.mask = 0.;
+  s.height = .5 + .12 * bar - .1 * lip - .03 * fis - .02 * pin - .03 * sag;
+  s.rough = mix(.95, .4, bar);
+  s.metal = bar * .2; s.ao = 1. - .5 * lip - .1 * fis;
+  return s;
+}
+
+// woven fabric (privacy curtains, linen, scrubs): a fine weave, a soft printed pattern in the
+// tintable mask, washing wear and the odd stain
+Surf fabric(vec2 uv){
+  Surf s;
+  vec2 w = uv * 220.;
+  float warpT = .5 + .5 * sin(w.x * 6.283) , weftT = .5 + .5 * sin(w.y * 6.283);
+  float over = step(.5, fract(floor(w.x) * .5 + floor(w.y) * .5));
+  float weave = mix(warpT, weftT, over);
+  vec2 p = fract(uv * vec2(8., 8.)) - .5;
+  float print = (1. - smoothstep(.22, .24, max(abs(p.x), abs(p.y)))) * .5 + (1. - smoothstep(.04, .06, abs(p.x))) * .5;   // soft windowpane check
+  float wash = fbm(uv + .2, 4., 5, .55), stain = smoothstep(.72, .8, fbm(uv + .9, 3., 6, .6));
+  vec3 c = vec3(.86) * (.9 + .1 * weave) * (.95 + .08 * wash);
+  c = mix(c, c * .82, print * .35);
+  c = mix(c, c * vec3(.75,.65,.5), stain * .5);
+  s.albedo = c; s.mask = 1. - stain * .6;
+  s.height = .5 + .12 * weave + .03 * wash;
+  s.rough = .9 + .06 * weave;
+  s.metal = 0.; s.ao = .85 + .15 * weave;
+  return s;
+}
+
+// brushed stainless (gurneys, morgue doors, sinks): directional grain, fingerprints, water spots
+Surf brushed(vec2 uv){
+  Surf s;
+  float grain = fbm(vec2(uv.x * 2., uv.y * 180.) + .3, 4., 4, .5);
+  float grain2 = fbm(vec2(uv.x * 1., uv.y * 420.) + .7, 4., 3, .5);
+  float smudge = smoothstep(.55, .75, fbm(uv + .5, 5., 5, .6));
+  vec3 sp = voronoi(uv + .3, 40.); float spot = (1. - smoothstep(.06, .12, sp.x)) * step(.75, sp.z);
+  float dent = smoothstep(.8, .9, fbm(uv + .1, 3., 4, .5));
+  vec3 c = vec3(.68,.69,.7) * (.92 + .1 * grain + .05 * grain2);
+  c = mix(c, c * .9, smudge * .5);
+  c = mix(c, vec3(.78,.78,.76), spot * .4);
+  s.albedo = c; s.mask = 0.;
+  s.height = .5 + .02 * grain + .01 * grain2 - .05 * dent;
+  s.rough = .22 + .12 * grain + .18 * smudge + .15 * spot;
+  s.metal = 1.; s.ao = 1.;
+  return s;
+}
+
 // --- decal atlas: 4x4 cells ---
 float splat(vec2 p, float seed, float spread){
   float a = atan(p.y, p.x), r = length(p);
@@ -618,6 +723,14 @@ Surf pick(vec2 uv){
   return gravelRoof(uv);
   #elif MAT == 17
   return plaster(uv);
+  #elif MAT == 18
+  return vinyl(uv);
+  #elif MAT == 19
+  return dropTile(uv);
+  #elif MAT == 20
+  return fabric(uv);
+  #elif MAT == 21
+  return brushed(uv);
   #else
   return decalCell(uv);
   #endif
@@ -658,9 +771,10 @@ export const MAT_IDS = {
   concreteFloor: 0, blockWall: 1, tiles: 2, paintedMetal: 3, rustyMetal: 4,
   diamondPlate: 5, wood: 6, ceiling: 7, corrugated: 8, decals: 9,
   asphalt: 10, sidewalk: 11, brick: 12, siding: 13, shingles: 14, lawn: 15, gravelRoof: 16, plaster: 17,
+  vinyl: 18, dropTile: 19, fabric: 20, brushed: 21,
 };
 
-const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6 };
+const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6, vinyl: 4, dropTile: 7, fabric: 3, brushed: 3 };
 
 export class TexGen {
   constructor(renderer, size, aniso) {

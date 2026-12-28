@@ -84,8 +84,8 @@ export class ZombieManager {
   }
 
   /** a permanent corpse prop (environmental storytelling) */
-  corpse(type, x, z, yaw, style = 'back') {
-    const zb = this.spawn(type, x, z, { yaw, decor: true });
+  corpse(type, x, z, yaw, style = 'back', y = 0) {
+    const zb = this.spawn(type, x, z, { yaw, decor: true, y });
     zb.state = 'chase'; zb.stateT = 9;
     // stand it in an idle pose, then let it fall and settle physically on its first update
     zb.distToPlayer = 99; zb._animate(1 / 60, 0, { time: Math.random() * 10 });

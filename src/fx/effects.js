@@ -177,7 +177,15 @@ class Particles {
       life: o.life || 1, t: 0, size: o.size || 0.1, grow: o.grow || 0, r: o.color[0], gc: o.color[1], b: o.color[2], a: o.alpha ?? 1,
       grav: o.grav ?? 0, drag: o.drag ?? 0, stretch: o.stretch || 0, rot: Math.random() * 6.28, spin: o.spin || 0,
       bounce: o.bounce || 0, onFloor: o.onFloor, fade: o.fade ?? 1, glow: o.glow ?? 1, level: o.level,
+      gy: this.ground ? this.ground(o.pos.x, o.pos.y, o.pos.z) : 0,
     });
+  }
+
+  /** stacked maps: on reaching its floor, a particle that drifted over a void or down a stair finds the floor below (true: still falling) */
+  _drop(p) {
+    const g = this.ground(p.x, p.gy + 0.02, p.z);
+    if (g < p.gy - 0.05) { p.gy = g; return p.y > g + 0.01; }
+    p.gy = g; return false;
   }
 
   update(dt) {
@@ -193,10 +201,10 @@ class Particles {
       p.vx *= dr; p.vy *= dr; p.vz *= dr;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       p.rot += p.spin * dt;
-      if (p.y < 0.01) {
+      if (p.y < p.gy + 0.01 && !(this.ground && this._drop(p))) {
         if (p.onFloor) { p.onFloor(p); p.t = p.life; continue; }
-        if (p.bounce) { p.y = 0.01; p.vy = -p.vy * p.bounce; p.vx *= 0.6; p.vz *= 0.6; }
-        else { p.y = 0.01; p.vy = 0; }
+        if (p.bounce) { p.y = p.gy + 0.01; p.vy = -p.vy * p.bounce; p.vx *= 0.6; p.vz *= 0.6; }
+        else { p.y = p.gy + 0.01; p.vy = 0; }
       }
       const k = p.t / p.life;
       const alpha = p.a * (p.fade === 2 ? Math.sin(k * Math.PI) : 1 - Math.pow(k, 1.5) * p.fade);
@@ -224,7 +232,7 @@ class Rigid {
   spawn(pos, vel, opts = {}) {
     if (this.b.length >= this.cap) this.b.shift();
     this.b.push({ p: pos.clone(), v: vel.clone(), q: new THREE.Quaternion().setFromEuler(_e.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)),
-      w: new THREE.Vector3(rand(-20, 20), rand(-20, 20), rand(-20, 20)), t: 0, rest: false, s: opts.scale || 1, onHit: opts.onHit, hits: 0, floorY: opts.floorY ?? 0 });
+      w: new THREE.Vector3(rand(-20, 20), rand(-20, 20), rand(-20, 20)), t: 0, rest: false, s: opts.scale || 1, onHit: opts.onHit, hits: 0, floorY: opts.floorY ?? (this.ground ? this.ground(pos.x, pos.y, pos.z) : 0) });
   }
   update(dt) {
     let w = 0;
@@ -236,6 +244,7 @@ class Rigid {
         o.p.addScaledVector(o.v, dt);
         const dq = new THREE.Quaternion().setFromEuler(_e.set(o.w.x * dt, o.w.y * dt, o.w.z * dt));
         o.q.multiply(dq);
+        if (o.p.y < o.floorY + 0.012 && this.ground) { const g = this.ground(o.p.x, o.floorY + 0.02, o.p.z); if (g < o.floorY - 0.05 || g > o.floorY) o.floorY = g; }
         if (o.p.y < o.floorY + 0.012) {
           o.p.y = o.floorY + 0.012;
           if (Math.abs(o.v.y) > 0.6) { o.hits++; o.onHit && o.onHit(o); }
@@ -274,6 +283,11 @@ export class Effects {
     const gp = goreGeo.attributes.position; for (let i = 0; i < gp.count; i++) { const k = 0.7 + Math.random() * 0.6; gp.setXYZ(i, gp.getX(i) * k, gp.getY(i) * k * 0.7, gp.getZ(i) * k); }
     goreGeo.computeVertexNormals();
     this.gore = new Rigid(scene, goreGeo, goreMat, 60, 14);
+    // stacked maps: particles, debris and floor decals land on the floor below them, not at y 0
+    const L = level, sp = [0, 0, 0];
+    const ground = L?.multi ? (x, y, z) => { const s = L.spanAt(Math.floor(x), Math.floor(z), y, x, z, sp); return s ? s[0] : L.floorH(x, z, L.floorAt(x, y, z)); } : null;
+    this.lit.ground = this.add.ground = this.casings.ground = this.shells.ground = this.gore.ground = ground;
+    this.groundY = (p) => (ground ? ground(p.x, p.y + 0.05, p.z) : 0);
     this.onSound = null; // (name, pos, opts)
   }
 
@@ -295,7 +309,7 @@ export class Effects {
   bulletImpact(hit, dir) {
     const p = hit.point, n = hit.normal, kind = hit.kind;
     const metal = kind === 'metal';
-    this.decals.add(p, n, metal ? DECAL.holeMetal : DECAL.holeConcrete, metal ? rand(0.05, 0.07) : rand(0.08, 0.13));
+    if (!hit.box?.noDecal) this.decals.add(p, n, metal ? DECAL.holeMetal : DECAL.holeConcrete, metal ? rand(0.05, 0.07) : rand(0.08, 0.13));
     const refl = dir.clone().reflect(n);
     if (metal) {
       for (let i = 0; i < 10; i++) {
@@ -345,7 +359,7 @@ export class Effects {
       const v = dir.clone().multiplyScalar(rand(0.5, 3.5) * (0.5 + amount * 0.5)).add(new THREE.Vector3(rand(-1.2, 1.2), rand(-0.3, 2.2), rand(-1.2, 1.2)));
       this.lit.emit({
         pos: point, vel: v, life: 2, size: rand(0.008, 0.022), color: [0.35, 0.015, 0.01], alpha: 1, grav: 9.8, stretch: 0.012,
-        onFloor: Math.random() < 0.35 ? (p) => this.decals.add(new THREE.Vector3(p.x, 0, p.z), new THREE.Vector3(0, 1, 0), (Math.random() * 4) | 0, rand(0.08, 0.22)) : null,
+        onFloor: Math.random() < 0.35 ? (p) => this.decals.add(new THREE.Vector3(p.x, p.gy, p.z), new THREE.Vector3(0, 1, 0), (Math.random() * 4) | 0, rand(0.08, 0.22)) : null,
       });
     }
     // mist
@@ -355,17 +369,17 @@ export class Effects {
     }
     // spatter onto nearby surface behind the target
     const h = this.level.raycast(point, dir, 2.2);
-    if (h && Math.random() < 0.55 + amount * 0.3) this.decals.add(h.point, h.normal, (Math.random() * 4) | 0, rand(0.25, 0.6) * (0.7 + amount * 0.4));
+    if (h && !h.box?.noDecal && Math.random() < 0.55 + amount * 0.3) this.decals.add(h.point, h.normal, (Math.random() * 4) | 0, rand(0.25, 0.6) * (0.7 + amount * 0.4));
   }
 
   bloodPool(pos, size = 1) {
-    this.decals.add(new THREE.Vector3(pos.x, 0, pos.z), new THREE.Vector3(0, 1, 0), DECAL.pool, size * rand(0.9, 1.5));
+    this.decals.add(new THREE.Vector3(pos.x, this.groundY(pos), pos.z), new THREE.Vector3(0, 1, 0), DECAL.pool, size * rand(0.9, 1.5));
   }
 
   goreBurst(point, dir, n = 6) {
     for (let i = 0; i < n; i++) {
       const v = dir.clone().multiplyScalar(rand(1, 4)).add(new THREE.Vector3(rand(-2, 2), rand(1, 4), rand(-2, 2)));
-      this.gore.spawn(point, v, { scale: rand(0.6, 1.6), onHit: (o) => { if (o.hits === 1) { this.decals.add(new THREE.Vector3(o.p.x, 0, o.p.z), new THREE.Vector3(0, 1, 0), (Math.random() * 4) | 0, rand(0.12, 0.3)); this.onSound && this.onSound('gib', o.p); } } });
+      this.gore.spawn(point, v, { scale: rand(0.6, 1.6), onHit: (o) => { if (o.hits === 1) { this.decals.add(new THREE.Vector3(o.p.x, o.floorY, o.p.z), new THREE.Vector3(0, 1, 0), (Math.random() * 4) | 0, rand(0.12, 0.3)); this.onSound && this.onSound('gib', o.p); } } });
     }
     this.bloodHit(point, dir, 2.5);
   }
@@ -378,7 +392,7 @@ export class Effects {
       if (!p || t > dur) return;
       for (let i = 0; i < 3; i++) {
         this.lit.emit({ pos: p, vel: new THREE.Vector3(rand(-0.6, 0.6), rand(1.5, 3.2) * (1 - t / dur), rand(-0.6, 0.6)), life: 1.5, size: rand(0.01, 0.025), color: [0.38, 0.015, 0.01], grav: 9.8, stretch: 0.01,
-          onFloor: Math.random() < 0.15 ? (pp) => this.decals.add(new THREE.Vector3(pp.x, 0, pp.z), new THREE.Vector3(0, 1, 0), (Math.random() * 4) | 0, rand(0.06, 0.15)) : null });
+          onFloor: Math.random() < 0.15 ? (pp) => this.decals.add(new THREE.Vector3(pp.x, pp.gy, pp.z), new THREE.Vector3(0, 1, 0), (Math.random() * 4) | 0, rand(0.06, 0.15)) : null });
       }
       setTimeout(tick, 50);
     };
@@ -419,7 +433,7 @@ export class Effects {
       const v = new THREE.Vector3(rand(-1, 1), rand(0.5, 1.5), rand(-1, 1)).multiplyScalar(rand(3, 8));
       this.lit.emit({ pos, vel: v, life: 2, size: rand(0.015, 0.04), color: [0.2, 0.19, 0.18], grav: 9.8, bounce: 0.3 });
     }
-    this.decals.add(new THREE.Vector3(pos.x, 0, pos.z), new THREE.Vector3(0, 1, 0), DECAL.scorch, rand(2.2, 3));
+    this.decals.add(new THREE.Vector3(pos.x, this.groundY(pos), pos.z), new THREE.Vector3(0, 1, 0), DECAL.scorch, rand(2.2, 3));
   }
 
   /** a fuel-tank detonation (scale ~1 = a tanker): a white-hot core, a fireball that rolls up
@@ -448,8 +462,9 @@ export class Effects {
       const v = new THREE.Vector3(rand(-1.2, 1.2), rand(2.5, 6.5), rand(-1.2, 1.2)).multiplyScalar(S);
       this.lit.emit({ pos: P.clone().add(new THREE.Vector3(rand(-2, 2) * S, rand(0.5, 3), rand(-1, 1) * S)), vel: v, life: rand(6, 10), size: rand(1.4, 2.6) * S, grow: 1.1 * S, color: [0.045, 0.04, 0.036], alpha: 0.7, drag: 0.35, fade: 2 });
     }
-    this.decals.add(new THREE.Vector3(P.x, 0, P.z), new THREE.Vector3(0, 1, 0), DECAL.scorch, 7 * S);
-    this.decals.add(new THREE.Vector3(P.x + 4 * S, 0, P.z + 0.6), new THREE.Vector3(0, 1, 0), DECAL.scorch, 4.5 * S);
+    const gy = this.groundY(P);
+    this.decals.add(new THREE.Vector3(P.x, gy, P.z), new THREE.Vector3(0, 1, 0), DECAL.scorch, 7 * S);
+    this.decals.add(new THREE.Vector3(P.x + 4 * S, gy, P.z + 0.6), new THREE.Vector3(0, 1, 0), DECAL.scorch, 4.5 * S);
   }
 
   /** environmental storytelling: static decals */

@@ -21,6 +21,7 @@ export const SHARED = {
   reflectOn: { value: 0 },
   reflectY: { value: 0 },      // height of the mirrored floor plane (stacked maps: the camera's storey)
   reflectBand: { value: 1e9 }, // stacked maps: only floors within this of reflectY use the mirror
+  uFloors: { value: new THREE.Vector4(0, 1e5, 1e5, 1e5) },   // storey base heights (stacked maps): paint bands and grime are per storey
 };
 
 export const GI_PARS = /* glsl */`
@@ -49,6 +50,9 @@ varying vec3 vWPos;
 uniform sampler2D uNoise;
 uniform float uTime;
 float n2(vec2 p){ return texture2D(uNoise, p).r; }
+uniform vec4 uFloors;
+// height above the floor of the storey a point is on (single-floor maps: uFloors.x = 0, so y itself)
+float storeyY(float y){ float b = uFloors.x; if (y > uFloors.y - 0.05) b = uFloors.y; if (y > uFloors.z - 0.05) b = uFloors.z; if (y > uFloors.w - 0.05) b = uFloors.w; return y - b; }
 `;
 
 /**
@@ -88,6 +92,7 @@ export function patchMaterial(mat, opts = {}) {
     if (o.planar) defs.push('#define USE_PLANAR');
     if (o.orm) defs.push('#define USE_ORM');
     if (o.vm) defs.push('#define VIEWMODEL');
+    if (o.mapAlpha) defs.push('#define MAP_ALPHA');   // the map's alpha is opacity (wired glass), not a paint mask
     const header = defs.join('\n') + '\n';
 
     // ---------- vertex ----------
@@ -147,7 +152,7 @@ export function patchMaterial(mat, opts = {}) {
       #ifdef USE_MAP
         vec4 texelColor = sampleAT(map, vMapUv);
         #ifdef USE_PAINT
-          float yb = vWPos.y;
+          float yb = storeyY(vWPos.y);
           float stripe = smoothstep(0.0, 0.006, yb - uBand) - smoothstep(0.0, 0.006, yb - uBand - 0.09);
           vec3 pc = mix(uPaintLower, uPaintUpper, step(uBand + 0.09, yb));
           pc = mix(pc, uPaintStripe, stripe);
@@ -156,13 +161,17 @@ export function patchMaterial(mat, opts = {}) {
         #ifdef USE_TINT
           texelColor.rgb *= mix(vec3(1.0), uTint, texelColor.a);
         #endif
-        diffuseColor *= vec4(texelColor.rgb, 1.0);
+        #ifdef MAP_ALPHA
+          diffuseColor *= texelColor;
+        #else
+          diffuseColor *= vec4(texelColor.rgb, 1.0);
+        #endif
       #endif
       {
         #ifdef VIEWMODEL
           vec3 wp = vLPos * 9.0;   // object space: wear and grime stay glued to the moving gun
         #else
-          vec3 wp = vWPos;
+          vec3 wp = vWPos; wp.y = storeyY(wp.y);   // height above this storey's floor
         #endif
         float macro = texture2D(uNoise, wp.xz * 0.013 + wp.y * 0.007).g;
         float macro2 = texture2D(uNoise, wp.zx * 0.041 + wp.y * 0.023 + 0.3).r;
@@ -296,7 +305,7 @@ export function patchMaterial(mat, opts = {}) {
     shader.fragmentShader = fs;
   };
   // ensure distinct programs for distinct option sets
-  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm, vm: !!o.vm });
+  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm, vm: !!o.vm, ma: !!o.mapAlpha });
   mat.customProgramCacheKey = () => key;
   return mat;
 }
@@ -426,6 +435,65 @@ export class MaterialLib {
     M.hazard = this._hazardMat();
     M.signs = {};
     return M;
+  }
+
+  /**
+   * Hospital set (maps with set: 'hospital'): sheet vinyl floors, drop ceilings, painted plaster
+   * corridors and wards, tiled morgue and theatre walls, curtain and linen fabric, brushed steel.
+   * userData.tile is the metres per texture repeat the level builder uses.
+   */
+  buildHospital() {
+    const M = this.mats;
+    const T = (m, tile) => { m.userData.tile = tile; return m; };
+    const vinyl = (tint, wet = 0.15) => T(this._std('vinyl', {}, { antiTile: true, grime: 'floor', planar: true, wet, tint }), 2.4);
+    M.vinylGray = vinyl(0xd8d5cb);
+    M.vinylBlue = vinyl(0xa9bcc4);
+    M.vinylGreen = vinyl(0xb4c4ae);
+    M.vinylSand = vinyl(0xd9ccb0);
+    M.vinylOR = vinyl(0xbcd0c8, 0.05);
+    M.vinylWet = vinyl(0xcfccc2, 1.0);
+    M.dropCeiling = T(this._std('dropTile', {}, {}), 2.4);
+    const walls = {
+      hospCorr:   { lower: 0x6f8c88, upper: 0xd8dbd1, stripe: 0x37545c, band: 0.95 },
+      hospWard:   { lower: 0x8ea58c, upper: 0xdcdcca, stripe: 0x5f7660, band: 0.9 },
+      hospER:     { lower: 0x6f879c, upper: 0xd4d8d4, stripe: 0x2b4560, band: 1.0 },
+      hospOffice: { lower: 0x857a68, upper: 0xd6d0be, stripe: 0x463f33, band: 0.9 },
+      hospLobby:  { lower: 0x5f6d78, upper: 0xd2cfc4, stripe: 0x8a6a3a, band: 1.05 },
+    };
+    for (const [k, p] of Object.entries(walls)) M.walls[k] = this._std('plaster', {}, { antiTile: false, grime: 'wall', paint: p }, 4);
+    M.walls.hospTile = T(this._std('tiles', { color: 0xdce6df }, { grime: 'wall' }, 7), 1.2);       // theatre / morgue
+    M.walls.hospTileGreen = T(this._std('tiles', { color: 0xa9c4b4 }, { grime: 'wall' }, 8), 1.2);
+    M.walls.hospPlant = this._std('blockWall', {}, { antiTile: false, grime: 'wall', paint: { lower: 0x4f5a5c, upper: 0x9c9e96, stripe: 0xc9a21c, band: 1.2 } });
+    const cloth = (tint) => this._std('fabric', {}, { tint }, 1);
+    M.curtain = { blue: cloth(0x7e9db2), green: cloth(0x95b09c), sand: cloth(0xc9b99a) };
+    M.linen = cloth(0xe9e9e2);
+    M.scrubs = cloth(0x4f7f9c);
+    M.stainless = this._std('brushed', {}, { grime: 'metal' });
+    const simple = (params, patch = {}) => patchMaterial(new THREE.MeshStandardMaterial(params), patch);
+    M.vinylPad = simple({ color: 0x2c4f63, roughness: 0.55, metalness: 0 });     // mattress / gurney pad covers
+    M.padGreen = simple({ color: 0x3d5e4c, roughness: 0.55, metalness: 0 });
+    M.chrome = simple({ color: 0xc4c8cc, roughness: 0.15, metalness: 1 });
+    M.plasticCream = simple({ color: 0xcfc8b5, roughness: 0.5, metalness: 0 });
+    M.plasticRed = simple({ color: 0x9a1f1a, roughness: 0.42, metalness: 0 });
+    M.plasticYellow = simple({ color: 0xc9a01e, roughness: 0.45, metalness: 0 });
+    M.ivBag = simple({ color: 0xc9d6d2, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.55, depthWrite: false });
+    M.ivLine = simple({ color: 0xd8e2df, roughness: 0.2, metalness: 0, transparent: true, opacity: 0.6, depthWrite: false });
+    M.laminate = simple({ color: 0xb9ad94, roughness: 0.4, metalness: 0 });
+    M.laminateDark = simple({ color: 0x5d5246, roughness: 0.45, metalness: 0 });
+    M.blood = simple({ color: 0x3a0605, roughness: 0.3, metalness: 0 });
+    // wired safety glass (control rooms, fire doors, records windows): a pale pane with a welded square mesh.
+    // userData.tile 0.25 m per repeat = 3 cm squares
+    {
+      const S = 256, n = 8, c = document.createElement('canvas'); c.width = c.height = S;
+      const g = c.getContext('2d');
+      g.fillStyle = 'rgba(178,198,192,0.2)'; g.fillRect(0, 0, S, S);
+      g.strokeStyle = 'rgba(52,54,52,0.9)'; g.lineWidth = 2.2;
+      for (let i = 0; i < n; i++) { const p = (i + 0.5) * S / n; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, S); g.moveTo(0, p); g.lineTo(S, p); g.stroke(); }
+      g.fillStyle = 'rgba(40,40,38,0.95)';
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.beginPath(); g.arc((i + 0.5) * S / n, (j + 0.5) * S / n, 2.2, 0, 6.3); g.fill(); }
+      const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+      M.glassWired = T(simple({ map: tex, color: 0xffffff, roughness: 0.06, metalness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide }, { mapAlpha: true }), 0.25);
+    }
   }
 
   /**
@@ -559,10 +627,14 @@ export class MaterialLib {
     g.fillStyle = opts.bg || '#d9d4c4'; g.fillRect(0, 0, w, h);
     g.strokeStyle = opts.fg || '#1a1a1a'; g.lineWidth = 8; g.strokeRect(10, 10, w - 20, h - 20);
     g.fillStyle = opts.fg || '#1a1a1a';
-    g.font = `700 ${opts.size || 64}px Rajdhani, Arial Narrow, sans-serif`;
+    const size = opts.size || 64, font = (s) => `700 ${s}px Rajdhani, Arial Narrow, sans-serif`;
+    g.font = font(size);
     g.textAlign = 'center'; g.textBaseline = 'middle';
     const lines = text.split('\n');
-    lines.forEach((ln, i) => g.fillText(ln, w / 2, h / 2 + (i - (lines.length - 1) / 2) * (opts.size || 64) * 1.05));
+    // a line too long for the plate shrinks to fit inside the border instead of running off it
+    const room = w - 56, widest = Math.max(...lines.map((ln) => g.measureText(ln).width));
+    if (widest > room) g.font = font(Math.floor(size * room / widest));
+    lines.forEach((ln, i) => g.fillText(ln, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.05));
     // grime
     for (let i = 0; i < 1600; i++) {
       g.fillStyle = `rgba(${40 + Math.random() * 40},${30 + Math.random() * 20},10,${Math.random() * 0.12})`;

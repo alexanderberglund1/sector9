@@ -34,8 +34,10 @@ export class World {
     this.mats = this.matLib.build();
     this.mats.signMaker = (t, o) => this.matLib.sign(t, o);
     if (this.map.outdoor) { await step(0.07, 'Synthesizing town materials'); this.matLib.buildOutdoor(); this._outdoor(); }
+    if (this.map.set === 'hospital') { await step(0.07, 'Synthesizing hospital materials'); this.matLib.buildHospital(); }
     await step(0.12, 'Constructing facility');
     this.level = new Level(this.map);
+    { const b = this.level.base; SHARED.uFloors.value.set(b[0], b[1] ?? 1e5, b[2] ?? 1e5, b[3] ?? 1e5); }   // per-storey paint bands and grime
     const gb = this.level.buildGeometry(this.mats, this.staticGroup);
     // town maps: small / medium props have a draw distance, far cells draw merged copies (HLOD);
     // static shadow casters merge into depth-only proxies. ?nohlod / ?noproxy turn these off (A/B)

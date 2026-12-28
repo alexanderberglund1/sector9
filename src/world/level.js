@@ -318,7 +318,8 @@ export class Level {
         const fm = c === WINDOW ? mats.painted.gray : floorOf(i, zn);
         hface(x, z, s[0], true, fm, c === WINDOW ? 1 : tileOf(fm, zn.floor === 'floorTile' ? 1.2 : zn.floor === 'floorDiamond' ? 1.0 : 4));
       }
-      hface(x, z, hi, false, c === DOOR ? mats.darkSteel : c === WINDOW ? mats.painted.gray : mats.ceiling, c === AIR ? 4 : 1);
+      const cm = c === DOOR ? mats.darkSteel : c === WINDOW ? mats.painted.gray : mats[zn.ceil] || mats.ceiling;
+      hface(x, z, hi, false, cm, c === AIR ? tileOf(cm, 4) : 1);
     }
     for (const zn of ZONES) if (zn.ramp) this._stairs(gb, zn, mats, floorOf, tileOf);
   }
@@ -359,19 +360,26 @@ export class Level {
     top(uLo, r.a, y0); top(r.b, uHi, y1);
     for (const ws of [w0, w1]) { side(ws, uLo, r.a, y0); side(ws, r.b, uHi, y1); }
     let prevY = y0;
-    for (let k = 0; k <= n; k++) {
-      const ya = y0 + (k * R) / n;
-      const ua = k === 0 ? r.a : r.a + (k - 0.5) * run, ub = k === n ? r.b : r.a + (k + 0.5) * run;
+    for (const { k, ua, ub, y: ya } of this.stairTreads(zn)) {
       top(ua, ub, ya);
       if (k > 0) riser(ua, Math.min(prevY, ya), Math.max(prevY, ya), R > 0 ? -dir : dir);
       for (const ws of [w0, w1]) side(ws, ua, ub, ya);
       prevY = ya;
     }
+    void run; void n;
+  }
+
+  /** the treads of a ramp zone along its flight: {k, ua, ub (flight coordinate), y (world)} */
+  stairTreads(zn) {
+    const r = zn.ramp, B = this.base[zn.f || 0], y0 = B + (r.y0 || 0), R = B + r.y1 - y0;
+    const n = Math.max(1, Math.round(Math.abs(R) / 0.175)), run = (r.b - r.a) / n, out = [];
+    for (let k = 0; k <= n; k++) out.push({ k, ua: k === 0 ? r.a : r.a + (k - 0.5) * run, ub: k === n ? r.b : r.a + (k + 0.5) * run, y: y0 + (k * R) / n });
+    return out;
   }
 
   // ------------------------------------------------------------------ colliders
   addBox(min, max, opts = {}) {
-    const b = { min: min.clone(), max: max.clone(), kind: opts.kind || 'metal', nav: opts.nav !== false, solid: opts.solid !== false, id: this.boxes.length };
+    const b = { min: min.clone(), max: max.clone(), kind: opts.kind || 'metal', nav: opts.nav !== false, solid: opts.solid !== false, noDecal: !!opts.noDecal, id: this.boxes.length };
     if (opts.ground) this.hasGround = true;   // walkable surface props: zombies follow their height
     this.boxes.push(b);
     const x0 = Math.floor(min.x / 4), x1 = Math.floor(max.x / 4), z0 = Math.floor(min.z / 4), z1 = Math.floor(max.z / 4);

@@ -147,11 +147,13 @@ export class Game {
     const R = rng(77);
     const spots = this.map.corpses || [];
     this.decorCorpses = [];
-    for (const [x, z, t] of spots) {
-      if (!this.level.walkable(Math.floor(x), Math.floor(z))) continue;
-      const c = this.zombies.corpse(t, x, z, R() * 6.28, R() < 0.5 ? 'back' : 'forward');
+    for (const [x, z, t, f = 0] of spots) {
+      // [x, z, type, floor]: on stacked maps the floor picks the storey
+      if (!this.level.walkable(Math.floor(x), Math.floor(z), f)) continue;
+      const y = this.level.multi ? this.level.floorH(x, z, f) : 0;
+      const c = this.zombies.corpse(t, x, z, R() * 6.28, R() < 0.5 ? 'back' : 'forward', y);
       this.decorCorpses.push(c);
-      this.fx.decals.add(new THREE.Vector3(x + (R() - 0.5) * 0.5, 0, z + (R() - 0.5) * 0.5), new THREE.Vector3(0, 1, 0), DECAL.pool, 1.6 + R() * 1.4, { static: true, age: 0.75 });
+      this.fx.decals.add(new THREE.Vector3(x + (R() - 0.5) * 0.5, y, z + (R() - 0.5) * 0.5), new THREE.Vector3(0, 1, 0), DECAL.pool, 1.6 + R() * 1.4, { static: true, age: 0.75 });
     }
   }
 
@@ -192,7 +194,7 @@ export class Game {
       o.y += fy(o.x, o.z, f);
       const a = R() * 6.28, d = new THREE.Vector3(Math.cos(a), (R() - 0.5) * 0.3, Math.sin(a));
       const h = L.raycast(o, d, 6);
-      if (!h || Math.abs(h.normal.y) > 0.5) continue;
+      if (!h || h.box?.noDecal || Math.abs(h.normal.y) > 0.5) continue;
       const p = o.clone().addScaledVector(d, h.t);
       const r = R();
       const c = r < 0.62 ? (R() * 4) | 0 : r < 0.75 ? DECAL.smear : r < 0.86 ? DECAL.scorch : DECAL.holeConcrete;
