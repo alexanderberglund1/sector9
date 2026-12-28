@@ -156,7 +156,11 @@ class Particles {
     g.setAttribute('iPos', this.aPos); g.setAttribute('iCol', this.aCol); g.setAttribute('iVel', this.aVel); g.setAttribute('iRot', this.aRot);
     g.instanceCount = 0;
     const mat = mode === 'add'
-      ? new THREE.ShaderMaterial({ vertexShader: PV, fragmentShader: PF_ADD, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+      ? new THREE.ShaderMaterial({ vertexShader: PV, fragmentShader: PF_ADD, transparent: true, depthWrite: false, blending: THREE.CustomBlending,
+        // pure additive colour (src is already weighted by the sprite falloff); destination alpha untouched.
+        // (three's AdditiveBlending is SRC_ALPHA, ONE, and this shader writes alpha 0, so it drew nothing)
+        blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+        blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor })
       : new THREE.ShaderMaterial({ vertexShader: PV, fragmentShader: PF_LIT, transparent: true, depthWrite: false, uniforms: { ...SHARED, ...flashUniforms } });
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.frustumCulled = false;
@@ -312,6 +316,29 @@ export class Effects {
     }
   }
 
+  /** a round into a riot shield: bright polycarbonate chips and a puff of dust; a shower of shards when it breaks */
+  shieldHit(point, dir, broke = false) {
+    const back = dir.clone().multiplyScalar(-1);
+    const n = broke ? 34 : 7;
+    for (let i = 0; i < n; i++) {
+      const v = back.clone().multiplyScalar(rand(0.6, broke ? 3 : 2.4)).add(new THREE.Vector3(rand(-1.4, 1.4), rand(-0.2, 2.2), rand(-1.4, 1.4)));
+      this.lit.emit({ pos: point, vel: v, life: rand(0.6, 1.4), size: rand(0.006, broke ? 0.03 : 0.014), color: [0.75, 0.8, 0.82], alpha: 0.85, grav: 9.8, bounce: 0.35, stretch: 0.004 });
+    }
+    this.add.emit({ pos: point.clone().addScaledVector(back, 0.02), life: 0.05, size: broke ? 0.2 : 0.09, color: [0.9, 0.95, 1], glow: 3 });
+    this.lit.emit({ pos: point.clone().addScaledVector(back, 0.04), vel: back.clone().multiplyScalar(0.5), life: rand(0.5, 0.9), size: 0.05, grow: 0.3, color: [0.6, 0.62, 0.62], alpha: 0.3, drag: 3 });
+  }
+
+  /** a round stopped by body armour: sparks off the plate and a scrap of fabric */
+  armorHit(point, dir) {
+    const refl = dir.clone().multiplyScalar(-1);
+    for (let i = 0; i < 6; i++) {
+      const v = refl.clone().multiplyScalar(rand(1.5, 5)).add(new THREE.Vector3(rand(-1.5, 1.5), rand(-0.5, 2.5), rand(-1.5, 1.5)));
+      this.add.emit({ pos: point, vel: v, life: rand(0.1, 0.35), size: 0.007, color: [1, 0.6, 0.22], glow: 5, grav: 9.8, stretch: 0.018 });
+    }
+    this.add.emit({ pos: point.clone().addScaledVector(refl, 0.02), life: 0.05, size: 0.09, color: [1, 0.7, 0.4], glow: 4 });
+    this.lit.emit({ pos: point, vel: refl.clone().multiplyScalar(0.6), life: 0.7, size: 0.04, grow: 0.25, color: [0.2, 0.2, 0.22], alpha: 0.35, drag: 3 });
+  }
+
   bloodHit(point, dir, amount = 1, zone = 'torso') {
     const n = Math.round(6 + amount * 10);
     for (let i = 0; i < n; i++) {
@@ -393,6 +420,36 @@ export class Effects {
       this.lit.emit({ pos, vel: v, life: 2, size: rand(0.015, 0.04), color: [0.2, 0.19, 0.18], grav: 9.8, bounce: 0.3 });
     }
     this.decals.add(new THREE.Vector3(pos.x, 0, pos.z), new THREE.Vector3(0, 1, 0), DECAL.scorch, rand(2.2, 3));
+  }
+
+  /** a fuel-tank detonation (scale ~1 = a tanker): a white-hot core, a fireball that rolls up
+   *  into a column, a ground-hugging dust ring, burning debris arcs and a towering smoke plume */
+  megaBlast(pos, scale = 1) {
+    const S = scale, P = pos;
+    for (let i = 0; i < 26; i++) {     // core flash
+      const v = new THREE.Vector3(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).normalize().multiplyScalar(rand(4, 14) * S);
+      this.add.emit({ pos: P, vel: v, life: rand(0.15, 0.32), size: rand(1.2, 2.4) * S, grow: 9 * S, color: [1, rand(0.62, 0.78), rand(0.3, 0.42)], glow: 6, drag: 7 });
+    }
+    for (let i = 0; i < 70; i++) {     // fireball: puffs rolling outward, then up
+      const a = rand(0, 6.283), r = rand(0, 1);
+      const v = new THREE.Vector3(Math.cos(a) * r * rand(4, 9) * S, rand(5, 13) * S, Math.sin(a) * r * rand(4, 9) * S);
+      this.add.emit({ pos: P.clone().add(new THREE.Vector3(Math.cos(a) * r * 2 * S, rand(0, 1.2), Math.sin(a) * r * 2 * S)), vel: v, life: rand(0.7, 1.6), size: rand(1.0, 2.2) * S, grow: 2.6 * S, color: [1, rand(0.26, 0.42), rand(0.03, 0.08)], glow: rand(2.4, 3.6), drag: 2.2, grav: -1.5 });
+    }
+    for (let i = 0; i < 28; i++) {     // ground ring: dust and grit thrown along the forecourt
+      const a = rand(0, 6.283), v = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(rand(9, 18) * S);
+      this.lit.emit({ pos: new THREE.Vector3(P.x, 0.4, P.z), vel: v.setY(rand(0.3, 1.2)), life: rand(1.4, 2.6), size: rand(0.8, 1.4) * S, grow: 2.2, color: [0.16, 0.14, 0.12], alpha: 0.6, drag: 2.6, fade: 2 });
+    }
+    for (let i = 0; i < 36; i++) {     // burning debris
+      const v = new THREE.Vector3(rand(-1, 1), rand(0.6, 1.8), rand(-1, 1)).multiplyScalar(rand(6, 16) * S);
+      this.add.emit({ pos: P, vel: v, life: rand(1.2, 2.6), size: rand(0.05, 0.12), color: [1, 0.5, 0.15], glow: 9, grav: 9.8, stretch: 0.05, bounce: 0.25 });
+      if (i % 2) this.lit.emit({ pos: P, vel: v.clone().multiplyScalar(0.8), life: 3, size: rand(0.06, 0.16), color: [0.06, 0.055, 0.05], grav: 9.8, bounce: 0.3, spin: rand(-8, 8) });
+    }
+    for (let i = 0; i < 34; i++) {     // the plume: black smoke that keeps climbing
+      const v = new THREE.Vector3(rand(-1.2, 1.2), rand(2.5, 6.5), rand(-1.2, 1.2)).multiplyScalar(S);
+      this.lit.emit({ pos: P.clone().add(new THREE.Vector3(rand(-2, 2) * S, rand(0.5, 3), rand(-1, 1) * S)), vel: v, life: rand(6, 10), size: rand(1.4, 2.6) * S, grow: 1.1 * S, color: [0.045, 0.04, 0.036], alpha: 0.7, drag: 0.35, fade: 2 });
+    }
+    this.decals.add(new THREE.Vector3(P.x, 0, P.z), new THREE.Vector3(0, 1, 0), DECAL.scorch, 7 * S);
+    this.decals.add(new THREE.Vector3(P.x + 4 * S, 0, P.z + 0.6), new THREE.Vector3(0, 1, 0), DECAL.scorch, 4.5 * S);
   }
 
   /** environmental storytelling: static decals */

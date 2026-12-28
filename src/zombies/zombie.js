@@ -5,6 +5,7 @@ const SHADOW_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: 
 import { createSkeleton, BONE_INDEX, armAngle } from './body.js';
 import { MAX_HITS } from './zmaterial.js';
 import { Ragdoll } from './ragdoll.js';
+import { RiotKit, SHIELD_HP } from './riotgear.js';
 
 export const ZTYPES = {
   walker:   { hp: 110, speed: [0.85, 1.35], dmg: 11, reach: 1.15, atkTime: 1.15, scale: [0.94, 1.06], score: 10, cash: 14, gait: 'walk', stride: 1.15, mass: 1, radius: 0.32 },
@@ -12,6 +13,8 @@ export const ZTYPES = {
   brute:    { hp: 720, speed: [1.5, 1.8], rage: 4.8, dmg: 32, reach: 1.55, atkTime: 1.45, scale: [1.14, 1.2], score: 90, cash: 70, gait: 'heavy', stride: 1.55, mass: 5, radius: 0.48 },
   crawler:  { hp: 65, speed: [1.7, 2.3], dmg: 9, reach: 1.0, atkTime: 0.85, scale: [0.95, 1.05], score: 15, cash: 16, gait: 'crawl', stride: 0.9, mass: 0.8, radius: 0.34 },
   screamer: { hp: 150, speed: [1.9, 2.3], dmg: 10, reach: 1.1, atkTime: 1.0, scale: [1.0, 1.04], score: 45, cash: 40, gait: 'walk', stride: 1.3, mass: 1, radius: 0.3, scream: true },
+  // armor: torso damage multiplier (plate carrier); shield: carries a riot shield that blocks from the front
+  riot:     { hp: 230, speed: [0.95, 1.25], dmg: 17, reach: 1.25, atkTime: 1.25, scale: [1.0, 1.05], score: 45, cash: 40, gait: 'walk', stride: 1.2, mass: 1.7, radius: 0.36, armor: 0.4, shield: true },
   boss:     { hp: 9000, speed: [2.0, 2.1], rage: 3.4, dmg: 38, reach: 2.4, atkTime: 1.5, scale: [1.5, 1.5], score: 1500, cash: 600, gait: 'heavy', stride: 2.0, mass: 30, radius: 0.85, boss: true },
 };
 
@@ -46,6 +49,13 @@ export class Zombie {
     this.mesh.frustumCulled = false;
     this.mesh.userData.zombie = this;
     this.lod = 0;
+    if (this.def.shield) {
+      // the shield rides on the chest, held up in front; the baton in the right fist
+      this.kit = new RiotKit();
+      const H = assets.variant.height, cr = this.b.chest.userData.rest;
+      this.kit.shield.position.set(0.075 - cr.x, 1.04 * H - cr.y, 0.44 - cr.z);
+      this.kit.baton.position.set(-0.005, -0.06, 0.01); this.kit.baton.rotation.set(0.95, 0, 0);
+    }
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.alive = false;
@@ -93,6 +103,10 @@ export class Zombie {
     for (const b of this.bones) { b.position.copy(b.userData.restLocal); b.rotation.set(0, 0, 0); b.scale.set(1, 1, 1); }
     this.mesh.visible = true;
     this.mesh.position.copy(this.pos);
+    if (this.kit) {
+      this.kit.reset(); this.kit.reattach(this.b.chest, this.b.handR);
+      this.shieldMax = this.shieldHp = SHIELD_HP * Math.sqrt(opts.hpMul || 1); this.shieldUp = true;
+    }
     this.riseDur = opts.riseDur ?? 1.2;
     this.footT = 0;
     this.groanT = 1 + Math.random() * 5;
@@ -105,6 +119,7 @@ export class Zombie {
     if (!this.active) return;
     const d = this.def;
     this.stateT += dt;
+    if (this.kit) this.kit.update(dt, (x, z, y) => ctx.level.groundAt(x, z, 0.15, y, 0.3));
     if (this.dead) { this._updateDeath(dt, ctx); return; }
     // target: the player, or an escorted survivor when it is the closer, reachable meal
     this.distToPlayer = Math.hypot(ctx.player.pos.x - this.pos.x, ctx.player.pos.z - this.pos.z);
@@ -257,8 +272,10 @@ export class Zombie {
 
     // facing
     const vlen = Math.hypot(this.vel.x, this.vel.z);
-    const faceYaw = (dist < 3.5 && this.hasLOS) || this.atk >= 0 ? Math.atan2(dx, dz) : (vlen > 0.15 ? Math.atan2(this.vel.x, this.vel.z) : this.yaw);
-    this._face(faceYaw, dt, d.gait === 'sprint' ? 7 : d.mass > 3 ? 2.2 : 3.5);
+    // a riot unit keeps its shield turned to you while it can see you, but it turns slowly: flank it
+    const brace = this.shieldUp && this.hasLOS && dist < 16;
+    const faceYaw = (dist < 3.5 && this.hasLOS) || this.atk >= 0 || brace ? Math.atan2(dx, dz) : (vlen > 0.15 ? Math.atan2(this.vel.x, this.vel.z) : this.yaw);
+    this._face(faceYaw, dt, brace ? 1.6 : d.gait === 'sprint' ? 7 : d.mass > 3 ? 2.2 : 3.5);
 
     // stuck detection
     const fd = ctx.flow.distAt(this.pos.x, this.pos.z);
@@ -307,6 +324,32 @@ export class Zombie {
     return { killed: false, zone };
   }
 
+  /** a hit on the riot shield: chips it, cracks it, and at zero it shatters and drops */
+  shieldHit(amount, dir, opts = {}) {
+    if (!this.shieldUp) return false;
+    this.shieldHp -= amount;
+    this.aggro = 1;
+    const lx = dir.x * Math.cos(this.yaw) - dir.z * Math.sin(this.yaw), lz = dir.x * Math.sin(this.yaw) + dir.z * Math.cos(this.yaw);
+    const k = clamp(amount / 60, 0.1, 1.2);
+    this.springs.svx += -lz * 1.4 * k; this.springs.svz += lx * 1.1 * k;   // braced behind the shield: a small flinch
+    this.shieldKick = Math.min(1, (this.shieldKick || 0) + k * 0.6);
+    if (opts.stagger) this.stagger = Math.max(this.stagger, 0.25);
+    this.vel.x += dir.x * amount * 0.008; this.vel.z += dir.z * amount * 0.008;
+    this.kit.setDamage(Math.max(0, this.shieldHp) / this.shieldMax);
+    if (this.shieldHp <= 0) { this.dropShield(dir, true); return true; }
+    return false;
+  }
+
+  /** lose the shield (shattered, or on death): it falls away; a living riot gets angry and faster */
+  dropShield(dir, broken) {
+    if (!this.shieldUp) return;
+    this.shieldUp = false;
+    const sc = this.mesh.parent; if (!sc) return;
+    const v = new THREE.Vector3(dir.x * 1.6 + Math.sin(this.yaw) * 0.6, 1.2, dir.z * 1.6 + Math.cos(this.yaw) * 0.6);
+    this.kit.drop(this.kit.shield, sc, v, new THREE.Vector3(2 + Math.random() * 2, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 4));
+    if (broken) { this.stagger = Math.max(this.stagger, 0.6); this.speedBase *= 1.3; this.aggro = 1; this.shieldBroke = true; }
+  }
+
   _addWound(hitPoint, boneName, r) {
     const bone = this.b[boneName];
     if (!bone) return;
@@ -340,6 +383,10 @@ export class Zombie {
     this.deathArms = [Math.random(), Math.random(), Math.random(), Math.random()];
     this.vel.x += dir.x * (opts.explosive ? 5 : 1.2); this.vel.z += dir.z * (opts.explosive ? 5 : 1.2);
     this.atk = -1; this.screaming = 0; this.charging = 0;
+    if (this.kit) {
+      this.dropShield(dir, false);
+      if (this.kit.baton.parent && this.mesh.parent) this.kit.drop(this.kit.baton, this.mesh.parent, new THREE.Vector3(dir.x, 1.5, dir.z), new THREE.Vector3(6, 2, 3));
+    }
     this.material.userData.local.zBlood.value = Math.min(1, this.material.userData.local.zBlood.value + 0.3);
     // physical death: the body falls from the pose it died in
     if (!opts.noRagdoll) this.rag = new Ragdoll(this, { dir, zone, explosive: opts.explosive, strength: opts.force ?? 1 });
@@ -371,6 +418,7 @@ export class Zombie {
     sp.svz += (-kS * sp.sz - cS * sp.svz) * dt; sp.sz += sp.svz * dt;
     sp.hvx += (-80 * sp.hx - 10 * sp.hvx) * dt; sp.hx += sp.hvx * dt;
     sp.hvz += (-80 * sp.hz - 10 * sp.hvz) * dt; sp.hz += sp.hvz * dt;
+    if (this.shieldUp) { sp.sx = clamp(sp.sx, -0.35, 0.35); sp.sz = clamp(sp.sz, -0.35, 0.35); }   // a braced stance never folds back off its shield
     // distance-driven gait phase -> no foot sliding
     const stride = d.stride * this.scale * (this.enraged && d.rage ? 1.6 : 1);
     this.phase = (this.phase + (speed * dt) / stride) % 1;
@@ -452,6 +500,7 @@ export class Zombie {
           A('hand' + L, 0.15 + 0.1 * r, 0, 0);
         }
       }
+      if (this.kit && !this.dead) this._riotArms(A, B, a0, s, mv, reach, T);
       A('jaw', 0.12 + 0.12 * Math.max(0, Math.sin(T * 1.7 + this.noiseSeed)) + (reach > 0.5 ? 0.15 : 0), 0, 0);
       // stumble overlay
       if (this.stumble > 0) {
@@ -496,8 +545,38 @@ export class Zombie {
     this.mesh.rotation.set(0, this.yaw, 0);
   }
 
+  /** riot: shield arm up and braced in front of the chest, baton low in the right fist */
+  _riotArms(A, B, a0, s, mv, reach, T) {
+    const sh = this.kit.shield;
+    if (this.shieldUp) {
+      B.uarmL.rotation.set(0, 0, -a0 * 0.92); B.farmL.rotation.set(0, 0, 0); B.handL.rotation.set(0, 0, 0);
+      A('uarmL', -0.38 + 0.04 * s * mv, 0.0, -0.28); A('farmL', -1.05, 0, 0); A('handL', 0.1, 0, 0);
+      // keep the panel upright against the lean, with a little sway and a kick when it takes hits
+      const kick = this.shieldKick || 0;
+      this.shieldKick = Math.max(0, kick - 0.12);
+      sh.rotation.set(-(B.hips.rotation.x + B.spine.rotation.x + B.chest.rotation.x) - kick * 0.1, 0.06 * s * mv + 0.04 * Math.sin(T * 1.3 + this.noiseSeed), 0.03 * s * mv);
+      sh.position.z = (sh.userData.z0 ??= sh.position.z) - kick * 0.03;
+    }
+    // baton: carried low, raised as it closes in
+    B.uarmR.rotation.set(0, 0, a0 * 0.92); B.farmR.rotation.set(0, 0, 0); B.handR.rotation.set(0, 0, 0);
+    const r = reach;
+    A('uarmR', -0.25 * r - 0.08 + (-s) * 0.22 * mv * (1 - r), 0, 0.04 + 0.08 * r);
+    A('farmR', -0.55 - 0.7 * r, 0, 0); A('handR', -0.2 + 0.3 * r, 0, 0);
+  }
+
   _attackPose(p, A, gait) {
     const t = this.type;
+    if (t === 'riot') {
+      // overhead baton strike, with a shove of the shield on the hit
+      const up = ease(clamp(p / 0.45, 0, 1)) * (1 - clamp((p - 0.4) / 0.2, 0, 1));
+      const strike = clamp((p - 0.4) / 0.2, 0, 1), rec = clamp((p - 0.6) / 0.4, 0, 1);
+      A('uarmR', -2.4 * up - 1.0 * strike * (1 - rec), 0, -0.3 * up);
+      A('farmR', -0.9 * up - 0.2 * strike * (1 - rec), 0, 0);
+      A('chest', 0, 0.35 * up - 0.45 * strike * (1 - rec), 0); A('spine', 0.25 * strike * (1 - rec), 0, 0);
+      if (this.shieldUp) this.kit.shield.position.z = (this.kit.shield.userData.z0 ?? 0) + 0.12 * strike * (1 - rec);
+      A('jaw', 0.5 * up, 0, 0);
+      return;
+    }
     const wind = clamp(p / 0.45, 0, 1), strike = clamp((p - 0.4) / 0.2, 0, 1), rec = clamp((p - 0.6) / 0.4, 0, 1);
     const w = ease(wind) * (1 - ease(rec));
     if (t === 'crawler') {

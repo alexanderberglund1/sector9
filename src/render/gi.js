@@ -7,7 +7,7 @@ import { shadowSeesProxies } from './lightpatch.js';
 import { SHARED } from './materials.js';
 import { W, D, ZONES, AIR, DOOR, DOOR_H } from '../world/level.js';
 
-const GI_VERSION = 9;
+const GI_VERSION = 10;
 const TILE = 16;
 const ATLAS = 512;
 const PER_ATLAS = Math.floor((ATLAS / TILE) * (ATLAS / TILE) / 6);
@@ -78,7 +78,7 @@ export class GIVolume {
     for (const f of fixtures) if (f.bake && !f.off) s += (f.bakeOnly ? 'u' : '') + `${f.type}${f.pos.x.toFixed(1)},${f.pos.y.toFixed(1)},${f.pos.z.toFixed(1)},${f.intensity},${f.color.getHex()};`;
     s += this.level.boxes.length;
     const A = this.level.map.outdoor && this.level.map.atmosphere;   // outdoor: sky and moon are baked too
-    if (A) s += '|sky1' + JSON.stringify([A.sky, A.moonColor, A.moonIntensity]);
+    if (A) s += '|sky2' + JSON.stringify([A.sky, A.moonColor, A.moonIntensity]);
     let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return 'gi_' + (h >>> 0).toString(16);
   }
@@ -226,6 +226,8 @@ export class GIVolume {
         if (r.ok) { const arr = await r.json(); if (arr.length === this.count * 13) cached = new Float32Array(arr); }
       } catch { /* not shipped */ }
     }
+    // ?gi=off: skip the bake (layout previews; indirect light is missing)
+    if (!cached && new URLSearchParams(location.search).get('gi') === 'off') cached = new Float32Array(this.count * 13);
     if (cached && cached.length === this.count * 13) {
       this._upload(cached);
       onProgress && onProgress(1, 'Lighting cache loaded');
@@ -246,7 +248,8 @@ export class GIVolume {
     const rig = [];
     for (let i = 0; i < BAKE_LIGHTS; i++) {
       const l = new THREE.SpotLight(0xffffff, 0, 10, 1, 0.8, 2);
-      l.castShadow = i < BAKE_LIGHTS - kept.length;   // stay within 16 texture units l.shadow.mapSize.set(512, 512); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.03; l.shadow.radius = 3;
+      l.castShadow = i < BAKE_LIGHTS - kept.length;   // stay within 16 texture units
+      l.shadow.mapSize.set(512, 512); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.03; l.shadow.radius = 3;
       l.shadow.camera.near = 0.1; shadowSeesProxies(l);
       scene.add(l); scene.add(l.target); rig.push(l);
     }

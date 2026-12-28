@@ -74,6 +74,36 @@ function metalRing(freqs, dur, o = {}) {
   return fadeEdges(normalize(d, o.vol || 0.6), 0.0002, 0.01);
 }
 
+/** a round into a polycarbonate riot shield: a hard plastic crack over a hollow, boomy knock */
+function shieldKnock() {
+  const d = mk(0.26);
+  const crack = biquad('bp', rnd(2600, 3600), 2.5), body = biquad('bp', rnd(380, 520), 5), box = biquad('lp', rnd(160, 210), 0.8);
+  const f = rnd(410, 520), ph = Math.random() * 6.28;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    d[i] = crack(n) * Math.exp(-t / 0.004) * 1.4 + body(n) * Math.exp(-t / 0.035) * 1.2 + box(n) * Math.exp(-t / 0.05) * 2.2
+      + Math.sin(ph + 2 * Math.PI * f * t) * Math.exp(-t / 0.045) * 0.35;
+  }
+  return fadeEdges(normalize(d, 0.75), 0.0002, 0.01);
+}
+
+/** the shield giving way: a split, then plastic shards clattering down */
+function shieldBreak() {
+  const d = mk(0.9);
+  const crack = biquad('hp', 1800), low = biquad('lp', 600, 0.8);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    d[i] = crack(n) * Math.exp(-t / 0.02) * 1.3 + low(n) * Math.exp(-t / 0.08) * 1.5;
+  }
+  // shards: short bright ticks scattered over the tail, thinning out
+  for (let k = 0; k < 26; k++) {
+    const t0 = 0.05 + Math.pow(Math.random(), 1.6) * 0.8, f = rnd(1800, 4800), a = rnd(0.15, 0.5) * (1 - t0);
+    const bp = biquad('bp', f, 6), i0 = Math.floor(t0 * SR);
+    for (let i = 0; i < 0.03 * SR && i0 + i < d.length; i++) d[i0 + i] += bp(Math.random() * 2 - 1) * Math.exp(-i / SR / 0.006) * a * 3;
+  }
+  return fadeEdges(normalize(d, 0.85), 0.0002, 0.05);
+}
+
 function impact(kind) {
   if (kind === 'metal') return metalRing([rnd(1800, 2600), rnd(3400, 4200), rnd(5100, 6100), rnd(900, 1200)], 0.35, { decay: 0.09, vol: 0.55 });
   const d = mk(0.18);
@@ -250,6 +280,33 @@ function ventilation() {
   const lp = biquad('lp', 220, 0.6), lp2 = biquad('lp', 900, 0.5), pk = biquad('peak', 120, 4, 9);
   return loopNoise(9, (t, n) => pk(lp(n) * (0.8 + 0.2 * Math.sin(t * 0.7 * 6.28)) + lp2(n) * 0.08) + Math.sin(t * 2 * Math.PI * 59) * 0.03);
 }
+// title-screen bed: a low detuned drone that swells and recedes, a cold high partial that bends
+// in and out of tune, a breath of wind, and a far metallic toll every eight seconds. 16 s loop;
+// every partial and LFO completes whole cycles in it, so the seam is clean before the crossfade.
+function menuDrone() {
+  const T = 16, lp = biquad('lp', 380, 0.7), lp2 = biquad('lp', 1400, 0.5), bp = biquad('bp', 900, 6), bpw = biquad('bp', 520, 0.9);
+  const TAU = Math.PI * 2;
+  let s1 = 0, s2 = 0, s3 = 0;
+  return loopNoise(T + 0.3, (t, n) => {
+    const sw = 0.62 + 0.38 * Math.sin(TAU * t / 16 - 1.2);                      // slow swell
+    const sw2 = 0.5 + 0.5 * Math.sin(TAU * t / 8 + 0.4);
+    s1 = (s1 + 41.25 / SR) % 1; s2 = (s2 + 41.5 / SR) % 1; s3 = (s3 + 61.875 / SR) % 1;
+    const saw = (p) => 2 * p - 1;
+    const low = lp(saw(s1) * 0.5 + saw(s2) * 0.5 + saw(s3) * 0.32) * sw;          // detuned fifth, filtered dark
+    const sub = Math.sin(TAU * 27.5 * t) * 0.55 * sw;
+    const bend = Math.sin(TAU * t / 16) * 1.5;                                     // the high voice drifts sharp and flat
+    const high = (Math.sin(TAU * (466.25 + bend) * t) * 0.6 + Math.sin(TAU * (699.375 + bend * 1.5) * t) * 0.25) * 0.05 * sw2 * (0.5 + 0.5 * Math.sin(TAU * t / 4));
+    const wind = bpw(n) * 0.22 * (0.6 + 0.4 * Math.sin(TAU * t / 16 * 3 + 1));
+    const tt = t % 8, toll = tt < 4 ? bp(n * Math.exp(-tt * 40)) * 2 + (Math.sin(TAU * 196 * t) * 0.6 + Math.sin(TAU * 523.125 * t) * 0.25 + Math.sin(TAU * 737.5 * t) * 0.12) * Math.exp(-tt * 1.1) * 0.22 : 0;
+    return lp2(low * 0.9 + sub) + high + wind + toll * (Math.floor(t / 8) % 2 ? 0.55 : 1);
+  });
+}
+function uiTick() { return click({ f: 2400, decay: 0.006, low: 0.4, dur: 0.05, vol: 0.4 }); }
+function uiSelect() {
+  const d = mk(0.5), lp = biquad('lp', 600, 0.8);
+  for (let i = 0; i < d.length; i++) { const t = i / SR; d[i] = lp(Math.random() * 2 - 1) * Math.exp(-t * 18) * 0.8 + Math.sin(2 * Math.PI * 82 * t) * Math.exp(-t * 7) * 0.9 + Math.sin(2 * Math.PI * 1240 * t) * Math.exp(-t * 30) * 0.15; }
+  return fadeEdges(normalize(d, 0.8), 0.0005, 0.08);
+}
 function hum() {
   return loopNoise(4.3, (t, n) => {
     const h = Math.sin(t * 2 * Math.PI * 100) * 0.5 + Math.sin(t * 2 * Math.PI * 200) * 0.22 + Math.sin(t * 2 * Math.PI * 300) * 0.12 + Math.sin(t * 2 * Math.PI * 120) * 0.1;
@@ -354,6 +411,8 @@ export class Audio {
     B.imp_wood = v(2, () => impact('wood'));
     B.imp_metal = v(4, () => impact('metal'));
     B.imp_flesh = v(4, () => impact('flesh'));
+    B.imp_shield = v(4, () => shieldKnock());
+    B.glassBreak = v(2, () => shieldBreak());
     B.gib = v(3, () => impact('flesh'));
     B.groan = v(8, () => groan(1));
     B.groanDeep = v(3, () => groan(1.6));
@@ -375,6 +434,7 @@ export class Audio {
     B.metalDistant = v(4, () => distantMetal());
     B.buy = [click({ f: 1800, decay: 0.03, dur: 0.2, vol: 0.4, second: 0.08 })];
     B.powerDown = [powerDown()]; B.powerUp = [powerUp()];
+    B.menuDrone = [menuDrone()]; B.uiTick = [uiTick()]; B.uiSelect = [uiSelect()];
     B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.drips = [drips()];
     // low warning drone for wave start (not music: a facility alarm tone)
     B.alarm = [loopNoise(2.4, (t) => (Math.sin(2 * Math.PI * 440 * t) * 0.5 + Math.sin(2 * Math.PI * 554 * t) * 0.3) * (Math.sin(t * Math.PI / 1.2) > 0 ? 1 : 0.0) * Math.min(1, (t % 1.2) * 20) * Math.min(1, (1.2 - t % 1.2) * 10))];
@@ -490,6 +550,14 @@ export class Audio {
     L('hum', 30, 3, 27.5, 0.08, 2); L('hum', 50, 3, 40, 0.08, 2); L('hum', 22, 2.8, 34, 0.07, 2);
     L('drips', 64, 1, 12, 0.5, 3); L('drips', 10, 1, 10, 0.35, 3); L('drips', 63, 1, 44, 0.3, 3);
     L('machine', 64, 1.2, 6, 0.25, 3);
+  }
+
+  /** title-screen bed: fades in on the menu, out when a run starts */
+  menuMusic(on) {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    if (on && !this._menuV) { this._menuV = this.play('menuDrone', null, { loop: true, vol: 0, verb: 0.9, rateVar: 0 }); if (this._menuV) { this._menuV.ambient = true; this._menuV.gain.gain.setTargetAtTime(0.42, t, 1.2); } }
+    else if (!on && this._menuV) { const v = this._menuV; this._menuV = null; v.gain.gain.setTargetAtTime(0, t, 0.35); setTimeout(() => { try { v.src.stop(); } catch { /* */ } }, 2000); }
   }
 
   /** random distant metal clanks / creaks */

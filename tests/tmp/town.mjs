@@ -9,10 +9,14 @@ const errs = [];
 page.on('pageerror', (e) => { errs.push(e.message); console.log('[pageerror]', e.message); });
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) { errs.push(m.text()); console.log('[console]', m.text().slice(0, 600)); } if (/\[mission\]|\[gi\]|warn/i.test(m.text()) && m.type() !== 'error') console.log('[log]', m.text().slice(0, 300)); });
 const t0 = Date.now();
-await page.goto(`http://127.0.0.1:5173/?map=${process.env.MAP || 'marrow'}` + (process.env.Q ? '&quality=' + process.env.Q : ''));
+await page.goto(`http://127.0.0.1:5173/?map=${process.env.MAP || 'marrow'}` + (process.env.Q ? '&quality=' + process.env.Q : '') + (process.env.GI ? '&gi=' + process.env.GI : ''));
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 600000, polling: 500 });
 console.log('menu after', ((Date.now() - t0) / 1000).toFixed(1), 's');
 await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.input.locked = true; g.player.god = true; g.waves.prepT = 1e9; });
+// PREVIEW=1: design-review lighting (bright moon + unshadowed fills) so geometry reads without GI
+if (process.env.PREVIEW) await page.evaluate(() => { const w = window.__game.world; w.moon.intensity *= 5; for (const [x, y, z, k] of [[1, 0.6, 0.4, 0.9], [-0.6, 0.5, 1, 0.7], [0.2, -0.3, -1, 0.25]]) { const f = w.moon.clone(); f.castShadow = false; f.intensity = k * 1.2; f.color.setRGB(0.8, 0.85, 1); f.position.set(x * 100, y * 100, z * 100); f.target.position.set(0, 0, 0); w.scene.add(f); } });
+// TUNE='{"moon":1.4,"maxE":1.9}': try lighting values at runtime (GI stays as baked)
+if (process.env.TUNE) await page.evaluate((t) => { const w = window.__game.world, p = window.__game.pipeline.params; if (t.moon) w.moon.intensity *= t.moon; if (t.maxE) p.maxE = t.maxE; if (t.key) p.key = t.key; }, JSON.parse(process.env.TUNE));
 if (!process.env.HUD) await page.addStyleTag({ content: '#hud{display:none!important}' });
 await page.waitForTimeout(1500);
 for (const s of shots) {

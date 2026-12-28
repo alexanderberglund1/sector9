@@ -7,8 +7,10 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 export const STANDARD_WAVES = 10;
 
 /** composition weights per wave */
-function mix(w) {
+function mix(w, map) {
   const m = { walker: 1 };
+  // maps add their own specimens (Marrow Creek: turned riot police from wave 3)
+  for (const [t, from, base, grow, max] of map?.waveTypes || []) if (w >= from) m[t] = base + Math.min(max, (w - from) * grow);
   if (w >= 2) m.crawler = 0.18 + Math.min(0.12, (w - 2) * 0.02);
   if (w >= 3) m.runner = 0.12 + Math.min(0.25, (w - 3) * 0.035);
   if (w >= 4) m.screamer = 0.05 + Math.min(0.06, (w - 4) * 0.01);
@@ -49,13 +51,14 @@ export class WaveDirector {
     const q = [];
     if (this.isBossWave) {
       q.push('boss');
-      for (let i = 0; i < 14 + Math.floor(w * 0.8); i++) q.push(this._pick(mix(Math.min(w, 9))));
+      for (let i = 0; i < 14 + Math.floor(w * 0.8); i++) q.push(this._pick(mix(Math.min(w, 9), this.g.map)));
     } else {
       const n = Math.round((7 + w * 4.2 + w * w * 0.32) * (this.mode === 'endless' && w > 10 ? 1 + (w - 10) * 0.05 : 1));
-      for (let i = 0; i < n; i++) q.push(this._pick(mix(w)));
+      for (let i = 0; i < n; i++) q.push(this._pick(mix(w, this.g.map)));
       // guarantee showcase of a newly introduced type
       const intro = { 2: 'crawler', 3: 'runner', 4: 'screamer', 5: 'brute' }[w];
       if (intro) { q.splice(3, 0, intro); if (intro !== 'brute') q.splice(6, 0, intro); }
+      for (const [t, from] of this.g.map?.waveTypes || []) if (w === from) { q.splice(5, 0, t); q.splice(9, 0, t); }
       // late waves: brute pairs
       if (w >= 8) q.splice(Math.floor(q.length * 0.6), 0, 'brute');
     }
@@ -63,7 +66,8 @@ export class WaveDirector {
     this.total = q.length; this.killed = 0;
     this.cap = Math.min(this.g.q.maxZombies, 10 + w * 3);
     this.spawnCd = 1.5;
-    const intro = { 2: 'CRAWLERS DETECTED', 3: 'FAST MOVERS INBOUND', 4: 'SHRIEKER SIGNATURE', 5: 'HEAVY SPECIMENS' }[w];
+    let intro = { 2: 'CRAWLERS DETECTED', 3: 'FAST MOVERS INBOUND', 4: 'SHRIEKER SIGNATURE', 5: 'HEAVY SPECIMENS' }[w];
+    for (const [, from, , , , label] of this.g.map?.waveTypes || []) if (w === from && label) intro = intro ? `${intro} · ${label}` : label;
     this.g.onWaveStart(w, this.isBossWave, intro);
   }
 

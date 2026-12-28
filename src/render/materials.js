@@ -371,6 +371,19 @@ export class MaterialLib {
     for (const [k, p] of Object.entries(walls)) {
       M.walls[k] = this._std('blockWall', {}, { antiTile: false, grime: 'wall', paint: p });
     }
+    // town interiors: painted drywall (two-tone with a chair rail), not facility block
+    const homes = {
+      home:      { lower: 0x6e5a46, upper: 0xbfb398, stripe: 0xd6cfbc, band: 0.86 },
+      homeBlue:  { lower: 0x48545e, upper: 0xa6aeac, stripe: 0xd2d0c6, band: 0.86 },
+      homeGreen: { lower: 0x54604a, upper: 0xb9b597, stripe: 0xd4cfb8, band: 0.86 },
+      homeRose:  { lower: 0x6a4a44, upper: 0xc2aa9c, stripe: 0xd8cdc0, band: 0.86 },
+      shop:      { lower: 0x5a5e5a, upper: 0xc6c3b6, stripe: 0x3a3c3a, band: 1.0 },
+      diner:     { lower: 0x6e2620, upper: 0xcfc4ac, stripe: 0x9a9c9e, band: 1.0 },
+      clinic:    { lower: 0x4f6b6a, upper: 0xcfd2cc, stripe: 0x2f4846, band: 1.0 },
+      station:   { lower: 0x434b56, upper: 0xb9b7ac, stripe: 0x23272d, band: 1.1 },
+      church:    { lower: 0x4e3a2c, upper: 0xc4baa2, stripe: 0x2e2219, band: 1.25 },
+    };
+    for (const [k, p] of Object.entries(homes)) M.walls[k] = this._std('plaster', {}, { antiTile: false, grime: 'wall', paint: p }, 3);
 
     const paints = {
       yellow: 0xc79a12, green: 0x3f5a3a, gray: 0x6b6f70, blue: 0x2d4f7c, red: 0x8a2017, white: 0xd8d8d0,
@@ -438,7 +451,80 @@ export class MaterialLib {
     F('sidingYellow', 'siding', 2.4, 0xc7b47e);
     F('sidingRed', 'siding', 2.4, 0x8a4436);
     F('block', 'blockWall', 2.4, null);
+    F('sidingGray', 'siding', 2.4, 0x8d918c);
+    F('sidingTan', 'siding', 2.4, 0xaf9b7c);
+    F('sidingCream', 'siding', 2.4, 0xd3c7a2);
+    F('sidingSlate', 'siding', 2.4, 0x4e5a62);
     const simple = (params, patch = {}) => patchMaterial(new THREE.MeshStandardMaterial(params), patch);
+    // building kit: roof colours (shingles carry no tint mask, so the base colour scales them)
+    M.roof = {
+      gray: M.shingles,
+      brown: T(this._std('shingles', { color: 0xb08e78 }, {}), 2.1),
+      black: T(this._std('shingles', { color: 0x7a7a7e }, {}), 2.1),
+      green: T(this._std('shingles', { color: 0x8fa290 }, {}), 2.1),
+      red: T(this._std('shingles', { color: 0xb87c6c }, {}), 2.1),
+    };
+    // painted wood trim, shutters and doors; a little grime so they sit in the weathered facades
+    const wood = this.tg.get('wood', 1);
+    const painted = (color, rough = 0.62) => patchMaterial(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0, normalMap: wood.normalMap, normalScale: new THREE.Vector2(0.35, 0.35) }), { grime: 'wall' });
+    M.trim = { white: painted(0xcfccc2), cream: painted(0xc2b693), dark: painted(0x2e3632), brown: painted(0x4a3a2c) };
+    M.shutter = { black: painted(0x1b1d1d, 0.5), green: painted(0x22372b, 0.5), red: painted(0x5c1f1a, 0.5), blue: painted(0x1f3248, 0.5), white: M.trim.white };
+    // windows: what is behind the glass (dark room, drawn curtains, blinds) and the pane itself
+    M.winBack = {
+      dark: simple({ color: 0x050607, roughness: 0.95, metalness: 0 }),
+      curtain: simple({ color: 0x6b5a44, roughness: 0.95, metalness: 0 }),
+      curtainRed: simple({ color: 0x4a1a16, roughness: 0.95, metalness: 0 }),
+      blind: simple({ color: 0x9c988c, roughness: 0.8, metalness: 0 }),
+    };
+    M.winGlass = simple({ color: 0x8a9aa0, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.22, depthWrite: false });
+    M.plywood = T(this._std('wood', { color: 0xb59a76 }, { grime: 'wall' }), 1.2);
+    M.foundation = T(this._std('blockWall', { color: 0x77756f }, { grime: 'wall' }), 2.4);
+    // yards and streets: bark and needles reuse generated surfaces under a colour
+    M.bark = T(this._std('concreteFloor', { color: 0x5e5044, normalScale: new THREE.Vector2(2.4, 2.4) }, { grime: 'metal' }), 1.2);
+    M.needles = T(this._std('lawn', { color: 0x6f8468 }, {}), 1.6);
+    M.facade.hedge = M.needles;   // map-edge border: a dense evergreen wall in front of the tree line
+    // army checkpoint: HESCO fill (tan geotextile), tent canvas, a corrugated site cabin
+    M.facade.hesco = T(this._std('concreteFloor', { color: 0xa8976f, normalScale: new THREE.Vector2(2.8, 2.8) }, { grime: 'wall' }), 1.6);
+    M.hescoTop = T(this._std('concreteFloor', { color: 0x8f7d5c, normalScale: new THREE.Vector2(2, 2) }, {}), 2);
+    M.facade.canvasOlive = T(this._std('concreteFloor', { color: 0x5d6044, normalScale: new THREE.Vector2(1.2, 1.2) }, { grime: 'wall' }), 2.4);
+    M.facade.canvasWhite = T(this._std('concreteFloor', { color: 0xc9c7bb, normalScale: new THREE.Vector2(1.2, 1.2) }, { grime: 'wall' }), 2.4);
+    M.facade.cabin = M.corrugated.green;
+    M.facade.concrete = M.foundation;
+    M.sandbag = T(this._std('concreteFloor', { color: 0x9a8a68, normalScale: new THREE.Vector2(3, 3) }, {}), 0.8);
+    M.utilityWood = T(this._std('wood', { color: 0x6a5846 }, { grime: 'metal' }), 1.2);
+    M.carGlass = simple({ color: 0x0a0d0f, roughness: 0.05, metalness: 0 });
+    // interiors: upholstery, vinyl, laminate, carpet, enamel, shop stock
+    M.uph = {};
+    for (const [k, c] of Object.entries({ brown: 0x5a4030, green: 0x3c4a36, red: 0x6a2a24, blue: 0x2e3e58, beige: 0x9a8a70, gray: 0x5a5c5e })) M.uph[k] = simple({ color: c, roughness: 0.96, metalness: 0 });
+    M.vinylRed = simple({ color: 0x6c1a15, roughness: 0.4, metalness: 0 });
+    M.laminate = simple({ color: 0xb8b0a0, roughness: 0.4, metalness: 0 });
+    M.laminateDark = simple({ color: 0x3a3430, roughness: 0.45, metalness: 0 });
+    M.enamel = simple({ color: 0xd6d4cc, roughness: 0.3, metalness: 0 });
+    M.chrome = simple({ color: 0xb8bcc0, roughness: 0.18, metalness: 1 });
+    M.carpet = {};
+    for (const [k, c] of Object.entries({ red: 0x5a2420, blue: 0x283448, beige: 0x7a6c58, green: 0x34402e })) M.carpet[k] = simple({ color: c, roughness: 1, metalness: 0 });
+    // packaging: printed-card colours (muted by the shop's dust), white label stock, can tins
+    M.stock = [0x9a3424, 0x2f5578, 0xb89a3e, 0x46663e, 0xcfc8b4, 0x6e3c62, 0xb0602a, 0x252628, 0x5e8aa0, 0x7a2a2a, 0x3d4a5a, 0xa8a090].map((c) => simple({ color: c, roughness: 0.62, metalness: 0 }));
+    M.stockLabel = simple({ color: 0xd2ccbc, roughness: 0.7, metalness: 0 });
+    M.stockTin = simple({ color: 0x9a9c9e, roughness: 0.32, metalness: 1 });
+    M.stockGlass = simple({ color: 0x3a2a18, roughness: 0.12, metalness: 0 });
+    M.coolerGlass = simple({ color: 0x2a3436, roughness: 0.06, metalness: 0, transparent: true, opacity: 0.3, depthWrite: false });
+    M.rackSteel = simple({ color: 0x3c4042, roughness: 0.55, metalness: 0.6 });
+    M.shelf = simple({ color: 0xa9aaa4, roughness: 0.48, metalness: 0.35 });
+    M.bars = simple({ color: 0x3a3c3e, roughness: 0.5, metalness: 1 });
+    {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+      const g = cv.getContext('2d'); g.strokeStyle = '#ffffff'; g.lineWidth = 7; g.beginPath();
+      for (let i = -1; i <= 2; i++) { g.moveTo(i * 64, 0); g.lineTo(i * 64 + 128, 128); g.moveTo(i * 64 + 128, 0); g.lineTo(i * 64, 128); }
+      g.stroke();
+      const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 8; tex.colorSpace = THREE.SRGBColorSpace;
+      M.chainlink = T(patchMaterial(new THREE.MeshStandardMaterial({ color: 0x8c9092, map: tex, alphaTest: 0.5, roughness: 0.5, metalness: 0.7, side: THREE.DoubleSide }), { grime: 'metal' }), 0.16);
+    }
+    // storefronts: awning canvas, anodised frames, sign bands
+    const canvas = (color) => patchMaterial(new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }), { grime: 'wall' });
+    M.awning = { red: canvas(0x6e1e1a), green: canvas(0x1f4a32), blue: canvas(0x1d3456), tan: canvas(0x8a7656), black: canvas(0x18191a) };
+    M.frameAlu = simple({ color: 0x5e6062, roughness: 0.4, metalness: 0.8 }, { grime: 'metal' });
+    M.kick = { dark: painted(0x202423, 0.55), red: painted(0x4a1c18, 0.55), green: painted(0x1e3328, 0.55) };
     // road paint takes the asphalt's normal and ORM maps (world-aligned with the road): the
     // aggregate texture shows through the thin paint film
     const at = this.tg.get('asphalt', 1);

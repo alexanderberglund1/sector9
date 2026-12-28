@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage();
+await page.goto('http://127.0.0.1:5173/');
+await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 500 });
+const r = await page.evaluate(async () => { const g = window.__game; g.testMode = true; g.startRun('standard'); await new Promise(r=>setTimeout(r,1500));
+  const L = g.flash; const rd = g.pipeline.renderer;
+  let progs = rd.info.programs.map(p => p.name + ' ' + (p.cacheKey||'').slice(0,0)).length;
+  return { map: !!L.map, img: L.map?.image?.width, cast: L.castShadow, sm: rd.shadowMap.enabled, smap: !!L.shadow.map, angle: L.angle, progs, q: g.q.flashShadow, lights: g.scene.children.filter(o=>o.isSpotLight).map(l=>[l.castShadow, !!l.map, l.intensity.toFixed(1)]) };
+});
+console.log(JSON.stringify(r));
+await ctx.close();

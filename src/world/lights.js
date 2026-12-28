@@ -17,11 +17,12 @@ const TYPES = {
   flood:     { color: 0xffe0b4, intensity: 46,  angle: 0.95, penumbra: 0.85, range: 11, vol: 0.3, mat: 'lampWhite' }, // battery twin-head emergency light
   beacon:    { color: 0xff6a00, intensity: 90,  angle: 0.45, penumbra: 0.5, range: 14, vol: 1.6,  mat: 'lampSodium' },
   street:    { color: 0xffa24c, intensity: 680, angle: 1.15, penumbra: 0.7, range: 22, vol: 0.75, mat: 'lensSodium' },  // HPS cobra-head street light
+  mast:      { color: 0xdde6ff, intensity: 1500, angle: 0.62, penumbra: 0.55, range: 46, vol: 0.9, mat: 'lampCold' },  // generator light tower (metal halide)
 };
 
 // Power circuits. Mains fixtures die with the zone's power; battery units (emergency
 // lights, the twin-head floods, warning beacons) keep running on their own cells.
-const BATTERY = new Set(['emergency', 'flood', 'beacon']);
+const BATTERY = new Set(['emergency', 'flood', 'beacon', 'mast']);   // mast: its own generator
 export const POWER_MODES = ['normal', 'dark', 'red', 'flicker', 'off'];
 const MODE = {   // steady multipliers: mains, battery, emergency boost
   normal:  [1, 1, 1],
@@ -252,7 +253,8 @@ export class Lights {
       if ((f.off && !f.flicker) || f.bakeOnly || f.live === false) continue;
       const dx = f.pos.x - cam.x, dz = f.pos.z - cam.z, dy = f.pos.y - cam.y;
       const d2 = dx * dx + dz * dz + dy * dy * 0.3;
-      if (d2 > (f.type === 'street' ? 70 * 70 : 45 * 45)) continue;
+      const far = f.type === 'street' || f.type === 'mast';
+      if (d2 > (far ? 70 * 70 : 45 * 45)) continue;
       // visibility from camera (cached per fixture, refreshed occasionally)
       if (!f._losT || this.time - f._losT > 0.25) {
         f._losT = this.time + Math.random() * 0.1;
@@ -260,7 +262,7 @@ export class Lights {
         f._los = this.level.los(cam.x, cam.z, tx, tz, Math.min(cam.y, 2.0));
       }
       const vis = f._los ? 1 : (f.zone === camZone ? 0.6 : 0.08);
-      const s = (f.intensity * (f.type === 'sodium' || f.type === 'street' ? 0.25 : 1) + 25) * vis / (d2 + 4);
+      const s = (f.intensity * (f.type === 'sodium' || far ? 0.25 : 1) + 25) * vis / (d2 + 4);
       scored.push([s, f]);
     }
     scored.sort((a, b) => b[0] - a[0]);

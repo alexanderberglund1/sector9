@@ -118,6 +118,70 @@ export class Shutter {
   }
 }
 
+// ------------------------------------------------------------------ sliding gate
+/**
+ * A heavy sliding gate across an opening in a perimeter wall: a steel-framed chain-link leaf on a
+ * ground rail that rolls sideways behind the wall to open. Same interface as Shutter.
+ * cells: [x0, z, x1, z] (a row along x); opts.slide = +1 | -1 (which way it rolls), opts.h
+ */
+export class Gate {
+  constructor(world, id, cells, opts = {}) {
+    this.id = id; this.world = world; this.level = world.level; this.cells = cells;
+    const kit = world.kit, L = this.level;
+    const [x0, z0, x1] = cells;
+    const span = x1 - x0 + 1, cz = z0 + 0.15, h = opts.h || 2.4, dir = opts.slide || 1;
+    this.span = span; this.dir = dir;
+    // fixed: end posts and the ground rail the leaf rolls along
+    this.frame = group(kit, (k, M) => {
+      for (const x of [x0 - 0.1, x1 + 1.1]) k.box(x, 0, cz, 0.16, h + 0.25, 0.16, M.galvanized, { col: false });
+      k.box(x0 + span / 2 + dir * span / 2, 0, cz, span * 2 + 0.4, 0.05, 0.12, M.darkSteel, { col: false, cast: false });
+    });
+    // the leaf: tube frame, braces, mesh, a coil of razor wire along the top and warning plates
+    this.leaf = group(kit, (k, M) => {
+      const mx = x0 + span / 2;
+      for (const y of [0.12, h / 2, h - 0.05]) k.box(mx, y - 0.04, cz, span, 0.08, 0.08, M.galvanized, { col: false });
+      for (let i = 0; i <= 6; i++) k.box(x0 + 0.04 + i * (span - 0.08) / 6, 0.08, cz, 0.08, h - 0.1, 0.08, M.galvanized, { col: false });
+      for (let i = 0; i < 6; i++) {
+        const xa = x0 + 0.04 + i * (span - 0.08) / 6, xb = xa + (span - 0.08) / 6, L2 = Math.hypot(xb - xa, h / 2 - 0.2), a = Math.atan2(h / 2 - 0.2, xb - xa);
+        k.box((xa + xb) / 2, 0.15 + (h / 2 - 0.2) / 2 - 0.025, cz, L2, 0.05, 0.05, M.galvanized, { rot: { x: 0, y: 0, z: i % 2 ? -a : a }, col: false });
+      }
+      k.box(mx, 0.12, cz, span - 0.1, h - 0.2, 0.01, M.chainlink, { col: false, cast: false, tile: M.chainlink.userData.tile, uvo: 0 });
+      for (let x = x0 + 0.2; x < x1 + 0.9; x += 0.22) k.box(x, h + 0.05, cz, 0.2, 0.2, 0.2, M.chainlink, { rot: { x: 0.8, y: 0, z: 0.4 }, col: false, cast: false, tile: 0.4 });
+      for (const [fx, r] of [[-0.06, Math.PI], [0.06, 0]]) k.sign(mx, 1.4, cz + fx, r, 'MILITARY CHECKPOINT\nNO ENTRY — DEADLY FORCE AUTHORIZED', { bg: '#b01e17', fg: '#f4efe2', pw: 1.6, ph: 0.6, w: 768, h: 288, size: 58 });
+      for (const wx of [x0 + 0.6, x1 + 0.4]) k.cyl(wx, 0.0, cz, 0.12, 0.08, M.darkSteel, { col: false, seg: 12 });
+    });
+    this.root = new THREE.Group(); this.root.name = 'gate:' + id;
+    this.root.add(this.frame, this.leaf);
+    world.scene.add(this.root);
+    this.box = L.addBox(new THREE.Vector3(x0, 0, cz - 0.08), new THREE.Vector3(x1 + 1, h + 0.3, cz + 0.08), { kind: 'metal', nav: false });
+    L.setSealed(x0, z0, x1, z0, true);
+    this.open = false; this.k = 0; this.moving = false;
+    this.center = new THREE.Vector3(x0 + span / 2, 1.2, cz);
+  }
+
+  openUp() { if (this.open) return; this.open = true; this.moving = true; }
+
+  update(dt) {
+    if (!this.moving) return;
+    // a slow, heavy roll: eases in, then out
+    this.k = Math.min(1, this.k + dt / 7);
+    const e = this.k * this.k * (3 - 2 * this.k);
+    this.leaf.position.x = this.dir * this.span * e;
+    if (e > 0.3 && this.box && !this.box.removed) {
+      const [x0, z0, x1] = this.cells;
+      this.level.removeBox(this.box);
+      this.level.setSealed(x0, z0, x1, z0, false);
+    }
+    if (this.k >= 1) this.moving = false;
+  }
+
+  dispose() {
+    if (this.box && !this.box.removed) { const [x0, z0, x1] = this.cells; this.level.removeBox(this.box); this.level.setSealed(x0, z0, x1, z0, false); }
+    this.root.removeFromParent();
+    this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  }
+}
+
 // ------------------------------------------------------------------ pickups
 // at = [x, y, z] (y = surface height); face = [nx, nz] direction the object faces (wall mounts)
 export function buildPickup(world, kind, at, face = [0, -1]) {
@@ -160,6 +224,16 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
         k.box(x, y, z, 0.13, 0.028, 0.085, M.plasticBlack, { rot: 0.3, col: false, cast: false });
         k.box(x, y + 0.028, z, 0.1, 0.004, 0.06, M.painted.orange, { rot: 0.3, col: false, cast: false });
         accent = { size: [0.008, 0.006, 0.008], pos: [x + 0.055, y + 0.02, z + 0.02], color: [0.3, 2.5, 6] };
+        break;
+      }
+      case 'case': {
+        // yellow hard case of field screening kits, with a biohazard label and a carry handle
+        k.box(x, y, z, 0.56, 0.2, 0.38, M.painted.yellow, { rot: yaw, col: false });
+        k.box(x, y + 0.2, z, 0.58, 0.04, 0.4, M.painted.yellow, { rot: yaw, col: false });
+        for (const u of [-0.17, 0.17]) { const [lx, lz] = P(u, 0.195); k.box(lx, y + 0.13, lz, 0.05, 0.07, 0.02, M.darkSteel, { rot: yaw, col: false, cast: false }); }
+        const [hx, hz] = P(0, 0); k.box(hx, y + 0.245, hz, 0.2, 0.03, 0.04, M.plasticBlack, { rot: yaw, col: false, cast: false });
+        const [tx, tz] = P(0, 0.196); k.box(tx, y + 0.04, tz, 0.16, 0.12, 0.004, M.painted.orange, { rot: yaw, col: false, cast: false });
+        accent = { size: [0.012, 0.012, 0.004], pos: [tx, y + 0.18, tz], color: [6, 1.2, 0.2] };
         break;
       }
       case 'note': {

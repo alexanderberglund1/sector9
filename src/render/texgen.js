@@ -133,10 +133,11 @@ Surf tiles(vec2 uv){
 
 Surf paintedMetal(vec2 uv, float corrugate){
   Surf s;
-  float chipN = fbm(warp(uv, 6., .04), 5., 7, .6);
-  float chips = smoothstep(.63, .65, chipN);
+  // chips: small flakes, not blotches (a big sheet reads as cow spots at a distance)
+  float chipN = fbm(warp(uv, 9., .03), 8., 7, .6);
+  float chips = smoothstep(.685, .7, chipN);
   float rustN = fbm(uv+.5, 5., 7, .62);
-  float rust = smoothstep(.5, .72, rustN) * smoothstep(.45, .62, chipN);
+  float rust = smoothstep(.56, .76, rustN) * smoothstep(.5, .66, chipN);
   rust = max(rust, chips * smoothstep(.35, .55, rustN));
   float scratch = smoothstep(.82, .9, fbm(vec2(uv.x*1., uv.y*40.), 6., 3, .5)) * smoothstep(.4, .7, fbm(uv+.9, 3., 3, .5));
   float grain = fbm(uv+.12, 40., 3, .5), pit = smoothstep(.12, .0, voronoi(uv, 120.).x);
@@ -215,6 +216,35 @@ Surf woodPlanks(vec2 uv){
   s.albedo = c; s.mask = 0.;
   s.height = .55 + .08*rings + .05*grain - .5*gap - .06*knot;
   s.rough = .78 + .15*weather; s.metal = 0.; s.ao = 1. - .6*gap;
+  return s;
+}
+
+// painted drywall over plaster, one repeat = 2.4 m: orange-peel roller texture, taped sheet seams
+// every 1.2 m, screw pops, hairline cracks from the corners, water rings, and the odd gouge where
+// the paint and paper face are torn back to grey gypsum. mask = painted (takes the room's paint)
+Surf plaster(vec2 uv){
+  Surf s;
+  float peelT = fbm(uv+.13, 34., 3, .5), roll = fbm(vec2(uv.x*1.5, uv.y*6.)+.4, 5., 4, .5), big = fbm(uv+.7, 2., 5, .55);
+  float sx = fract(uv.x*2.); float seamD = min(sx, 1.-sx);
+  float seam = (1. - smoothstep(.004, .03, seamD)) * .5;
+  vec2 sc = fract(uv*vec2(2., 6.)) - vec2(.02, .5); float pop = (1. - smoothstep(.002, .006, length(sc*vec2(1., .33)))) * step(.55, hash(floor(uv*vec2(2., 6.)) + 3.1));
+  vec2 w = warp(uv+.2, 5., .05);
+  float crackM = smoothstep(.62, .78, fbm(uv+.9, 2., 4, .5));
+  float crack = (1. - smoothstep(0., .0016, voronoiEdge(w, 5.))) * crackM;
+  float gN = fbm(warp(uv+.5, 6., .05), 4., 7, .6);
+  float gouge = smoothstep(.74, .755, gN), gEdge = smoothstep(.72, .74, gN) - gouge;
+  float ring = smoothstep(.6, .62, big) - smoothstep(.62, .66, big);
+  float water = smoothstep(.58, .75, big);
+  vec3 gyp = vec3(.52,.5,.47) * (.85 + .3*peelT);
+  vec3 paint = vec3(.9,.89,.86) * (.96 + .04*peelT) * (.985 + .03*roll);
+  paint *= 1. - .05*seam;
+  paint = mix(paint, paint*vec3(.88,.82,.7), water*.3);
+  paint *= 1. - .1*ring - .5*crack;
+  s.mask = 1. - gouge;
+  s.albedo = mix(gyp, paint, s.mask) * (1. - .35*gEdge);
+  s.height = .55 + .015*peelT + .01*roll + .02*seam - .25*crack - .2*gouge - .3*pop + .04*gEdge;
+  s.rough = mix(.95, .78 + .06*peelT - .1*water, s.mask);
+  s.metal = 0.; s.ao = 1. - .4*crack - .3*gouge - .3*pop;
   return s;
 }
 
@@ -548,27 +578,49 @@ const GEN_FRAG = /* glsl */`
 precision highp float;
 varying vec2 vUv;
 uniform int uMode;
-uniform int uMat;
 ${NOISE_GLSL}
 ${SURF_GLSL}
+// one program per material (MAT is a define): a single shader holding every surface with a
+// runtime switch is enormous after unrolling, and D3D shader compilers (ANGLE on Windows,
+// Firefox especially) take tens of seconds on it
 Surf pick(vec2 uv){
-  if (uMat == 0) return concreteFloor(uv);
-  if (uMat == 1) return blockWall(uv);
-  if (uMat == 2) return tiles(uv);
-  if (uMat == 3) return paintedMetal(uv, 0.);
-  if (uMat == 4) return rustyMetal(uv);
-  if (uMat == 5) return diamondPlate(uv);
-  if (uMat == 6) return woodPlanks(uv);
-  if (uMat == 7) return ceilingSlab(uv);
-  if (uMat == 8) return paintedMetal(uv, 24.);
-  if (uMat == 10) return asphalt(uv);
-  if (uMat == 11) return sidewalk(uv);
-  if (uMat == 12) return brick(uv);
-  if (uMat == 13) return siding(uv);
-  if (uMat == 14) return shingles(uv);
-  if (uMat == 15) return lawn(uv);
-  if (uMat == 16) return gravelRoof(uv);
+  #if MAT == 0
+  return concreteFloor(uv);
+  #elif MAT == 1
+  return blockWall(uv);
+  #elif MAT == 2
+  return tiles(uv);
+  #elif MAT == 3
+  return paintedMetal(uv, 0.);
+  #elif MAT == 4
+  return rustyMetal(uv);
+  #elif MAT == 5
+  return diamondPlate(uv);
+  #elif MAT == 6
+  return woodPlanks(uv);
+  #elif MAT == 7
+  return ceilingSlab(uv);
+  #elif MAT == 8
+  return paintedMetal(uv, 24.);
+  #elif MAT == 10
+  return asphalt(uv);
+  #elif MAT == 11
+  return sidewalk(uv);
+  #elif MAT == 12
+  return brick(uv);
+  #elif MAT == 13
+  return siding(uv);
+  #elif MAT == 14
+  return shingles(uv);
+  #elif MAT == 15
+  return lawn(uv);
+  #elif MAT == 16
+  return gravelRoof(uv);
+  #elif MAT == 17
+  return plaster(uv);
+  #else
   return decalCell(uv);
+  #endif
 }
 void main(){
   if (uMode == 3) {
@@ -605,10 +657,10 @@ const VERT = /* glsl */`varying vec2 vUv; void main(){ vUv = uv; gl_Position = v
 export const MAT_IDS = {
   concreteFloor: 0, blockWall: 1, tiles: 2, paintedMetal: 3, rustyMetal: 4,
   diamondPlate: 5, wood: 6, ceiling: 7, corrugated: 8, decals: 9,
-  asphalt: 10, sidewalk: 11, brick: 12, siding: 13, shingles: 14, lawn: 15, gravelRoof: 16,
+  asphalt: 10, sidewalk: 11, brick: 12, siding: 13, shingles: 14, lawn: 15, gravelRoof: 16, plaster: 17,
 };
 
-const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8 };
+const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6 };
 
 export class TexGen {
   constructor(renderer, size, aniso) {
@@ -617,11 +669,8 @@ export class TexGen {
     this.aniso = aniso;
     this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.scene = new THREE.Scene();
-    this.genMat = new THREE.ShaderMaterial({
-      vertexShader: VERT, fragmentShader: GEN_FRAG,
-      uniforms: { uMode: { value: 0 }, uMat: { value: 0 }, uSeed: { value: 0 } },
-      depthTest: false, depthWrite: false, blending: THREE.NoBlending,
-    });
+    this.gens = {};
+    this.genMat = this._gen(0);
     this.normMat = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: NORMAL_FRAG,
       uniforms: { tHeight: { value: null }, uTexel: { value: new THREE.Vector2() }, uStrength: { value: 6 } },
@@ -631,6 +680,15 @@ export class TexGen {
     this.quad.frustumCulled = false;
     this.scene.add(this.quad);
     this.cache = {};
+  }
+
+  /** the generator program for one material id (compiled on first use, then shared) */
+  _gen(id) {
+    return this.gens[id] || (this.gens[id] = new THREE.ShaderMaterial({
+      vertexShader: VERT, fragmentShader: GEN_FRAG, defines: { MAT: id },
+      uniforms: { uMode: { value: 0 }, uSeed: { value: 0 } },
+      depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+    }));
   }
 
   _rt(size, opts = {}) {
@@ -662,16 +720,15 @@ export class TexGen {
     const key = name + ':' + seed;
     if (this.cache[key]) return this.cache[key];
     const size = name === 'decals' ? Math.min(this.size * 2, 2048) : this.size;
-    const u = this.genMat.uniforms;
-    u.uMat.value = MAT_IDS[name];
+    const gen = this._gen(MAT_IDS[name]), u = gen.uniforms;
     u.uSeed.value = seed;
 
     const hRT = this._rt(size, { type: THREE.HalfFloatType, mips: false });
-    u.uMode.value = 0; this._draw(this.genMat, hRT);
+    u.uMode.value = 0; this._draw(gen, hRT);
     const albedo = this._rt(size, { srgb: true });
-    u.uMode.value = 1; this._draw(this.genMat, albedo);
+    u.uMode.value = 1; this._draw(gen, albedo);
     const orm = this._rt(size);
-    u.uMode.value = 2; this._draw(this.genMat, orm);
+    u.uMode.value = 2; this._draw(gen, orm);
     const normal = this._rt(size);
     this.normMat.uniforms.tHeight.value = hRT.texture;
     this.normMat.uniforms.uTexel.value.set(1 / size, 1 / size);

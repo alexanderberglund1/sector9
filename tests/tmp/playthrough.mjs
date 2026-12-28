@@ -9,7 +9,8 @@ const page = ctx.pages()[0] || await ctx.newPage();
 const errs = [];
 page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 300)); if (/\[mission\]/.test(m.text())) console.log(m.text()); });
-await page.goto('http://127.0.0.1:5173/' + (Q ? '?quality=' + Q : ''));
+const MAPQ = (process.env.CH || 'ch0') === 'ch1' ? 'map=marrow' : '';
+await page.goto('http://127.0.0.1:5173/?' + [Q ? 'quality=' + Q : '', MAPQ].filter(Boolean).join('&'));
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 600000, polling: 500 });
 await page.evaluate((ch) => {
   const g = window.__game; g.testMode = true; g.startChapter(ch, false); g.player.god = true; g.input.locked = true; g.flashOn = true;
@@ -47,6 +48,16 @@ await page.evaluate((ch) => {
   };
 }, process.env.CH || 'ch0');
 const sleep = (ms) => page.waitForTimeout(ms);
+// FROM=step POS=x,z: restart the mission at a later step (as a checkpoint resume would)
+if (process.env.FROM) {
+  await sleep(1500);
+  await page.evaluate(([from, pos]) => {
+    const g = window.__game, C = g.mission.constructor;
+    g.mission.dispose(); g.zombies.clear();
+    if (pos) g.player.pos.set(pos[0], 0, pos[1]);
+    g.mission = new C(g, g.chapter, from, []); g.mission.start();
+  }, [+process.env.FROM, process.env.POS ? process.env.POS.split(',').map(Number) : null]);
+}
 const log = [];
 // walk to a world point; returns true when within r
 async function walkTo(tx, tz, r = 1.2, maxS = 60) {
@@ -123,11 +134,40 @@ while (guard++ < 60) {
       await sleep(800);
     }
     res = 'killed';
+  } else if (s.type === 'escort') {
+    // walk toward the goal in short legs, waiting whenever the survivor falls behind
+    const to = await page.evaluate(() => window.__game.mission.step.to);
+    const t = Date.now(); res = 'timeout';
+    while (Date.now() - t < 150000) {
+      const ss = await stepInfo(); if (ss.i !== s.i || ss.state !== 'playing') { res = true; break; }
+      const nd = await page.evaluate(() => { const M = window.__game.mission, n = M.npcs[M.step.npc], P = window.__game.player.pos; return Math.hypot(n.pos.x - P.x, n.pos.z - P.z); });
+      if (nd > 4.5) { await page.evaluate(() => window.__fight()); await sleep(400); continue; }
+      const r = await walkTo(to[0], to[1], 1.5, 1.2);
+      if (r !== 'timeout' && r !== true) { res = r; break; }
+      if (r === true) { await page.evaluate(() => window.__fight()); await sleep(500); }
+    }
+  } else if (s.type === 'shoot') {
+    // back off to ~13 m, aim at the target, fire for real
+    const tg = await page.evaluate(() => window.__game.mission.step.target.at);
+    const back = await page.evaluate((tg) => { const P = window.__game.player.pos, dx = P.x - tg[0], dz = P.z - tg[2], d = Math.hypot(dx, dz) || 1; return [tg[0] + dx / d * 13, tg[2] + dz / d * 13]; }, tg);
+    await walkTo(back[0], back[1], 1.5, 20);
+    await page.evaluate(() => window.__fight());
+    await page.evaluate((tg) => { const g = window.__game, P = g.player, e = g.camera.position; P.yaw = Math.atan2(-(tg[0] - e.x), -(tg[2] - e.z)); P.pitch = Math.atan2(tg[1] - e.y, Math.hypot(tg[0] - e.x, tg[2] - e.z)); }, tg);
+    await sleep(300); await shot(`${String(s.i).padStart(2, '0')}_aim`);
+    const t = Date.now(); res = 'missed';
+    while (Date.now() - t < 6000) {
+      await page.evaluate(() => { const m = window.__game.input.mouse; m.left = true; m.leftPressed = true; });
+      await sleep(120);
+      await page.evaluate(() => { const m = window.__game.input.mouse; m.left = false; });
+      await sleep(200);
+      const ss = await stepInfo(); if (ss.i !== s.i) { res = 'shot'; break; }
+    }
+    for (const k of [300, 900, 2000]) { await sleep(k); await shot(`${String(s.i).padStart(2, '0')}_blast${k}`); }
   } else { await sleep(1000); res = 'waited'; }
   const after = await stepInfo();
   log.push({ i: s.i, obj: s.obj, type: s.type, res, secs: +((Date.now() - t0) / 1000).toFixed(1), hp: after.hp });
   console.log(JSON.stringify(log[log.length - 1]));
-  if (res !== true && res !== 'used' && res !== 'survived' && res !== 'killed' && res !== 'waited') { await shot(`${String(s.i).padStart(2, '0')}_FAIL`); break; }
+  if (res !== true && res !== 'used' && res !== 'survived' && res !== 'killed' && res !== 'waited' && res !== 'shot') { await shot(`${String(s.i).padStart(2, '0')}_FAIL`); break; }
   await sleep(400);
 }
 await sleep(4000);

@@ -1,0 +1,32 @@
+// title screen: live stage + list, hover, survival and controls panels, multiplayer toast; then start a run
+import { chromium } from 'playwright';
+const MAP = process.env.MAP || 'sector9';
+const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: +(process.env.W || 1600), height: +(process.env.H || 900) }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage();
+const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 200)); });
+await page.goto('http://127.0.0.1:5173/?map=' + MAP);
+await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 300000, polling: 500 });
+const tag = MAP + (process.env.W ? '_' + process.env.W : '');
+await page.waitForTimeout(+(process.env.WAIT || 6000));
+await page.screenshot({ path: `test-shots/mn_${tag}_a.png` });
+console.log('stage', JSON.stringify(await page.evaluate(() => window.__game.stage.stage)));
+await page.hover('#btn-campaign'); await page.waitForTimeout(500);
+await page.screenshot({ path: `test-shots/mn_${tag}_b.png` });
+await page.click('#btn-survival'); await page.waitForTimeout(700);
+await page.screenshot({ path: `test-shots/mn_${tag}_c.png` });
+await page.click('#btn-controls'); await page.waitForTimeout(700);
+await page.click('#btn-mp'); await page.waitForTimeout(300);
+await page.screenshot({ path: `test-shots/mn_${tag}_d.png` });
+await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+await page.waitForTimeout(8000);
+await page.screenshot({ path: `test-shots/mn_${tag}_e.png` });
+// start a run, check the stage is gone and lights restored, then back to the menu
+await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.input.locked = true; });
+await page.waitForTimeout(1500);
+const st = await page.evaluate(() => { const g = window.__game; return { on: g.stage.on, flashColor: g.flash.color.getHexString(), zActive: g.zombies.active.filter((z) => !z.decor).length, state: g.state }; });
+console.log('run', JSON.stringify(st));
+await page.screenshot({ path: `test-shots/mn_${tag}_f.png` });
+await page.evaluate(() => window.__game.toMenu()); await page.waitForTimeout(2500);
+await page.screenshot({ path: `test-shots/mn_${tag}_g.png` });
+console.log(errs.length ? errs.slice(0, 8).join('\n') : 'no errors');
+await ctx.close();

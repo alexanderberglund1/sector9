@@ -19,6 +19,7 @@ const pct = (x) => `${Math.round(x * 100)}%`;
 
 export const CLASSES = {
   breacher: {
+    rating: { damage: 3, survival: 4, range: 2, crowd: 3 }, blurb: 'Moves through tight rooms fast and stays standing when a corridor fills up.',
     name: 'BREACHER', role: 'Close-quarters SMG specialist', color: '#4fa3ff', weapons: ['smg'], start: ['smg'],
     icon: 'M4 14h11l3-3h2v4h-2l-1 2H9l-1 3H5l1-3H4z',
     passive: (l) => ({ dmg: 0.02 * l, mag: 0.05 * l, swap: 0.03 * l, resist: 0.05 + 0.01 * l }),
@@ -30,6 +31,7 @@ export const CLASSES = {
     ],
   },
   vanguard: {
+    rating: { damage: 4, survival: 3, range: 4, crowd: 3 }, blurb: 'Holds the line at mid range with a rifle that stays steady under pressure.',
     name: 'VANGUARD', role: 'Assault rifle frontliner', color: '#8fd36a', weapons: ['rifle'], start: ['rifle'],
     icon: 'M2 12h14l2-2h4v3h-3l-1 2h-5l-1 3H8l1-3H2z',
     passive: (l) => ({ dmg: 0.02 * l, recoil: 0.03 * l, reload: 0.02 * l, resist: 0.01 * l }),
@@ -41,6 +43,7 @@ export const CLASSES = {
     ],
   },
   enforcer: {
+    rating: { damage: 4, survival: 4, range: 1, crowd: 5 }, blurb: 'Breaks rushes at the door. Every shell clears space, nothing gets through.',
     name: 'ENFORCER', role: 'Shotgun crowd breaker', color: '#ff8a3d', weapons: ['shotgun'], start: ['shotgun'],
     icon: 'M2 11h16l2-1h2v3h-4l-2 2H9l-2 4H4l2-4H2z',
     passive: (l) => ({ dmg: 0.02 * l, ammo: 0.04 * l, resist: 0.02 * l, pen: Math.floor(l / 5) }),
@@ -52,6 +55,7 @@ export const CLASSES = {
     ],
   },
   marksman: {
+    rating: { damage: 5, survival: 2, range: 5, crowd: 1 }, blurb: 'Picks targets apart from a distance. One clean shot, one less problem.',
     name: 'MARKSMAN', role: 'Precision rifle and pistol expert', color: '#e8d25a', weapons: ['sniper', 'pistol'], start: ['sniper'],
     icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M12 8a4 4 0 110 8 4 4 0 010-8z',
     passive: (l) => ({ head: 0.03 * l, dmg: 0.02 * l, bolt: 0.02 * l, sway: 0.04 * l }),
@@ -63,6 +67,7 @@ export const CLASSES = {
     ],
   },
   surgeon: {
+    rating: { damage: 2, survival: 5, range: 3, crowd: 2 }, blurb: 'Keeps the team alive long after it should be over. Earns XP from every hit and heal.',
     name: 'FIELD SURGEON', role: 'Sustain and survival', color: '#5ee0c0', weapons: [], start: ['smg'],
     icon: 'M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7z',
     passive: (l) => ({ hp: 3 * l, stim: 0.06 * l, recharge: 0.04 * l, speed: 0.01 * l }),
@@ -75,6 +80,7 @@ export const CLASSES = {
     ],
   },
   demolisher: {
+    rating: { damage: 5, survival: 2, range: 3, crowd: 5 }, blurb: 'Turns choke points into craters. Area denial for when the horde arrives at once.',
     name: 'DEMOLISHER', role: 'Explosives and area denial', color: '#ff5a4a', weapons: ['grenade'], start: [],
     icon: 'M12 6a7 7 0 107 7M15 3l3 3M17 2l1 2',
     passive: (l) => ({ ndmg: 0.05 * l, radius: 0.02 * l, nades: Math.floor(l / 3), eresist: 0.25 + 0.03 * l }),

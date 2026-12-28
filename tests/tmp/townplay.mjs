@@ -13,19 +13,19 @@ await page.waitForTimeout(1500);
 const r = await page.evaluate(async () => {
   const g = window.__game, P = g.player; const T = P.pos.constructor;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  P.pos.set(30, 0, 16.2); P.yaw = Math.PI;                       // on the north sidewalk, facing the road
+  P.pos.set(30, 0, 78.5); P.yaw = Math.PI;                       // on the north sidewalk, facing the road
   const types = ['walker', 'walker', 'runner', 'walker', 'crawler', 'brute', 'walker', 'runner'];
-  for (let i = 0; i < 24; i++) g.spawnZombie(types[i % types.length], 8 + (i % 12) * 3.5, 24 + (i % 3) * 1.6, {});
+  for (let i = 0; i < 24; i++) g.spawnZombie(types[i % types.length], 10 + (i % 12) * 3.5, 85 + (i % 3) * 1.6, {});
   // frame times while the crowd crosses the kerb
   const ft = []; let last = performance.now();
   const yOn = [];
   for (let i = 0; i < 240; i++) {
     await new Promise((r) => requestAnimationFrame(r));
     const n = performance.now(); ft.push(n - last); last = n;
-    if (i % 20 === 0) for (const z of g.zombies.active) if (!z.dead && z.pos.z < 17.4 && z.pos.z > 15) yOn.push(+z.pos.y.toFixed(3));
+    if (i % 20 === 0) for (const z of g.zombies.active) if (!z.dead && z.pos.z < 80 && z.pos.z > 77.2) yOn.push(+z.pos.y.toFixed(3));
   }
   ft.sort((a, b) => a - b);
-  const onWalk = g.zombies.active.filter((z) => !z.dead && z.pos.z > 15 && z.pos.z < 17.4);
+  const onWalk = g.zombies.active.filter((z) => !z.dead && z.pos.z > 77.2 && z.pos.z < 80);
   // kill everyone, some on the kerb edge
   let kills = 0;
   for (const z of g.zombies.active) { if (z.dead) continue; const dir = new T().subVectors(z.pos, P.pos).setY(0).normalize(); z.damage(z.hp + 5, ['head', 'torso', 'legs'][kills % 3], z.pos.clone().setY(1.2), dir, kills % 5 === 4 ? { explosive: true, force: 2 } : {}); kills++; }

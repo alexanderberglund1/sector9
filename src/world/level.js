@@ -114,7 +114,8 @@ export class Level {
 
   // ------------------------------------------------------------------ geometry
   buildGeometry(mats, parent) {
-    const gb = new GeoBuilder(12);
+    // merge chunk: town maps use bigger chunks (many small materials, wide open views)
+    const gb = new GeoBuilder(this.map.chunk ?? 12);
     this.gb = gb;
     const V = (x, y, z) => new THREE.Vector3(x, y, z);
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];

@@ -6,6 +6,12 @@ export const MAPS = {
   marrow: () => import('./marrow/index.js'),
 };
 
+/** static facts the menu shows without loading a map module */
+export const MAP_INFO = [
+  { id: 'sector9', name: 'SECTOR 9', sub: 'Research facility', tag: 'INDOOR · CLOSE QUARTERS' },
+  { id: 'marrow', name: 'MARROW CREEK', sub: 'Quarantined town', tag: 'OUTDOOR · OPEN STREETS' },
+];
+
 export async function loadMap(id) {
   const f = MAPS[id] || MAPS.sector9;
   return (await f()).default;

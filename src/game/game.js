@@ -1,6 +1,6 @@
 // Game orchestration: boot, loop, menus, HUD, shop, scoring, zombie callbacks,
 // flashlight, environmental storytelling and Playwright test hooks.
-import { loadMap, requestedMapId } from '../maps/index.js';
+import { loadMap, requestedMapId, MAP_INFO } from '../maps/index.js';
 import * as THREE from 'three';
 import { settings, saveSettings, quality, pixelRatio } from '../core/settings.js';
 import { Input } from '../core/input.js';
@@ -18,8 +18,9 @@ import { WaveDirector, STANDARD_WAVES } from './waves.js';
 import { rng } from '../world/props.js';
 import { profile, loadProfile, recordRun, loadRun, saveRun, clearRun, exportCode, importCode, campaign, loadCampaign, saveCampaign, SLOTS, campaignSlot, selectSlot, deleteSlot, slotInfo } from './save.js';
 import { Mission, Radio } from '../campaign/mission.js';
+import { MenuStage } from '../ui/menustage.js';
 import { CHAPTERS, chapterById, DIFFICULTY } from '../campaign/chapters.js';
-import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, progress, loadProgress, saveProgress, levelFromXp, levelOf, computeMods } from './perks.js';
+import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, progress, loadProgress, saveProgress, levelFromXp, levelOf, MAX_LEVEL, computeMods } from './perks.js';
 
 const $ = (id) => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -58,7 +59,7 @@ export class Game {
     await this.zombies.build((p, l) => prog(0.78 + p * 0.12, l));
     prog(0.91, 'Synthesizing audio');
     await new Promise((r) => setTimeout(r, 0));
-    this.audio.synthesize();
+    const tA = performance.now(); this.audio.synthesize(); console.log('load: audio', ((performance.now() - tA) / 1000).toFixed(1), 's');
     this.audio.level = this.level;
     prog(0.95, 'Arming');
     this.flow = new FlowField(this.level);
@@ -66,7 +67,7 @@ export class Game {
     this.fx = new Effects(this.scene, this.world.texgen, this.world.mats, this.q, this.level);
     this.fx.onSound = (n, p, o = {}) => this.audio.play(n, p, { vol: (o.vol ?? 1) * 0.5, ref: 1 });
     this.weapons = new WeaponSystem({ scene: this.scene, camera: this.camera, texgen: this.world.texgen, level: this.level, zombies: this.zombies, fx: this.fx, audio: this.audio, player: this.player,
-      hooks: { onNoGrenade: () => this.message('', 'NO GRENADES — BUY AT THE TERMINAL', 1.5), onHit: (l) => this._onHits(l), onShot: (p) => this._onShot(p), onExplosion: (p, d) => this._onExplosion(p, d) } });
+      hooks: { onNoGrenade: () => this.message('', 'NO GRENADES — BUY AT THE TERMINAL', 1.5), onHit: (l) => this._onHits(l), onShot: (p) => this._onShot(p), onExplosion: (p, d) => this._onExplosion(p, d), onWorldHit: (p) => this.mission?.onImpact(p) } });
     this._flashlight();
     this.waves = new WaveDirector(this);
     this._storytelling();
@@ -98,19 +99,25 @@ export class Game {
       else navigator.keyboard?.unlock?.();
     });
     // warm up shaders: render one frame with everything visible
+    prog(0.97, 'Compiling shaders'); await new Promise((r) => setTimeout(r, 30));
     this.player.reset(); this.player.applyCamera(0);
     this._spawnDecor();
-    this._render(0.016);
+    const tW = performance.now(); this._render(0.016); console.log('load: warm-up frame', ((performance.now() - tW) / 1000).toFixed(1), 's');
     console.log('game loaded in', ((performance.now() - t0) / 1000).toFixed(1), 's');
     prog(1, 'Ready');
     this._wireUI();
     this._buildShop();
     this._wireClasses();
     this.state = 'menu';
+    this.stage = new MenuStage(this); this.stage.enter();
     $('loading').classList.add('hidden');
     $('menu-buttons').classList.remove('hidden');
+    this._wireMenu();
     this._refreshMenu();
-    { const ch = new URLSearchParams(location.search).get('chapter'); if (ch && chapterById(ch)) this.openCampaign(ch); }
+    setTimeout(() => $('menu').classList.add('live'), 250);   // the stage fades up out of black
+    { const q = new URLSearchParams(location.search), ch = q.get('chapter');
+      if (ch && chapterById(ch)) this.openCampaign(ch);
+      else if (q.get('panel') === 'survival') this._menuPanel('survival'); }
     addEventListener('resize', () => this._resize());
     this._resize();
     requestAnimationFrame(() => this._frame());
@@ -206,7 +213,11 @@ export class Game {
     $('btn-next').onclick = () => { const n = CHAPTERS[(this.chapter?.num ?? -1) + 1]; this.toMenu(); this.openCampaign(n?.id); };
     $('btn-quit').onclick = () => { if (!this.mission) { this._recordRun(false); clearRun(); } this.toMenu(); };
     $('btn-savequit').onclick = () => { saveProgress(); if (!this.mission) saveRun(this._snapshot()); this.toMenu(); };
-    $('btn-continue').onclick = () => { const r = loadRun(); if (r) this.startRun(r.mode, r); };
+    $('btn-continue').onclick = () => {
+      const r = loadRun(); if (!r) return;
+      if ((r.map || 'sector9') !== this.map.id) { this._switchMap(r.map || 'sector9'); return; }
+      this.startRun(r.mode, r);
+    };
     $('btn-save-copy').onclick = async () => {
       const code = exportCode(), box = $('save-code'), msg = $('save-msg');
       box.value = code; msg.className = '';
@@ -245,6 +256,12 @@ export class Game {
     this.canvas.addEventListener('click', () => { if (this.state === 'playing' && !this.input.locked && !this.shopOpen) this.input.lock(); });
     addEventListener('keydown', (e) => {
       if (e.code === 'Escape' && this.shopOpen) { this.closeShop(); }
+      // Esc backs out of any full screen (classes, campaign, settings)
+      else if (e.code === 'Escape') {
+        for (const [p, b] of [['classes', 'btn-cls-back'], ['campaign', 'btn-ch-back'], ['settings', 'btn-set-back']]) {
+          if (!$(p).classList.contains('hidden')) { e.preventDefault(); $(b).click(); break; }
+        }
+      }
       if (e.code === 'F3') { this.showStats = !this.showStats; e.preventDefault(); }
     });
   }
@@ -267,7 +284,7 @@ export class Game {
   _snapshot() {
     const W = this.weapons, P = this.player;
     return {
-      mode: this.waves.mode, wave: this.waves.wave, classId: progress.selected, stats: { ...this.stats },
+      map: this.map.id, mode: this.waves.mode, wave: this.waves.wave, classId: progress.selected, stats: { ...this.stats },
       hp: P.hp, armor: P.armor, nades: W.grenadesN, owned: { ...W.owned }, cur: W.cur,
       ammo: Object.fromEntries(Object.entries(W.ammo).map(([k, a]) => [k, { mag: a.mag, res: a.res }])),
       pos: [P.pos.x, P.pos.y, P.pos.z], yaw: P.yaw,
@@ -307,16 +324,85 @@ export class Game {
     this._refreshMenu();
   }
 
+  /** title-screen list: hover hints, sub-panels, keyboard navigation, UI sounds, audio start */
+  _wireMenu() {
+    const list = [...document.querySelectorAll('#menu-buttons .mi')], hint = $('menu-hint');
+    const visible = () => list.filter((b) => !b.classList.contains('hidden'));
+    const setHint = (b) => { hint.innerHTML = b ? `<b>${b.querySelector('.mi-t').textContent}</b>${b.dataset.hint || ''}` : ''; };
+    const wake = () => { if (!this.audio.ready) { this.audio.init(settings.volume); } if (this.state === 'menu') this.audio.menuMusic(true); };
+    addEventListener('pointerdown', wake, { capture: true }); addEventListener('keydown', wake, { capture: true });
+    const tick = () => this.audio.ready && this.audio.play('uiTick', null, { vol: 0.28, verb: 0.1, rateVar: 0.04 });
+    for (const b of list) {
+      b.addEventListener('mouseenter', () => { for (const o of list) o.classList.remove('focus'); setHint(b); if (b !== this._hovered) tick(); this._hovered = b; });
+      b.addEventListener('mouseleave', () => { this._hovered = null; setHint(this._panel ? $(this._panel === 'survival' ? 'btn-survival' : 'btn-controls') : null); });
+      b.addEventListener('click', () => { if (!b.classList.contains('off')) this.audio.ready && this.audio.play('uiSelect', null, { vol: 0.5, verb: 0.5, rateVar: 0 }); });
+    }
+    $('btn-survival').onclick = () => this._menuPanel(this._panel === 'survival' ? null : 'survival');
+    $('btn-controls').onclick = () => this._menuPanel(this._panel === 'controls' ? null : 'controls');
+    $('btn-mp').onclick = () => {
+      const t = $('menu-toast'); t.textContent = 'MULTIPLAYER IS IN DEVELOPMENT — NOT PLAYABLE YET'; t.classList.add('on');
+      clearTimeout(this._toastT); this._toastT = setTimeout(() => t.classList.remove('on'), 2200);
+    };
+    $('btn-sv-class').onclick = () => this.openClasses('menu');
+    // keyboard: up/down move, enter picks, escape closes a panel
+    addEventListener('keydown', (e) => {
+      if (this.state !== 'menu' || $('menu').classList.contains('hidden')) return;
+      const vis = visible(); let i = vis.findIndex((b) => b.classList.contains('focus') || b === this._hovered);
+      if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
+        e.preventDefault();
+        i = i < 0 ? 0 : (i + (e.code === 'ArrowDown' ? 1 : vis.length - 1)) % vis.length;
+        for (const o of list) o.classList.remove('focus'); vis[i].classList.add('focus'); setHint(vis[i]); tick();
+      } else if (e.code === 'Enter' && i >= 0) { e.preventDefault(); vis[i].click(); }
+      else if (e.code === 'Escape' && this._panel) this._menuPanel(null);
+    });
+  }
+
+  /** open one title-screen side panel (or close them: null) */
+  _menuPanel(which) {
+    this._panel = which;
+    this.show('survival-panel', which === 'survival'); this.show('controls-panel', which === 'controls');
+    $('btn-survival').classList.toggle('open', which === 'survival'); $('btn-controls').classList.toggle('open', which === 'controls');
+  }
+
   _refreshMenu() {
     const r = loadRun(), b = $('btn-continue');
     b.classList.toggle('hidden', !r);
-    if (r) b.textContent = `CONTINUE — ${r.mode === 'endless' ? 'ENDLESS' : 'STANDARD'} · ${r.wave ? `WAVE ${r.wave} CLEARED` : 'WAVE 1'} · ${CLASSES[r.classId]?.name || ''}`;
+    if (r) {
+      const mapName = MAP_INFO.find((m) => m.id === (r.map || 'sector9'))?.name || '';
+      $('continue-sub').textContent = `${mapName} · ${r.mode === 'endless' ? 'ENDLESS' : 'STANDARD'} · ${r.wave ? `WAVE ${r.wave} CLEARED` : 'WAVE 1'} · ${CLASSES[r.classId]?.name || ''}`;
+    }
+    const cp = campaign.checkpoint, cpCh = cp && chapterById(cp.chapter);
+    $('campaign-sub').textContent = cpCh ? `CHAPTER ${cpCh.num} · ${cpCh.title}` : '';
+    const C = CLASSES[progress.selected];
+    $('pf-class').textContent = `${C.name} · LEVEL ${levelOf(progress.selected)}`;
+    $('sv-class').textContent = `${C.name} · LV ${levelOf(progress.selected)}`;
+    $('sv-stats').textContent = profile.runs ? `BEST WAVE ${profile.best.standard || 0} STANDARD · ${profile.best.endless || 0} ENDLESS` : 'NO RUNS YET';
+    this._renderMapRow();
     const p = profile;
-    $('profile-line').textContent = p.runs ? `Runs ${p.runs} · Wins ${p.wins} · Kills ${p.kills} · Best wave ${p.best.standard || 0} (standard), ${p.best.endless || 0} (endless)` : '';
+    $('profile-line').textContent = p.runs ? `${p.runs} RUNS · ${p.wins} WINS · ${p.kills} KILLS` : '';
+  }
+
+  /** survival map picker: the loaded map is the selected one; picking another reloads into it */
+  _renderMapRow() {
+    const row = $('map-row'); if (!row) return;
+    row.innerHTML = MAP_INFO.map((m) => `<button data-map="${m.id}" class="${m.id === this.map.id ? 'sel' : ''}">`
+      + `<span class="mp-name">${m.name}</span><span class="mp-sub">${m.sub}</span><span class="mp-tag">${m.tag}</span></button>`).join('');
+    for (const el of row.querySelectorAll('button')) el.onclick = () => this._switchMap(el.dataset.map);
+  }
+
+  _switchMap(id) {
+    if (id === this.map.id) return;
+    const info = MAP_INFO.find((m) => m.id === id); if (!info) return;
+    saveProgress();
+    $('menu-buttons').classList.add('hidden');
+    $('loading').classList.remove('hidden');
+    $('load-label').textContent = `Loading ${info.name}…`; $('load-fill').style.width = '0%';
+    location.href = `${location.pathname}?map=${id}${this._panel === 'survival' ? '&panel=survival' : ''}`;
   }
 
   startRun(mode, snap = null) {
     this.audio.init(settings.volume);
+    this.stage?.leave(); this.audio.menuMusic(false); this._menuPanel(null);
     this._recorded = false;
     if (this.mission) { this.mission.dispose(); this.mission = null; }
     this.radio.clear();
@@ -344,8 +430,12 @@ export class Game {
     this.state = 'playing'; this.deadT = 0; this.failReason = null; this.escort = null;
     this.pipeline.resetAdaptation();
     if (mode === 'campaign') { if (snap) this._restore(snap); }
-    else if (snap) this._restore(snap);
-    else { this.message(this.map.name, this.map.subtitle, 4); saveRun(this._snapshot()); }
+    else {
+      const S = this.map.survivalStart;   // open maps start survival somewhere central, not at the campaign entry
+      if (S) { this.player.pos.fromArray(S.pos); this.player.yaw = S.yaw ?? this.player.yaw; this.player.vel.set(0, 0, 0); }
+      if (snap) this._restore(snap);
+      else { this.message(this.map.name, this.map.subtitle, 4); saveRun(this._snapshot()); }
+    }
     this._refreshMenu();
     if (!this.testMode) this.input.lock();
   }
@@ -466,6 +556,7 @@ export class Game {
     this.startRun('campaign', cp?.snap || null);
     if (!cp) {
       this.player.pos.fromArray(ch.start || this.map.playerStart); this.player.vel.set(0, 0, 0);
+      if (ch.startYaw != null) this.player.yaw = ch.startYaw;
       this._applyLoadout(campaign.carry?.[ch.id] || ch.startLoadout);
     }
     this._clockMark = this.stats.time;
@@ -577,6 +668,7 @@ export class Game {
     for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings']) this.show(id, false);
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
     this.show('classes', false); this.show('campaign', false); this._refreshMenu();
+    this.stage?.enter(); this.audio.menuMusic(true);
     if (this.mission) { this._campaignClock(); saveCampaign(); this.mission.dispose(); this.mission = null; }
     this.radio?.clear(); this.show('objective', false); $('intel').classList.remove('on'); $('waypoint').classList.add('hidden');
   }
@@ -621,6 +713,7 @@ export class Game {
     $('btn-cls-back').onclick = () => {
       saveProgress(); this.applyMods();
       this.show('classes', false); this.show(this.classFrom, true);
+      if (this.classFrom === 'menu') this._refreshMenu();
       if (this.classFrom === 'shop') this._renderShop();
     };
     $('cls-list').addEventListener('click', (e) => {
@@ -643,15 +736,28 @@ export class Game {
     $('cls-list').innerHTML = CLASS_ORDER.map((id) => {
       const C = CLASSES[id], L = levelFromXp(progress.xp[id] || 0);
       const frac = L.need ? L.into / L.need : 1;
-      return `<div class="cls-card ${id === progress.selected ? 'sel' : ''}" data-id="${id}" style="--c:${C.color}"><svg viewBox="0 0 24 24"><path d="${C.icon}"/></svg><div class="cls-name">${C.name}</div><div class="cls-lvl">LV ${L.level}</div><div class="cls-role">${C.role}</div><div class="cls-xp"><i style="width:${(frac * 100).toFixed(1)}%"></i></div></div>`;
+      return `<div class="cls-card ${id === progress.selected ? 'sel' : ''}" data-id="${id}" style="--c:${C.color}"><div class="cc-lv">${L.level}</div><svg viewBox="0 0 24 24"><path d="${C.icon}"/></svg><div class="cls-name">${C.name}</div><div class="cls-xp"><i style="width:${(frac * 100).toFixed(1)}%"></i></div></div>`;
     }).join('');
     const id = progress.selected, C = CLASSES[id], L = levelFromXp(progress.xp[id] || 0), sel = progress.talents[id];
-    const lines = C.describe(C.passive(L.level));
+    // at level 0 every bonus reads +0%: preview what the class grows into instead
+    const lines = C.describe(C.passive(L.level || MAX_LEVEL));
     const start = C.start.length ? `Starts with: ${C.start.map((w) => WEAPONS[w].name).join(', ')}` : 'Starts with: extra grenades';
     const disc = C.weapons.filter((w) => WEAPONS[w]).length ? `<div class="note">${Math.min(45, L.level * 3)}% discount on class weapons</div>` : '';
-    $('cls-detail').style.setProperty('--c', C.color);
-    $('cls-detail').innerHTML = `<div class="cls-pass"><h3>LEVEL ${L.level} BONUSES</h3>${lines.map((l) => `<div>${esc(l)}</div>`).join('')}<div class="note">${esc(start)}</div>${disc}${C.xpNote ? `<div class="note">${esc(C.xpNote)}</div>` : ''}<div class="note">${L.need ? `${Math.floor(L.into)} / ${L.need} XP to level ${L.level + 1}` : 'MAX LEVEL'}</div></div>
-      <div class="cls-tal"><h3>TALENTS — ONE PER TIER</h3>${C.talents.map((pair, i) => `<div class="tier"><div class="tl">LV ${TIERS[i]}</div>${pair.map((t, j) => `<div class="tal ${L.level < TIERS[i] ? 'locked' : sel[i] === j ? 'on' : ''}" data-tier="${i}" data-pick="${j}"><b>${esc(t.name)}</b>${esc(t.desc)}</div>`).join('')}</div>`).join('')}</div>`;
+    const icon = `<svg viewBox="0 0 24 24"><path d="${C.icon}"/></svg>`;
+    for (const el of ['classes']) $(el).style.setProperty('--c', C.color);
+    const discN = C.weapons.filter((w) => WEAPONS[w]).length ? Math.min(45, L.level * 3) : 0;
+    $('cls-detail').innerHTML = `<div class="cx"><div class="cx-h">${icon}<div><div class="cx-name">${C.name}</div><div class="cx-role">${esc(C.role)}</div></div></div><p>${esc(C.blurb || '')}</p></div>
+      <div class="cx"><div class="cx-k">${L.level ? `LEVEL ${L.level} BONUSES` : `BONUSES <span>AT LEVEL ${MAX_LEVEL}</span>`}</div>${lines.map((l) => `<div class="cx-line">${esc(l)}</div>`).join('')}</div>
+      <div class="cx"><div class="cx-k">TALENTS <span>ONE PER TIER</span></div>${C.talents.map((pair, i) => `<div class="tier ${L.level < TIERS[i] ? 'lock' : ''}"><div class="tl">LV<b>${TIERS[i]}</b></div>${pair.map((t, j) => `<div class="tal ${L.level < TIERS[i] ? 'locked' : sel[i] === j ? 'on' : ''}" data-tier="${i}" data-pick="${j}"><b>${esc(t.name)}</b>${esc(t.desc)}</div>`).join('')}</div>`).join('')}</div>`;
+    const frac = L.need ? L.into / L.need : 1, R = C.rating || {};
+    const segs = 15, seg = Array.from({ length: segs }, (_, k) => `<i class="${k < L.level ? 'f' : k === L.level && L.need ? 'p' : ''}" ${k === L.level && L.need ? `style="--p:${(frac * 100).toFixed(1)}%"` : ''}></i>`).join('');
+    const pips = (n) => Array.from({ length: 5 }, (_, k) => `<i class="${k < n ? 'f' : ''}"></i>`).join('');
+    $('cls-stats').innerHTML = `<div class="cs-lv">${icon}<b>${L.level}</b><span>/ 15</span></div><div class="cs-name">${C.name}</div>
+      <div class="cs-bar">${seg}</div><div class="cs-xp">${L.need ? `${Math.floor(L.into).toLocaleString()} / ${L.need.toLocaleString()} XP` : 'MAX LEVEL'}</div>
+      ${[['DAMAGE', R.damage], ['SURVIVABILITY', R.survival], ['RANGE', R.range], ['CROWD CONTROL', R.crowd]].map(([k, v]) => `<div class="cs-k">${k}</div><div class="cs-pips">${pips(v || 0)}</div>`).join('')}
+      <div class="cs-sep"></div><div class="cs-k">LOADOUT</div><div class="cs-v">${esc(start.replace('Starts with: ', ''))}</div>
+      ${discN ? `<div class="cs-k">SHOP DISCOUNT</div><div class="cs-v">${discN}% ON CLASS WEAPONS</div>` : ''}
+      ${C.xpNote ? `<div class="cs-note">${esc(C.xpNote)}</div>` : ''}`;
   }
 
   // ------------------------------------------------------------------ shop
@@ -800,7 +906,7 @@ export class Game {
   }
 
   _feed(z, head, cash) {
-    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', boss: 'SUBJECT ZERO' };
+    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', riot: 'Riot', boss: 'SUBJECT ZERO' };
     const el = document.createElement('div');
     if (head) el.className = 'hs';
     el.innerHTML = `${head ? 'HEADSHOT · ' : ''}${names[z.type]}<b>+${cash}</b>`;
@@ -821,6 +927,7 @@ export class Game {
   }
 
   _onExplosion(p, dist) {
+    this.mission?.onImpact(p);
     this.pipeline.fx.flash = Math.max(this.pipeline.fx.flash, clamp(1 - dist / 25, 0, 1) * 0.6);
   }
 
@@ -927,14 +1034,12 @@ export class Game {
   }
 
   _menuCam(dt) {
-    // slow drift through the bay for the title screen
-    const t = this.time * 0.05;
-    this.camera.position.set(14 + Math.sin(t) * 5, 2.2 + Math.sin(t * 1.3) * 0.3, 14 + Math.cos(t * 0.8) * 4);
-    this.camera.rotation.set(-0.05, t * 0.8 + 2.4, 0, 'YXZ');
-    this.camera.fov = 70; this.camera.updateProjectionMatrix(); this.camera.updateMatrixWorld();
+    // title screen: the staged figure (menustage.js) owns the camera and borrows the lights
+    if (!this.stage.on) this.stage.enter();
+    this.stage.update(dt);
     this.world.update(dt, this.time, this.camera.position);
-    this.weapons.holder.visible = false;
-    this.flash.intensity = 0; this.vmBounce.intensity = 0;
+    this.weapons.holder.visible = false; this.vmBounce.intensity = 0;
+    if (this.audio.ready) this.audio.updateListener(this.camera.position, new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion), new THREE.Vector3(0, 1, 0), 0.5);
     this._zombieCtx().time = this.time;
     this.zombies.update(dt, this._zombieCtx(), this.camera);
     this.fx.update(dt);

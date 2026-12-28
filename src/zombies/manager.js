@@ -1,7 +1,8 @@
 // Zombie pooling, spawning, spatial hashing, LOD, hit-scan and area damage.
 import * as THREE from 'three';
-import { buildZombieGeometry } from './body.js';
+import { buildZombieGeometry, geometryFromData } from './body.js';
 import { createZombieMaterial, randomizeLook } from './zmaterial.js';
+import { rayShield } from './riotgear.js';
 import { Zombie, ZTYPES } from './zombie.js';
 
 const TYPES = Object.keys(ZTYPES);
@@ -38,11 +39,29 @@ export class ZombieManager {
     this.frame = 0;
   }
 
+  /** meshes every body type: in parallel on a few workers (the SDF meshing is pure CPU), on the
+   *  main thread for any type a worker could not build */
   async build(progress) {
-    for (let i = 0; i < TYPES.length; i++) {
-      progress(i / TYPES.length, `Growing specimens — ${TYPES[i]}`);
+    let done = 0;
+    const tick = () => progress(done / TYPES.length, `Growing specimens — ${done} / ${TYPES.length}`);
+    tick();
+    const queue = [...TYPES], n = Math.max(1, Math.min(TYPES.length, (navigator.hardwareConcurrency || 4) - 1, 4));
+    const runWorker = () => new Promise((resolve) => {
+      let w;
+      try { w = new Worker(new URL('./bodyworker.js', import.meta.url), { type: 'module' }); } catch { resolve(); return; }
+      const next = () => { const t = queue.shift(); if (!t) { w.terminate(); resolve(); return; } w.postMessage(t); };
+      w.onmessage = (e) => {
+        if (e.data.ok) { this.assets[e.data.d.name] = geometryFromData(e.data.d); done++; tick(); }
+        else console.warn('body worker failed on', e.data.name, e.data.err);
+        next();
+      };
+      w.onerror = (e) => { e.preventDefault?.(); console.warn('body worker unavailable', e.message || ''); w.terminate(); resolve(); };
+      next();
+    });
+    await Promise.all(Array.from({ length: n }, runWorker));
+    for (const t of TYPES) if (!this.assets[t]) {   // fallback
       await new Promise((r) => setTimeout(r, 0));
-      this.assets[TYPES[i]] = buildZombieGeometry(TYPES[i]);
+      this.assets[t] = buildZombieGeometry(t); done++; tick();
     }
     progress(1, 'Specimens ready');
   }
@@ -81,6 +100,7 @@ export class ZombieManager {
 
   release(z) {
     z.active = false; z.alive = false;
+    z.kit?.clearDropped();
     z.mesh.visible = false;
     if (z.mesh.parent) z.mesh.parent.remove(z.mesh);
     const i = this.active.indexOf(z); if (i >= 0) this.active.splice(i, 1);
@@ -145,6 +165,11 @@ export class ZombieManager {
         if (hb.r <= 0) continue;
         const t = rayCapsule(o, d, hb.a, hb.b, hb.r);
         if (t > 0 && t < maxT && (!best || t < best.t)) best = { t, zombie: z, zone: hb.zone, bone: hb.bone };
+      }
+      // a raised riot shield in front of the body takes the bullet
+      if (z.shieldUp && !z.dead && !opts.corpses && !opts.noShield?.has(z)) {
+        const t = rayShield(z.kit.shield, o, d, maxT);
+        if (t > 0 && (!best || t < best.t)) best = { t, zombie: z, zone: 'shield', bone: null };
       }
     }
     if (best) best.point = o.clone().addScaledVector(d, best.t);

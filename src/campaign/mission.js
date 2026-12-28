@@ -15,7 +15,8 @@ function castVoice(v) {
   const list = m.length ? m : all;
   return list[(v.pick || 0) % list.length];
 }
-import { Shutter, buildPickup, disposeGroup, ownMat } from './props.js';
+import { Shutter, Gate, buildPickup, disposeGroup, ownMat } from './props.js';
+import { patchMaterial } from '../render/materials.js';
 import { Survivor } from './survivor.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -82,7 +83,14 @@ export class Mission {
     const openedBefore = new Set();
     for (let j = 0; j < stepIndex; j++) for (const id of [...(chapter.steps[j].open || []), ...(chapter.steps[j].openStart || [])]) openedBefore.add(id);
     this.doors = {};
-    for (const [id, d] of Object.entries(chapter.doors || {})) if (!openedBefore.has(id)) this.doors[id] = new Shutter(game.world, id, d.cells);
+    for (const [id, d] of Object.entries(chapter.doors || {})) if (!openedBefore.has(id)) this.doors[id] = d.style === 'gate' ? new Gate(game.world, id, d.cells, d) : new Shutter(game.world, id, d.cells);
+    // scripted blasts that already happened before the resume point: the wreck is burnt and still burning
+    this.fires = [];
+    for (let j = 0; j < stepIndex; j++) {
+      const st = chapter.steps[j];
+      if (st.spill) this._makeSpill(st.spill, true);
+      if (st.blast) this._blast(st.blast, true);
+    }
     // survivors this chapter escorts: built now, behind the chapter title, not mid-fight
     this.npcs = {};
     for (const [id, n] of Object.entries(chapter.npcs || {})) {
@@ -180,6 +188,7 @@ export class Mission {
       this.waypointLabel = s.label || 'HOLD AREA';
       return this._wp.set(s.at[0], 1.2, s.at[1]);
     }
+    if (s.type === 'shoot') { this.waypointLabel = s.label || 'TARGET'; return this._wp.set(s.target.at[0], s.target.at[1], s.target.at[2]); }
     if (s.type === 'kill') {
       const z = this.targets.find((t) => !t.dead);
       if (z) { this.waypointLabel = 'TARGET'; return this._wp.set(z.pos.x, 2.3 * (z.scale || 1), z.pos.z); }
@@ -328,9 +337,87 @@ export class Mission {
     return { hpMul: (m.hpMul || 1) * d.hpMul, speedMul: (m.speedMul || 1) * d.speedMul, dmgMul: (m.dmgMul || 1) * d.dmgMul };
   }
 
+  /** a world hit (bullet impact or explosion) — 'shoot' steps finish when it lands on the target */
+  onImpact(p) {
+    const s = this.step; if (!s || this.complete || s.type !== 'shoot') return;
+    const t = s.target.at;
+    if (Math.hypot(p.x - t[0], p.y - t[1], p.z - t[2]) < (s.target.r || 1.5)) this._finish();
+  }
+
+  /**
+   * scripted blast: { at: [x, y, z], R, k, mark (kit.marks key to char), fire: { i, range, area: [hx, hz], life } }.
+   * instant (checkpoint resume): no damage or noise, just the burnt wreck and its fire.
+   */
+  /** a spreading puddle of fuel: glossy, dark, growing to radius r */
+  _makeSpill(sp, instant = false) {
+    if (this._spill) return;
+    const mat = ownMat(patchMaterial(new THREE.MeshStandardMaterial({ color: 0x0a0806, roughness: 0.04, metalness: 0.0, transparent: true, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -3 }), {}));
+    const m = new THREE.Mesh(new THREE.CircleGeometry(1, 40), mat);
+    m.rotation.x = -Math.PI / 2; m.position.set(sp.at[0], (sp.y ?? 0) + 0.012, sp.at[1]); m.renderOrder = 3;
+    m.userData.r = sp.r || 2.5; m.userData.k = instant ? 1 : 0.02;
+    m.scale.set(m.userData.r * m.userData.k * 1.15, m.userData.r * m.userData.k, 1);
+    this.g.scene.add(m); this._spill = m;
+  }
+
+  _blast(b, instant = false) {
+    const g = this.g, W = g.weapons;
+    if (this._spill) { disposeGroup(this._spill); this._spill = null; }
+    const p = new THREE.Vector3(...b.at);
+    const mark = b.mark && g.world.kit.marks?.[b.mark];
+    if (mark?.group && !mark.burnt) {
+      mark.burnt = true;
+      const burnt = Mission._burnt || (Mission._burnt = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x0c0a09, roughness: 0.92, metalness: 0.2 }), {}));
+      mark.group.traverse((o) => { if (o.isMesh) { o.userData.mat0 = o.material; o.material = burnt; } });
+    }
+    if (!instant) {
+      W.blast(p, b.R || 14, b.k || 2.2);
+      // secondary bursts as the barrel splits and the spill catches
+      const sub = b.sub || [[0.45, 4, -2.5], [1.2, -3.5, 1.0], [2.1, 1.5, 0.5]];
+      for (const [t, dx, dz] of sub) setTimeout(() => { if (this.done) return; W.explode(p.clone().add(new THREE.Vector3(dx, 0.4, dz)), false, { R: 6, DM: 0.9, noCluster: true }); }, t * 1000);
+      g.pipeline.fx.flash = Math.max(g.pipeline.fx.flash, 0.9);
+    }
+    // fires: on the wreck and on the burning spill ({ at?, area, rate?, i, range } or a list);
+    // the first one also lights the area through the shared explosion light
+    const fires = b.fire ? (Array.isArray(b.fire) ? b.fire : [b.fire]) : [];
+    fires.forEach((fd, i) => {
+      const at = fd.at ? new THREE.Vector3(...fd.at) : p.clone().setY(p.y + 0.4);
+      this.fires.push({ pos: at, area: fd.area || [4, 1.2], rate: fd.rate ?? 1, t: 0, life: fd.life ?? Infinity, emit: 0, smoke: 0 });
+      if (i === 0) W.setFire(at.clone().setY(at.y + 1.2), fd.i ?? 320, fd.range ?? 34);
+    });
+  }
+
+  _updateFires(dt) {
+    const g = this.g, fx = g.fx, P = g.player.pos;
+    for (const f of this.fires) {
+      f.t += dt;
+      const fade = f.life === Infinity ? 1 : Math.max(0, 1 - f.t / f.life);
+      if (fade <= 0) continue;
+      const [hx, hz] = f.area;
+      f.emit += dt * 46 * fade * f.rate;
+      while (f.emit >= 1) {
+        f.emit--;
+        const u = (Math.random() * 2 - 1) * hx, v = (Math.random() * 2 - 1) * hz;
+        const at = new THREE.Vector3(f.pos.x + u, f.pos.y - 0.2 + Math.random() * 0.8, f.pos.z + v);
+        fx.add.emit({ pos: at, vel: new THREE.Vector3((Math.random() - 0.5) * 0.6, 1.6 + Math.random() * 2.2, (Math.random() - 0.5) * 0.6), life: 0.5 + Math.random() * 0.6, size: 0.35 + Math.random() * 0.5, grow: 1.1, color: [1, 0.38 + Math.random() * 0.2, 0.08], glow: 5, drag: 1.2 });
+        if (Math.random() < 0.12) fx.add.emit({ pos: at, vel: new THREE.Vector3((Math.random() - 0.5) * 2, 3 + Math.random() * 4, (Math.random() - 0.5) * 2), life: 1.4 + Math.random(), size: 0.012, color: [1, 0.55, 0.15], glow: 8, drag: 0.6 });
+      }
+      f.smoke += dt * 7 * fade * f.rate;
+      while (f.smoke >= 1) {
+        f.smoke--;
+        fx.lit.emit({ pos: new THREE.Vector3(f.pos.x + (Math.random() * 2 - 1) * hx, f.pos.y + 2.2, f.pos.z + (Math.random() * 2 - 1) * hz), vel: new THREE.Vector3(0.4 + Math.random() * 0.4, 1.4 + Math.random(), (Math.random() - 0.5) * 0.4), life: 5 + Math.random() * 3, size: 1.2, grow: 1.6, color: [0.05, 0.045, 0.04], alpha: 0.55, drag: 0.4, fade: 2 });
+      }
+      // standing in it hurts, the living and the dead alike
+      const inFire = (x, z, pad) => Math.abs(x - f.pos.x) < hx + pad && Math.abs(z - f.pos.z) < hz + pad;
+      if (inFire(P.x, P.z, 0.8) && fade > 0.3) g.player.damage(22 * dt, null, 0, true);
+      for (const z of g.zombies.active) if (!z.dead && !z.decor && inFire(z.pos.x, z.pos.z, 0.6)) z.damage(60 * dt, 'torso', z.pos, z.lastHitDir, { noRagdoll: false });
+    }
+  }
+
   _finish() {
     const s = this.step;
     this.complete = true;
+    if (s.blast) this._blast(s.blast);
+    if (s.spill) this._makeSpill(s.spill);
     this.pauseT = Math.min(s.pause || 0.5, 1.5);
     if (s.done) this.g.radio.say(s.done);
     this._openDoors(s.open);
@@ -342,6 +429,8 @@ export class Mission {
   update(dt, input) {
     const g = this.g, P = g.player.pos;
     for (const d of Object.values(this.doors)) d.update(dt);
+    if (this.fires.length) this._updateFires(dt);
+    if (this._spill && this._spill.userData.k < 1) { const u = this._spill.userData; u.k = Math.min(1, u.k + dt / 5); const e = Math.sqrt(u.k); this._spill.scale.set(u.r * e * 1.15, u.r * e, 1); }
     const s = this.step; if (!s || this.done) return;
     this._hold = 0;
     // marker glows: pulse, billboard, fade with distance
@@ -378,7 +467,12 @@ export class Mission {
       case 'escort': {
         const n = this.npc; if (!n) { this._finish(); break; }
         if (n.dead) break;   // the failure is raised by the death callback
-        const there = s.path ? n.arrived : Math.hypot(n.pos.x - s.to[0], n.pos.z - s.to[1]) < (s.r || 2.5);
+        // a follower stops ~3 m off your shoulder: with you inside the area it counts once it is close behind
+        let there = n.arrived;
+        if (!s.path) {
+          const R = s.r || 2.5, nd = Math.hypot(n.pos.x - s.to[0], n.pos.z - s.to[1]), pd = Math.hypot(P.x - s.to[0], P.z - s.to[1]);
+          there = nd < R || (pd < R && nd < R + 3.5 && n.distToPlayer < 4.5);
+        }
         if (there) { this._finish(); break; }
         this._barkT -= dt;
         const b = n.def_.barks || {};
@@ -413,7 +507,7 @@ export class Mission {
     }
     this.used++;
     const m = this.markers.find((q) => q.point === u);
-    const takes = ['keycard', 'drive', 'note'].includes(u.kind);
+    const takes = ['keycard', 'drive', 'note', 'case'].includes(u.kind);
     if (m) {
       if (takes) disposeGroup(m.model.group);
       else if (m.model.accent) m.model.accent.material.color.setRGB(...(u.fail ? [3.2, 0.16, 0.05] : [0.22, 3.2, 0.45]));
@@ -469,7 +563,7 @@ export class Mission {
   _clearMarkers() {
     for (const m of this.markers) {
       if (m.glow) disposeGroup(m.glow);
-      const takes = ['keycard', 'drive', 'note'].includes(m.point.kind);
+      const takes = ['keycard', 'drive', 'note', 'case'].includes(m.point.kind);
       // persistent fixtures (cabinets, keypads, console strips) stay in the world until the chapter ends
       if (takes) { if (!m.point.used) disposeGroup(m.model.group); }
       else this._fixtures.push(m.model.group);
@@ -479,6 +573,9 @@ export class Mission {
 
   dispose() {
     this.g.world.lights.resetPower();
+    this.g.weapons.setFire(null); this.fires = [];
+    if (this._spill) { disposeGroup(this._spill); this._spill = null; }
+    for (const m of Object.values(this.g.world.kit.marks || {})) if (m.burnt) { m.burnt = false; m.group.traverse((o) => { if (o.isMesh && o.userData.mat0) o.material = o.userData.mat0; }); }
     this._dismissNpc();
     for (const n of Object.values(this.npcs)) { n.mesh.removeFromParent(); n.material.dispose(); }
     this.npcs = {};

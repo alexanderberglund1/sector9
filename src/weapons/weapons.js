@@ -110,6 +110,7 @@ export class WeaponSystem {
   }
 
   reset() {
+    this.fire = null;
     this.owned = { pistol: true };
     this.ammo = {};
     for (const k of ORDER) this.ammo[k] = { mag: this.defs[k].mag, res: this.defs[k].reserve };
@@ -250,7 +251,11 @@ export class WeaponSystem {
     this.muzzleLight.intensity = this.muzzleI;
     this.vmMuzzleLight.intensity = this.muzzleI * 0.04;
     this.explI = Math.max(0, this.explI * Math.exp(-dt * 7) - dt * 2);
-    this.explLight.intensity = this.explI;
+    // a burning wreck borrows the explosion light between blasts (no new light: no shader recompiles)
+    const F = this.fire;
+    const fi = F ? F.i * (0.72 + 0.18 * Math.sin(performance.now() * 0.013) + 0.1 * Math.sin(performance.now() * 0.031 + 1.3)) : 0;
+    if (F && fi > this.explI) { this.explLight.position.set(F.pos.x, F.pos.y, F.pos.z); this.explLight.intensity = fi; this.explLight.distance = F.range || 30; }
+    else { if (this.explPos) this.explLight.position.copy(this.explPos); this.explLight.intensity = this.explI; this.explLight.distance = 22; }
   }
 
   _updateReload() {
@@ -362,16 +367,31 @@ export class WeaponSystem {
     const L = this.level, Z = this.zombies;
     const wh = L.raycast(o, dir, 220);
     const maxT = wh ? wh.t : 220;
-    const exclude = new Set();
+    const exclude = new Set(), noShield = new Set();
     let dmg = d.dmg, endT = maxT;
     for (let p = 0; p < d.pen; p++) {
-      const zh = Z.raycast(o, dir, maxT, { exclude });
+      const zh = Z.raycast(o, dir, maxT, { exclude, noShield });
       if (!zh) break;
-      exclude.add(zh.zombie);
       const z = zh.zombie;
       const fall = clamp(1 - (zh.t - d.range[0]) / (d.range[1] - d.range[0]) * 0.55, 0.45, 1);
+      if (zh.zone === 'shield') {
+        // riot shield: the round chips the polycarbonate and stops; heavy rifle rounds punch through at half power
+        const through = d.dmg >= 150;
+        const broke = z.shieldHit(dmg * fall * (through ? 0.5 : 1), dir, { stagger: !!d.pellets });
+        this.fx.shieldHit(zh.point, dir, broke);
+        this.audio.play(broke ? 'glassBreak' : 'imp_shield', zh.point, { vol: d.pellets ? 0.45 : 0.85, ref: 2 });
+        this.hooks.onShieldHit && this.hooks.onShieldHit(z, broke);
+        noShield.add(z);
+        if (through && !broke) { dmg *= 0.5; continue; }
+        if (broke) continue;
+        endT = zh.t;
+        break;
+      }
+      exclude.add(z);
       let amt = dmg * fall * ZONE_MUL[zh.zone] * (zh.zone === 'head' ? d.head : 1);
       if (z.def.boss && zh.zone === 'head') amt *= 0.6;
+      const armored = z.def.armor && zh.zone === 'torso';
+      if (armored) { amt *= z.def.armor; this.fx.armorHit(zh.point, dir); this.audio.play('imp_metal', zh.point, { vol: d.pellets ? 0.25 : 0.55, ref: 1.5, rate: 0.7 }); }
       const wasAlive = !z.dead;
       const res = z.damage(amt, zh.zone, zh.point, dir, { bone: zh.bone, stagger: !!d.pellets || (d.stagger > 1 && Math.random() < 0.35 * d.stagger), explosive: false });
       if (d.knock > 1 && !z.dead) { z.vel.x += dir.x * amt * 0.02 * (d.knock - 1) / z.def.mass; z.vel.z += dir.z * amt * 0.02 * (d.knock - 1) / z.def.mass; }
@@ -382,8 +402,10 @@ export class WeaponSystem {
       if (res.killed && wasAlive) { rec.zone = zh.zone; rec.point = zh.point; rec.bone = zh.bone; }
       hitZ.set(z, rec);
       // per-pellet blood (lighter for shotguns)
-      this.fx.bloodHit(zh.point, dir, d.pellets ? 0.35 : Math.min(2, amt / 50), zh.zone);
-      this.audio.play('imp_flesh', zh.point, { vol: d.pellets ? 0.35 : 0.75, ref: 1.5 });
+      if (!armored) {
+        this.fx.bloodHit(zh.point, dir, d.pellets ? 0.35 : Math.min(2, amt / 50), zh.zone);
+        this.audio.play('imp_flesh', zh.point, { vol: d.pellets ? 0.35 : 0.75, ref: 1.5 });
+      } else this.fx.bloodHit(zh.point, dir, 0.15, zh.zone);
       dmg *= 0.62;
       endT = zh.t;
       if (p === d.pen - 1) break;
@@ -398,6 +420,7 @@ export class WeaponSystem {
         this.audio.play('imp_flesh', ch.point, { vol: 0.4 });
       } else {
         this.fx.bulletImpact(wh, dir);
+        this.hooks.onWorldHit && this.hooks.onWorldHit(wh.point, dir);
         if (Math.random() < (d.pellets ? 0.3 : 1)) this.audio.play('imp_' + (wh.kind === 'floor' ? 'concrete' : wh.kind || 'concrete'), wh.point, { vol: d.pellets ? 0.5 : 0.8, ref: 1.5 });
       }
     }
@@ -427,6 +450,15 @@ export class WeaponSystem {
       const dist = to.length(); to.normalize();
       if (dist > 1.6 + z.radius || to.dot(new THREE.Vector3(fwd.x, 0, fwd.z).normalize()) < 0.5) continue;
       const pt = new THREE.Vector3(z.pos.x, z.pos.y + 1.3 * z.scale, z.pos.z);
+      // a bash into a raised riot shield from the front batters the shield and shoves the zombie back
+      if (z.shieldUp && Math.sin(z.yaw) * -to.x + Math.cos(z.yaw) * -to.z > 0.35) {
+        const broke = z.shieldHit(70, to, { stagger: true });
+        z.stagger = Math.max(z.stagger, 0.5); z.vel.x += to.x * 4 / z.def.mass; z.vel.z += to.z * 4 / z.def.mass;
+        this.fx.shieldHit(pt.clone().addScaledVector(to, -0.4), to, broke);
+        this.audio.play(broke ? 'glassBreak' : 'imp_shield', pt, { vol: 1, ref: 2, rate: 0.8 });
+        hit = 'shield';
+        continue;
+      }
       const wasAlive = !z.dead;
       const res = z.damage(48, 'torso', pt, to, { bone: 'chest', stagger: true });
       z.vel.x += to.x * 3 / z.def.mass; z.vel.z += to.z * 3 / z.def.mass;
@@ -434,7 +466,8 @@ export class WeaponSystem {
       this.hooks.onHit && this.hooks.onHit([{ zombie: z, dmg: 48, zone: 'torso', point: pt, dir: to, killed: wasAlive && res.killed, head: false, weapon: 'melee', bone: 'chest' }]);
       hit = true;
     }
-    if (hit) { this.audio.play('imp_flesh', null, { vol: 0.9 }); P.shake = Math.max(P.shake, 0.3); }
+    if (hit === true) this.audio.play('imp_flesh', null, { vol: 0.9 });
+    if (hit) P.shake = Math.max(P.shake, 0.3);
   }
 
   // ------------------------------------------------------------------ grenades
@@ -485,10 +518,16 @@ export class WeaponSystem {
     }
   }
 
-  explode(pos, mini = false) {
+  /** a scripted blast (fuel tanker, gas main): radius R, damage scale k; hits the player like a grenade does */
+  blast(pos, R = 14, k = 2.2) { this.explode(pos, false, { R, DM: k, noCluster: true, big: true }); }
+
+  /** an open fire at pos, lighting the area until cleared (setFire(null)) */
+  setFire(pos, i = 260, range = 30) { this.fire = pos ? { pos: pos.clone(), i, range } : null; }
+
+  explode(pos, mini = false, o = {}) {
     const p = pos.clone(); p.y = Math.max(p.y, 0.15);
-    const M = this.mods, R = 7 * M.nadeRadius * (mini ? 0.55 : 1), DM = M.nadeDmg * (mini ? 0.4 : 1);
-    if (M.cluster && !mini) {
+    const M = this.mods, R = o.R ?? 7 * M.nadeRadius * (mini ? 0.55 : 1), DM = o.DM ?? M.nadeDmg * (mini ? 0.4 : 1);
+    if (M.cluster && !mini && !o.noCluster) {
       for (let i = 0; i < 3; i++) {
         const mesh = this.grenadeMeshes.pop() || buildGrenadeMesh(this.M, 0); mesh.scale.setScalar(0.7); this.scene.add(mesh);
         const a = i / 3 * Math.PI * 2 + Math.random();
@@ -498,7 +537,9 @@ export class WeaponSystem {
     this.fx.explosion(p);
     this.audio.play('explosion', p, { vol: 1.4, ref: 5, occlude: false, verb: 2.5 });
     this.explLight.position.copy(p).add(new THREE.Vector3(0, 0.6, 0));
-    this.explI = 900;
+    this.explPos = this.explLight.position.clone();
+    this.explI = o.big ? 2600 : 900;
+    if (o.big) { this.fx.megaBlast(p, Math.min(1.3, R / 14)); this.audio.play('explosion', p, { vol: 1.6, ref: 9, occlude: false, verb: 3.5, rate: 0.7 }); }
     const hits = [];
     for (const z of this.zombies.inRadius(p, R)) {
       const zc = new THREE.Vector3(z.pos.x, z.pos.y + 0.9 * z.scale, z.pos.z);
@@ -508,6 +549,7 @@ export class WeaponSystem {
       const amt = (380 * k * k + 40 * k) * DM;
       const dir = zc.clone().sub(p).normalize();
       const wasAlive = !z.dead;
+      if (z.shieldUp) z.shieldHit(amt * 1.3, dir, { stagger: true });   // blasts wreck shields
       const res = z.damage(amt, 'torso', zc, dir, { explosive: true, stagger: true, bone: 'spine' });
       z.vel.addScaledVector(new THREE.Vector3(dir.x, 0, dir.z), 6 * k / z.def.mass);
       hits.push({ zombie: z, dmg: amt, zone: 'torso', point: zc, dir, killed: wasAlive && res.killed, head: false, weapon: 'grenade', explosive: true, bone: 'spine' });
@@ -517,8 +559,9 @@ export class WeaponSystem {
     // player
     const P = this.player;
     const pd = new THREE.Vector3(P.pos.x, P.pos.y + 1, P.pos.z).distanceTo(p);
-    if (!M.selfImmune && pd < 6 && this.level.los(p.x, p.z, P.pos.x, P.pos.z, 0.8)) P.damage(70 * (1 - pd / 6) ** 1.5 * (1 - M.eresist) * (mini ? 0.4 : 1), p, 6 * (1 - pd / 6));
-    P.shake = Math.max(P.shake, clamp(1.4 - pd / 14, 0, 1.2));
+    const pr = o.big ? R * 0.8 : 6;
+    if (!M.selfImmune && pd < pr && this.level.los(p.x, p.z, P.pos.x, P.pos.z, 0.8)) P.damage((o.big ? 140 : 70) * (1 - pd / pr) ** 1.5 * (1 - M.eresist) * (mini ? 0.4 : 1), p, 6 * (1 - pd / pr));
+    P.shake = Math.max(P.shake, clamp((o.big ? 2.2 : 1.4) - pd / (o.big ? 30 : 14), 0, 1.2));
     this.hooks.onExplosion && this.hooks.onExplosion(p, pd);
   }
 

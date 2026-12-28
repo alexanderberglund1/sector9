@@ -6,6 +6,7 @@ import { MaterialLib, SHARED } from '../render/materials.js';
 import { GIVolume } from '../render/gi.js';
 import { Level } from './level.js';
 import { PropKit } from './props.js';
+import { BuildKit } from './buildings.js';
 import { Lights } from './lights.js';
 import { NightSky } from '../render/sky.js';
 import { shadowSeesProxies } from '../render/lightpatch.js';
@@ -42,6 +43,7 @@ export class World {
     // and cookie, the moon its shadow. Whatever is left can go to pool shadows. Past the limit the
     // program fails to link and the surface disappears.
     this.lights.shadowBudget = Math.max(0, r.capabilities.maxTextures - 8 - 2 - (this.moon ? 1 : 0));
+    if (this.map.outdoor) new BuildKit(this.kit).build();   // roofs, windows, porches on styled blocks
     this.map.dress(this.kit, this.lights, this.scene);
     this.level.finalizeNav();
     this.meshes = gb.build(this.staticGroup);
@@ -68,7 +70,8 @@ export class World {
     moon.castShadow = true;
     const S = this.q.texSize >= 2048 ? 4096 : 2048;
     moon.shadow.mapSize.set(S, S);
-    moon.shadow.bias = -0.0003; moon.shadow.normalBias = 0.035; moon.shadow.radius = 2;
+    // far plane 260 m: a bias of -0.0003 was ~8 cm and lit walls that face away from the moon
+    moon.shadow.bias = -0.0001; moon.shadow.normalBias = 0.06; moon.shadow.radius = 2;
     this.moonR = A.moonShadowR ?? 34;
     const c = moon.shadow.camera; c.near = 1; c.far = 260;
     shadowSeesProxies(moon);

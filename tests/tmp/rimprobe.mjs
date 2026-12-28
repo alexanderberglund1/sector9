@@ -1,0 +1,13 @@
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage();
+await page.goto('http://127.0.0.1:5173/?map=sector9');
+await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 300000, polling: 500 });
+await page.waitForTimeout(4000);
+console.log(JSON.stringify(await page.evaluate(() => ({ rim: window.__game.stage.rim, st: window.__game.stage.stage }))));
+await page.screenshot({ path: 'test-shots/rim_a.png' });
+await page.evaluate(() => { const s = window.__game.stage; s.rim.k = 0; });
+await page.waitForTimeout(500); await page.screenshot({ path: 'test-shots/rim_noE.png' });
+await page.evaluate(() => { const s = window.__game.stage; s.rim.k = 1; const u = s.update.bind(s); s.update = (dt) => { u(dt); window.__game.flash.intensity = 0; }; });
+await page.waitForTimeout(500); await page.screenshot({ path: 'test-shots/rim_noF.png' });
+await ctx.close();

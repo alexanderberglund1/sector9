@@ -4,10 +4,13 @@
 import { W, D } from '../world/level.js';
 
 const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [1, -1, 1.4142], [-1, 1, 1.4142], [-1, -1, 1.4142]];
+const COST = Float64Array.from(DIRS, (d) => d[2]);
+let DOFF = new Int32Array(8);   // index offsets per direction (depend on the map width)
 
 export class FlowField {
   constructor(level) {
     this.level = level;
+    DOFF = Int32Array.from(DIRS, ([dx, dz]) => dz * W + dx);
     this.dist = new Float64Array(W * D).fill(Infinity);  // f64: heap keys are f64, f32 rounding would skip nodes
     this.heap = new MinHeap();
     this.goal = [-1, -1];
@@ -34,25 +37,47 @@ export class FlowField {
       [gx, gz] = best;
     }
     if (gx === this.goal[0] && gz === this.goal[1] && this.ver === this.level.navVersion) return;
+    if (this.maskVer !== this.level.navVersion) this._buildMask();
     this.ver = this.level.navVersion;
     this.goal = [gx, gz];
-    const dist = this.dist, L = this.level;
-    dist.fill(Infinity);
-    const h = this.heap; h.clear();
-    dist[gz * W + gx] = 0; h.push(gz * W + gx, 0);
-    while (h.size) {
-      const [c, d] = h.pop();
+    // Dijkstra over the precomputed move masks (no per-neighbour walkable() calls, no
+    // allocations): town-sized grids must recompute inside a frame when the player changes cell
+    const dist = this.dist, mask = this.mask, wc = this.wallCost, h = this.heap;
+    dist.fill(Infinity); h.clear();
+    const s0 = gz * W + gx;
+    dist[s0] = 0; h.push(s0, 0);
+    while (h.n) {
+      h.pop();
+      const c = h.pk, d = h.pv;
       if (d > dist[c]) continue;
-      const cx = c % W, cz = (c / W) | 0;
-      for (const [dx, dz, cost] of DIRS) {
-        const nx = cx + dx, nz = cz + dz;
-        if (!L.walkable(nx, nz)) continue;
-        if (dx && dz && (!L.walkable(cx + dx, cz) || !L.walkable(cx, cz + dz))) continue;
-        const ni = nz * W + nx;
-        const nd = d + cost + this.wallCost[ni];
+      const mk = mask[c];
+      for (let i = 0; i < 8; i++) {
+        if (!(mk & (1 << i))) continue;
+        const ni = c + DOFF[i];
+        const nd = d + COST[i] + wc[ni];
         if (nd < dist[ni]) { dist[ni] = nd; h.push(ni, nd); }
       }
     }
+  }
+
+  /** bit i of mask[c]: move DIRS[i] from cell c is allowed (walkable target, no corner cutting) */
+  _buildMask() {
+    const L = this.level, N = W * D;
+    const wk = new Uint8Array(N);
+    for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) wk[z * W + x] = L.walkable(x, z) ? 1 : 0;
+    const m = this.mask || (this.mask = new Uint8Array(N));
+    const ok = (x, z) => x >= 0 && z >= 0 && x < W && z < D && wk[z * W + x] === 1;
+    for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+      let b = 0;
+      if (wk[z * W + x]) for (let i = 0; i < 8; i++) {
+        const [dx, dz] = DIRS[i];
+        if (!ok(x + dx, z + dz)) continue;
+        if (dx && dz && (!ok(x + dx, z) || !ok(x, z + dz))) continue;
+        b |= 1 << i;
+      }
+      m[z * W + x] = b;
+    }
+    this.maskVer = L.navVersion;
   }
 
   distAt(x, z) {
@@ -81,10 +106,10 @@ export class FlowField {
     out.x = cx + 0.5; out.z = cz + 0.5;
     for (let step = 0; step < 6; step++) {
       let best = this.dist[pz * W + px], bx = px, bz = pz;
-      for (const [dx, dz] of DIRS) {
-        const nx = px + dx, nz = pz + dz;
-        if (!L.walkable(nx, nz)) continue;
-        if (dx && dz && (!L.walkable(px + dx, pz) || !L.walkable(px, pz + dz))) continue;
+      const mk = this.mask[pz * W + px];
+      for (let i = 0; i < 8; i++) {
+        if (!(mk & (1 << i))) continue;
+        const nx = px + DIRS[i][0], nz = pz + DIRS[i][1];
         const d = this.dist[nz * W + nx];
         if (d < best) { best = d; bx = nx; bz = nz; }
       }
@@ -96,27 +121,33 @@ export class FlowField {
   }
 }
 
+// binary min-heap on typed arrays with lazy deletion; pop() leaves the result in pk / pv
 class MinHeap {
-  constructor() { this.k = []; this.v = []; }
-  get size() { return this.k.length; }
-  clear() { this.k.length = 0; this.v.length = 0; }
+  constructor(cap = 1 << 14) { this.k = new Int32Array(cap); this.v = new Float64Array(cap); this.n = 0; this.pk = -1; this.pv = 0; }
+  get size() { return this.n; }
+  clear() { this.n = 0; }
   push(key, val) {
-    const k = this.k, v = this.v; let i = k.length; k.push(key); v.push(val);
-    while (i > 0) { const p = (i - 1) >> 1; if (v[p] <= v[i]) break; [k[p], k[i]] = [k[i], k[p]]; [v[p], v[i]] = [v[i], v[p]]; i = p; }
+    if (this.n === this.k.length) {
+      const k = new Int32Array(this.n * 2), v = new Float64Array(this.n * 2); k.set(this.k); v.set(this.v); this.k = k; this.v = v;
+    }
+    const k = this.k, v = this.v; let i = this.n++;
+    while (i > 0) {
+      const p = (i - 1) >> 1; if (v[p] <= val) break;
+      k[i] = k[p]; v[i] = v[p]; i = p;
+    }
+    k[i] = key; v[i] = val;
   }
   pop() {
-    const k = this.k, v = this.v; const rk = k[0], rv = v[0];
-    const lk = k.pop(), lv = v.pop();
-    if (k.length) {
-      k[0] = lk; v[0] = lv; let i = 0;
-      for (;;) {
-        const l = i * 2 + 1, r = l + 1; let m = i;
-        if (l < k.length && v[l] < v[m]) m = l;
-        if (r < k.length && v[r] < v[m]) m = r;
-        if (m === i) break;
-        [k[m], k[i]] = [k[i], k[m]]; [v[m], v[i]] = [v[i], v[m]]; i = m;
-      }
+    const k = this.k, v = this.v;
+    this.pk = k[0]; this.pv = v[0];
+    const n = --this.n; if (n === 0) return;
+    const lk = k[n], lv = v[n]; let i = 0;
+    for (;;) {
+      const l = i * 2 + 1; if (l >= n) break;
+      const r = l + 1, m = r < n && v[r] < v[l] ? r : l;
+      if (v[m] >= lv) break;
+      k[i] = k[m]; v[i] = v[m]; i = m;
     }
-    return [rk, rv];
+    k[i] = lk; v[i] = lv;
   }
 }

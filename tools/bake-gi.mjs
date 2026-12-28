@@ -22,7 +22,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall|404/.test(m.text())) errors.push(m.text().slice(0, 300)); });
 const t0 = Date.now();
-await page.goto(`${url}?map=${map}`);
+await page.goto(`${url}?map=${map}`, { waitUntil: 'domcontentloaded', timeout: 120000 });
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 900000, polling: 500 });
 const { key, data, mapId } = await page.evaluate(async () => {
   const w = window.__game.world; const key = w.gi.hashKey(w.lights.fixtures);

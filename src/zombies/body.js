@@ -79,6 +79,8 @@ export const VARIANTS = {
   screamer: { height: 1.02, girth: 0.78, arm: 1.08, leg: 1.02, gaunt: 0.9, belly: -0.2, mouth: 1.6, legsMissing: false, hair: 1.0, growths: 0, female: 1, seed: 53 },
   // the living (escort NPCs): a quarantine-line soldier in CBRN kit: helmet, gas mask, plate carrier
   soldier:  { height: 1.01, girth: 1.04, arm: 1.0, leg: 1.0, gaunt: 0.0, belly: 0.0, mouth: 0, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 83, human: 1, gear: 'soldier' },
+  // Marrow Creek's police, turned in their riot kit: helmet, raised visor, armour, shin guards (shield and baton: riotgear.js)
+  riot:     { height: 1.02, girth: 1.1, arm: 1.0, leg: 1.0, gaunt: 0.15, belly: 0.25, mouth: 0.8, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 97, gear: 'riot' },
   boss:     { height: 1.0, girth: 1.7, arm: 1.3, leg: 0.95, gaunt: 0.0, belly: 0.6, mouth: 1.2, legsMissing: false, hair: 0.0, growths: 9, female: 0, seed: 67, barefoot: 1 },
 };
 
@@ -551,7 +553,54 @@ function details(V, out, lod) {
  * Soldier kit as explicit geometry. Parts: 6 hard gear (helmet, plates, pouches, filter),
  * 7 lens glass, 8 black rubber (the mask). Rigid on head / chest / spine / shins.
  */
+function riotGear(V, out, lod) {
+  const H = V.height, g = V.girth, hi = lod === 0 ? 1 : lod === 1 ? 0.75 : 0.45;
+  const n = (k) => Math.max(5, Math.round(k * hi));
+  const at = (geo, x, y, z) => { geo.translate(x, y * H, z); return geo; };
+  const rbox = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, lod === 0 ? 3 : 2, r).toNonIndexed();
+  // helmet: a full-cut shell that comes down over the ears and the back of the skull
+  const shell = new THREE.SphereGeometry(0.128, n(30), n(18), 0, Math.PI * 2, 0, Math.PI * 0.6);
+  shell.scale(1.0, 0.95, 1.12); shell.rotateX(-0.2);
+  addPart(at(shell, 0, 1.712, -0.012), 6, 'head', out);
+  const rim = new THREE.TorusGeometry(0.124, 0.008, 6, n(32)); rim.rotateX(Math.PI / 2); rim.scale(1.0, 1, 1.12);
+  rim.translate(0, -Math.cos(Math.PI * 0.6) * 0.128 * 0.95, 0); rim.rotateX(-0.2);
+  addPart(at(rim, 0, 1.712, -0.012), 8, 'head', out);
+  // visor, flipped up: a smoked arc above the brow on its two pivots
+  const vis = new THREE.CylinderGeometry(0.142, 0.142, 0.13, n(26), 1, true, -Math.PI * 0.42, Math.PI * 0.84);
+  vis.rotateX(-1.05); vis.scale(1, 1, 1.08);
+  addPart(at(vis, 0, 1.79, 0.02), 7, 'head', out);
+  for (const s of [1, -1]) {
+    const piv = new THREE.CylinderGeometry(0.018, 0.018, 0.016, n(12)); piv.rotateZ(Math.PI / 2);
+    addPart(at(piv, s * 0.132, 1.72, 0.0), 8, 'head', out);
+  }
+  // neck guard: a stiff curtain hanging off the back of the helmet
+  const ng = new THREE.CylinderGeometry(0.115, 0.13, 0.1, n(16), 1, true, Math.PI * 0.62, Math.PI * 0.76);
+  addPart(at(ng, 0, 1.585, -0.02), 8, 'head', out);
+  // chin strap
+  for (const s of [1, -1]) addPart(at(rbox(0.01, 0.075, 0.014, 0.003).rotateX(0.35), s * 0.075, 1.6, 0.045), 8, 'head', out);
+  // torso armour: front and back panels, a collar, shoulder pauldrons and a duty belt
+  const pw = 0.3 * Math.max(1, g * 0.95);
+  addPart(at(rbox(pw, 0.32, 0.036, 0.014), 0, 1.28, 0.118 * g), 6, 'chest', out);
+  addPart(at(rbox(pw * 0.96, 0.33, 0.034, 0.014), 0, 1.3, -0.108 * g), 6, 'chest', out);
+  const col = new THREE.TorusGeometry(0.095, 0.022, 6, n(18), Math.PI * 1.25); col.rotateX(Math.PI / 2); col.rotateY(Math.PI * 0.125 + Math.PI);
+  addPart(at(col, 0, 1.47, 0.0), 6, 'chest', out);
+  for (const s of [1, -1]) {
+    const L = s > 0 ? 'L' : 'R';
+    const pa = new THREE.SphereGeometry(0.085, n(16), n(10), 0, Math.PI * 2, 0, Math.PI * 0.5); pa.scale(1.0, 0.55, 1.05);
+    addPart(at(pa, 0, 0, 0).translate(s * 0.215 * (0.75 + 0.25 * g), 1.465 * H, 0.0), 6, 'uarm' + L, out);
+    if (lod <= 1) {
+      addPart(at(rbox(0.075, 0.2, 0.06, 0.018), s * 0.112, 0.34, 0.06), 6, 'shin' + L, out);    // shin guards
+      addPart(at(rbox(0.08, 0.075, 0.055, 0.02), s * 0.112, 0.53, 0.07), 6, 'shin' + L, out);  // knee cups
+    }
+  }
+  const belt = new THREE.CylinderGeometry(0.168 * g, 0.165 * g, 0.05, n(24), 1, true); belt.scale(1, 1, 0.74);
+  addPart(at(belt, 0, 0.99, 0.0), 8, 'hips', out);
+  for (const [x, w] of [[0.1, 0.06], [-0.1, 0.05], [0.155, 0.045]]) addPart(at(rbox(w, 0.07, 0.04, 0.008), x * g, 0.98, 0.115 * g), 8, 'hips', out);
+  addPart(at(rbox(0.05, 0.1, 0.035, 0.008), -0.165 * g, 0.97, -0.02), 8, 'hips', out);   // empty holster
+}
+
 function gear(V, out, lod) {
+  if (V.gear === 'riot') { riotGear(V, out, lod); return; }
   const H = V.height, g = V.girth, hi = lod === 0 ? 1 : lod === 1 ? 0.75 : 0.45;
   const n = (k) => Math.max(5, Math.round(k * hi));
   const at = (geo, x, y, z) => { geo.translate(x, y * H, z); return geo; };
@@ -608,7 +657,9 @@ function gear(V, out, lod) {
 const LOD_H = [0.0088, 0.0125, 0.024, 0.05], DETAIL = [0, 0, 1, 2];
 
 /** builds { lods: [BufferGeometry x3], height } for a variant */
-export function buildZombieGeometry(name) {
+/** the meshes of one body type as plain typed arrays (no three.js objects), so it can be built in
+ *  a worker: surface nets over the SDF at every LOD, normals, skin weights, details, hair, AO */
+export function buildZombieData(name) {
   const V = VARIANTS[name];
   const sdf = makeSDF(V);
   const H = V.height;
@@ -632,24 +683,36 @@ export function buildZombieGeometry(name) {
     const out = { pos: [...pos], nrm: [...nrm], si: [...si], sw: [...sw], idx: [...idx], part: new Array(pos.length / 3).fill(0) };
     details(V, out, DETAIL[l]);
     hair(V, out, DETAIL[l], sdf.fn);
-    const ao = bakeAO(out, sdf.fn);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(out.pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(out.nrm, 3));
-    geo.setAttribute('aRest', new THREE.Float32BufferAttribute(out.pos, 3));
-    geo.setAttribute('aPart', new THREE.Float32BufferAttribute(out.part, 1));
-    geo.setAttribute('aAO', new THREE.Float32BufferAttribute(ao, 1));
-    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(out.si, 4));
-    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(out.sw, 4));
-    geo.setIndex(out.pos.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(out.idx, 1) : new THREE.Uint16BufferAttribute(out.idx, 1));
-    geo.computeBoundingSphere();
-    geo.boundingSphere.radius = 1.6;
-    lods.push(geo);
+    const ao = bakeAO(out, sdf.fn), n = out.pos.length / 3;
+    lods.push({ pos: new Float32Array(out.pos), nrm: new Float32Array(out.nrm), part: new Float32Array(out.part), ao: new Float32Array(ao),
+      si: new Uint16Array(out.si), sw: new Float32Array(out.sw), idx: n > 65535 ? new Uint32Array(out.idx) : new Uint16Array(out.idx) });
   }
-  return { lods, height: H, variant: V };
+  return { name, lods, height: H };
 }
 
-/** create a skeleton instance (bones in hierarchy) for a variant */
+/** typed arrays a worker can hand over without copying */
+export const dataTransfers = (d) => d.lods.flatMap((l) => [l.pos, l.nrm, l.part, l.ao, l.si, l.sw, l.idx].map((a) => a.buffer));
+
+export function geometryFromData(d) {
+  const lods = d.lods.map((l) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(l.pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(l.nrm, 3));
+    geo.setAttribute('aRest', new THREE.BufferAttribute(l.pos.slice(), 3));
+    geo.setAttribute('aPart', new THREE.BufferAttribute(l.part, 1));
+    geo.setAttribute('aAO', new THREE.BufferAttribute(l.ao, 1));
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(l.si, 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(l.sw, 4));
+    geo.setIndex(new THREE.BufferAttribute(l.idx, 1));
+    geo.computeBoundingSphere();
+    geo.boundingSphere.radius = 1.6;
+    return geo;
+  });
+  return { lods, height: d.height, variant: VARIANTS[d.name] };
+}
+
+export function buildZombieGeometry(name) { return geometryFromData(buildZombieData(name)); }
+
 export function createSkeleton(V) {
   const H = V.height, J = jointPositions(V);
   const bones = BONES.map(([name]) => { const b = new THREE.Bone(); b.name = name; return b; });

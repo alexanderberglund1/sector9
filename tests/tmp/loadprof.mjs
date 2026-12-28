@@ -1,0 +1,11 @@
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage();
+const t0 = Date.now();
+page.on('console', (m) => { if (!/X4000|Program Info/.test(m.text())) console.log(((Date.now() - t0) / 1000).toFixed(1), m.type(), m.text().slice(0, 200)); });
+await page.goto(`http://127.0.0.1:5173/?map=${process.env.MAP || 'marrow'}&gi=off`);
+await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 600000, polling: 250 });
+console.log('menu after', ((Date.now() - t0) / 1000).toFixed(1));
+const prof = await page.evaluate(() => performance.getEntriesByType('measure').map((m) => [m.name, Math.round(m.duration)]));
+console.log(JSON.stringify(prof));
+await ctx.close();

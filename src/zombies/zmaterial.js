@@ -16,10 +16,13 @@ const Z_COMMON = /* glsl */`
 uniform float zSeed, zSleeve, zPantsLo, zTear, zBlood, zCloth, zH, zGore, zRot, zFat, zBare, zAge;
 uniform vec3 zSkin, zShirt, zPants, zCoat, zShoe;
 float h31(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+// value noise from a tiling 64^3 lattice texture: sampling at i + fade(f) with linear filtering is
+// exactly smoothstep-interpolated value noise. Done in ALU (8 hashes per call, ~150 calls) the
+// shader took 15+ s to compile on D3D (ANGLE on Windows, every browser cold, Firefox always)
+uniform highp sampler3D zN3;
 float n3(vec3 x){
   vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
-  return mix(mix(mix(h31(i), h31(i+vec3(1,0,0)), f.x), mix(h31(i+vec3(0,1,0)), h31(i+vec3(1,1,0)), f.x), f.y),
-             mix(mix(h31(i+vec3(0,0,1)), h31(i+vec3(1,0,1)), f.x), mix(h31(i+vec3(0,1,1)), h31(i+vec3(1,1,1)), f.x), f.y), f.z);
+  return textureLod(zN3, (i + f + 0.5) * (1. / 64.), 0.).r;
 }
 float fbm3(vec3 p){ float s = 0., a = .5; for (int i = 0; i < 4; i++){ s += a*n3(p); p = p*2.03 + 1.7; a *= .5; } return s / .9375; }
 float fbm2(vec3 p){ return (n3(p) * 0.66 + n3(p * 2.03 + 1.7) * 0.34); }
@@ -352,12 +355,27 @@ vec3 zombieSurface(){
 }
 `;
 
+/** the shared lattice for n3(): 64^3 random values, wrapping, linear filtered */
+let N3 = null;
+function noiseLattice() {
+  if (N3) return N3;
+  const N = 64, d = new Uint8Array(N * N * N);
+  let st = 0x9e3779b9;
+  for (let k = 0; k < d.length; k++) { st ^= st << 13; st ^= st >>> 17; st ^= st << 5; d[k] = (st >>> 0) & 255; }
+  N3 = new THREE.Data3DTexture(d, N, N, N);
+  N3.format = THREE.RedFormat; N3.type = THREE.UnsignedByteType;
+  N3.minFilter = N3.magFilter = THREE.LinearFilter; N3.wrapS = N3.wrapT = N3.wrapR = THREE.RepeatWrapping;
+  N3.generateMipmaps = false; N3.unpackAlignment = 1; N3.needsUpdate = true;
+  return N3;
+}
+
 export function createZombieMaterial() {
   const local = {
     zSeed: { value: 0 }, zSleeve: { value: 1.2 }, zPantsLo: { value: 0.1 }, zTear: { value: 0.5 }, zBlood: { value: 0.5 },
     zCloth: { value: 0 }, zH: { value: 1 }, zGore: { value: 0.3 }, zRot: { value: 0.3 }, zFat: { value: 0 }, zBare: { value: 0 }, zAge: { value: 0 },
     zSkin: { value: new THREE.Color(0.55, 0.52, 0.42) }, zShirt: { value: new THREE.Color(0.3, 0.3, 0.32) }, zPants: { value: new THREE.Color(0.12, 0.14, 0.2) },
     zCoat: { value: new THREE.Color(0.6, 0.6, 0.57) }, zShoe: { value: new THREE.Color(0.06, 0.05, 0.045) }, zHuman: { value: 0 }, zGlove: { value: 0 }, zCamo: { value: 0 }, zHood: { value: 0 }, zGear: { value: new THREE.Color(0.2, 0.2, 0.15) },
+    zN3: { value: noiseLattice() },
     zHits: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector4(0, -10, 0, 0.03)) }, zHitN: { value: 0 },
   };
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0 });
@@ -389,7 +407,7 @@ export function createZombieMaterial() {
         irradiance *= vAO; radiance *= mix(vAO, 1.0, 0.35);`);
     shader.fragmentShader = fs;
   };
-  mat.customProgramCacheKey = () => 'zombie-v2';
+  mat.customProgramCacheKey = () => 'zombie-v3';
   return mat;
 }
 
@@ -441,6 +459,13 @@ export function randomizeLook(mat, variant, rnd = Math.random) {
     u.zSleeve.value = u.zCloth.value === OUTFIT.OVERALL ? u.zSleeve.value : 1.5; u.zGore.value = 0.8; u.zFat.value = 0.002 + rnd() * 0.01;
   }
   if (variant === 'boss') { u.zCloth.value = OUTFIT.PANTS; u.zSkin.value.setRGB(0.26, 0.17, 0.15); u.zRot.value = 1; u.zGore.value = 1; u.zBlood.value = 1; u.zPants.value.setRGB(0.15, 0.15, 0.15); u.zBare.value = 1; u.zFat.value = 0.004; }
+  if (variant === 'riot') {
+    // dark navy duty uniform under black riot kit; some of it is torn open and bloodied
+    staff(OUTFIT.GUARD);
+    u.zShirt.value.setRGB(0.05, 0.065, 0.1).multiplyScalar(0.85 + rnd() * 0.3); u.zPants.value.setRGB(0.045, 0.05, 0.075);
+    u.zSleeve.value = 1.22; u.zTear.value = 0.1 + rnd() * 0.2; u.zBlood.value = 0.5 + rnd() * 0.5;
+    u.zGear.value.setRGB(0.018, 0.019, 0.022).multiplyScalar(0.85 + rnd() * 0.35);
+  }
   if (variant === 'crawler') { u.zTear.value = 0.95; u.zBlood.value = 1; u.zGore.value = 0.9; }
   u.zHuman.value = 0; u.zGlove.value = 0; u.zCamo.value = 0; u.zHood.value = 0;
   u.zHitN.value = 0;

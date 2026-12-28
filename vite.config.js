@@ -7,4 +7,6 @@ export default defineConfig({
     // three.js loads from its CDN via the import map in index.html
     rollupOptions: { external: ['three', /^three\/addons\//] },
   },
+  // workers get no import map, so the body-mesh worker bundles the parts of three.js it uses
+  worker: { format: 'es' },
 });
