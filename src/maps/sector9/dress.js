@@ -1,6 +1,6 @@
 // Hand-placed dressing of the facility: props, fixtures, signage, story beats.
 import * as THREE from 'three';
-import { GeoBuilder } from './geobuilder.js';
+import { GeoBuilder } from '../../world/geobuilder.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 

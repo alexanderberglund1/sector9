@@ -1,7 +1,6 @@
 // Wave director: per-wave composition & scaling, spawn point selection out of
 // the player's sight, trickle spawning under a concurrency cap, prep phases,
 // boss wave, endless mode, stuck/straggler recovery.
-import { SPAWNS } from '../world/level.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 
@@ -79,7 +78,7 @@ export class WaveDirector {
   spawnPoint(minD = 13) {
     const g = this.g, P = g.player.pos, L = g.level, F = g.flow;
     const cands = [];
-    for (const [x, z] of SPAWNS) {
+    for (const [x, z] of this.g.level.map.spawns) {
       const d = Math.hypot(x - P.x, z - P.z);
       if (d < minD) continue;
       const fd = F.distAt(x, z);

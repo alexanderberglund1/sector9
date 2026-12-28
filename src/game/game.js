@@ -1,5 +1,6 @@
 // Game orchestration: boot, loop, menus, HUD, shop, scoring, zombie callbacks,
 // flashlight, environmental storytelling and Playwright test hooks.
+import { loadMap, requestedMapId } from '../maps/index.js';
 import * as THREE from 'three';
 import { settings, saveSettings, quality, pixelRatio } from '../core/settings.js';
 import { Input } from '../core/input.js';
@@ -14,7 +15,9 @@ import { Effects, DECAL } from '../fx/effects.js';
 import { Audio } from '../audio/audio.js';
 import { WaveDirector, STANDARD_WAVES } from './waves.js';
 import { rng } from '../world/props.js';
-import { profile, loadProfile, recordRun, loadRun, saveRun, clearRun, exportCode, importCode } from './save.js';
+import { profile, loadProfile, recordRun, loadRun, saveRun, clearRun, exportCode, importCode, campaign, loadCampaign, saveCampaign } from './save.js';
+import { Mission, Radio } from '../campaign/mission.js';
+import { CHAPTERS, chapterById, DIFFICULTY } from '../campaign/chapters.js';
 import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, progress, loadProgress, saveProgress, levelFromXp, levelOf, computeMods } from './perks.js';
 
 const $ = (id) => document.getElementById(id);
@@ -28,6 +31,7 @@ export class Game {
     this.q = quality();
     this.input = new Input(this.canvas);
     this.input.wantLock = () => this.state === 'playing' && !this.shopOpen && document.getElementById('classes').classList.contains('hidden');
+    this.mission = null;
     this.audio = new Audio();
     this.state = 'loading';
     this.time = 0; this.last = performance.now();
@@ -42,7 +46,8 @@ export class Game {
     this.pipeline.configure(this.q, pixelRatio());
     this.pipeline.params.bright = settings.brightness;
     this.camera = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.05, 160);
-    this.world = new World(this.pipeline, this.q);
+    this.map = await loadMap(requestedMapId());
+    this.world = new World(this.pipeline, this.q, this.map);
     const t0 = performance.now();
     await this.world.build((p, l) => prog(p * 0.78, l));
     this.level = this.world.level;
@@ -66,7 +71,8 @@ export class Game {
     this._storytelling();
     this.player.onDamage = (a, from) => this._onPlayerDamage(a, from);
     this.player.onSecondWind = () => { this.message('SECOND WIND', '', 1.5); this.audio.play('heartbeat', null, { vol: 0.9 }); };
-    loadProgress(); loadProfile(); this.applyMods();
+    loadProgress(); loadProfile(); loadCampaign(); this.applyMods();
+    this.radio = new Radio($('radio'), this.audio);
     addEventListener('beforeunload', () => saveProgress());
     // warm up shaders: render one frame with everything visible
     this.player.reset(); this.player.applyCamera(0);
@@ -81,6 +87,7 @@ export class Game {
     $('loading').classList.add('hidden');
     $('menu-buttons').classList.remove('hidden');
     this._refreshMenu();
+    { const ch = new URLSearchParams(location.search).get('chapter'); if (ch && chapterById(ch)) this.openCampaign(ch); }
     addEventListener('resize', () => this._resize());
     this._resize();
     requestAnimationFrame(() => this._frame());
@@ -100,8 +107,7 @@ export class Game {
   _spawnDecor() {
     // environmental corpses with blood pools
     const R = rng(77);
-    const spots = [[7.5, 18.5, 'walker'], [21.5, 6.5, 'walker'], [37, 12.5, 'walker'], [52.5, 20.5, 'walker'], [10.5, 27.8, 'walker'], [40.5, 28.2, 'walker'],
-      [22.5, 33.5, 'walker'], [36.5, 47.5, 'walker'], [63.5, 40.5, 'walker'], [8.5, 46.5, 'crawler'], [25.5, 49.5, 'walker'], [50.5, 35.5, 'walker']];
+    const spots = this.map.corpses || [];
     this.decorCorpses = [];
     for (const [x, z, t] of spots) {
       if (!this.level.walkable(Math.floor(x), Math.floor(z))) continue;
@@ -112,11 +118,11 @@ export class Game {
   }
 
   _storytelling() {
-    const R = rng(4242), L = this.level, list = [];
+    const R = rng(4242), L = this.level, list = [], MW = L.W - 2, MD = L.D - 2, area = (MW * MD) / (70 * 54);
     const up = new THREE.Vector3(0, 1, 0);
     // floor: dirt, oil, water, old blood trails
-    for (let i = 0; i < 260; i++) {
-      const x = 1 + R() * 70, z = 1 + R() * 54;
+    for (let i = 0; i < 260 * area; i++) {
+      const x = 1 + R() * MW, z = 1 + R() * MD;
       if (!L.walkable(Math.floor(x), Math.floor(z))) continue;
       const zd = L.zoneData(x, z); const name = zd?.key || '';
       const r = R();
@@ -128,8 +134,8 @@ export class Game {
       list.push({ p: new THREE.Vector3(x, 0, z), n: up, c, s, age });
     }
     // drag trails: chains of smears
-    for (let k = 0; k < 9; k++) {
-      let x = 2 + R() * 68, z = 2 + R() * 52; let a = R() * 6.28;
+    for (let k = 0; k < 9 * area; k++) {
+      let x = 2 + R() * (MW - 2), z = 2 + R() * (MD - 2); let a = R() * 6.28;
       for (let i = 0; i < 9; i++) {
         if (!L.walkable(Math.floor(x), Math.floor(z))) break;
         list.push({ p: new THREE.Vector3(x, 0, z), n: up, c: DECAL.smear, s: 1.0, sx: 0.7, sy: 1.4, roll: -a + Math.PI / 2, age: 0.85 });
@@ -137,8 +143,8 @@ export class Game {
       }
     }
     // walls: old splatter and scorch, by casting from random points
-    for (let i = 0; i < 160; i++) {
-      const o = new THREE.Vector3(1 + R() * 70, 0.3 + R() * 1.8, 1 + R() * 54);
+    for (let i = 0; i < 160 * area; i++) {
+      const o = new THREE.Vector3(1 + R() * MW, 0.3 + R() * 1.8, 1 + R() * MD);
       if (!L.walkable(Math.floor(o.x), Math.floor(o.z))) continue;
       const a = R() * 6.28, d = new THREE.Vector3(Math.cos(a), (R() - 0.5) * 0.3, Math.sin(a));
       const h = L.raycast(o, d, 6);
@@ -161,8 +167,14 @@ export class Game {
       this.startRun(mode);
     };
     $('btn-resume').onclick = () => this.resume();
-    $('btn-quit').onclick = () => { this._recordRun(false); clearRun(); this.toMenu(); };
-    $('btn-savequit').onclick = () => { saveProgress(); this.toMenu(); };
+    $('btn-campaign').onclick = () => this.openCampaign();
+    $('btn-ch-back').onclick = () => { this.show('campaign', false); this.show('menu', true); };
+    $('btn-ch-start').onclick = () => this.startChapter(this.chSel, false);
+    $('btn-ch-resume').onclick = () => this.startChapter(campaign.checkpoint?.chapter, true);
+    $('btn-checkpoint').onclick = () => this.startChapter(campaign.checkpoint?.chapter, true);
+    $('btn-next').onclick = () => { const n = CHAPTERS[(this.chapter?.num ?? -1) + 1]; this.toMenu(); this.openCampaign(n?.id); };
+    $('btn-quit').onclick = () => { if (!this.mission) { this._recordRun(false); clearRun(); } this.toMenu(); };
+    $('btn-savequit').onclick = () => { saveProgress(); if (!this.mission) saveRun(this._snapshot()); this.toMenu(); };
     $('btn-continue').onclick = () => { const r = loadRun(); if (r) this.startRun(r.mode, r); };
     $('btn-save-copy').onclick = async () => {
       const code = exportCode(), box = $('save-code'), msg = $('save-msg');
@@ -226,6 +238,7 @@ export class Game {
       mode: this.waves.mode, wave: this.waves.wave, classId: progress.selected, stats: { ...this.stats },
       hp: P.hp, armor: P.armor, nades: W.grenadesN, owned: { ...W.owned }, cur: W.cur,
       ammo: Object.fromEntries(Object.entries(W.ammo).map(([k, a]) => [k, { mag: a.mag, res: a.res }])),
+      pos: [P.pos.x, P.pos.y, P.pos.z], yaw: P.yaw,
     };
   }
 
@@ -254,7 +267,7 @@ export class Game {
   }
 
   _recordRun(win) {
-    if (!this.stats || this._recorded) return;
+    if (!this.stats || this._recorded || this.mission) return;
     this._recorded = true;
     const w = this.waves.wave;
     recordRun({ mode: this.waves.mode, wavesSurvived: (win || this.waves.phase === 'prep') ? w : Math.max(0, w - 1), kills: this.stats.kills, heads: this.stats.heads, time: this.stats.time, score: this.stats.score, win });
@@ -273,6 +286,9 @@ export class Game {
   startRun(mode, snap = null) {
     this.audio.init(settings.volume);
     this._recorded = false;
+    if (this.mission) { this.mission.dispose(); this.mission = null; }
+    this.radio.clear();
+    this.boss = null;
     if (snap && CLASSES[snap.classId]) progress.selected = snap.classId;
     this.zombies.clear();
     this._spawnDecor();
@@ -284,16 +300,20 @@ export class Game {
     for (const w of M.extraStart) this.weapons.give(w, false);
     if (M.extraStart.length) { this.weapons.models.pistol.groups.body.visible = false; this.weapons.cur = M.extraStart[0]; this.weapons.models[this.weapons.cur].groups.body.visible = true; this.weapons.state = 'draw'; this.weapons.t = 0; }
     this.resupplyT = 0; this.slowT = 0; this.focusCd = 0;
-    this.waves.reset(mode);
+    this.waves.reset(mode === 'campaign' ? 'standard' : mode);
+    if (mode === 'campaign') this.waves.phase = 'campaign';
     this.stats = { kills: 0, heads: 0, score: 0, cash: 350, shots: 0, hits: 0, time: 0, dmgTaken: 0, bossKilled: false };
     this.killStreak = 0;
     $('wave-max').textContent = mode === 'endless' ? '∞' : STANDARD_WAVES;
-    for (const id of ['menu', 'pause', 'gameover', 'settings', 'shop']) this.show(id, false);
+    document.querySelector('#hud-top .wave-block').style.display = mode === 'campaign' ? 'none' : '';
+    this.show('objective', mode === 'campaign');
+    for (const id of ['menu', 'pause', 'gameover', 'settings', 'shop', 'campaign']) this.show(id, false);
     this.show('hud', true);
     this.state = 'playing'; this.deadT = 0;
     this.pipeline.resetAdaptation();
-    if (snap) this._restore(snap);
-    else { this.message('SECTOR 9', 'CONTAINMENT FAILURE — SURVIVE', 4); saveRun(this._snapshot()); }
+    if (mode === 'campaign') { if (snap) this._restore(snap); }
+    else if (snap) this._restore(snap);
+    else { this.message(this.map.name, this.map.subtitle, 4); saveRun(this._snapshot()); }
     this._refreshMenu();
     if (!this.testMode) this.input.lock();
   }
@@ -309,8 +329,106 @@ export class Game {
     }
     for (const k of Object.keys(W.models)) W.models[k].groups.body.visible = false;
     W.cur = W.owned[s.cur] ? s.cur : 'pistol'; W.models[W.cur].groups.body.visible = true; W.state = 'draw'; W.t = 0;
+    if (s.pos && this.waves.phase === 'campaign') { P.pos.fromArray(s.pos); P.yaw = s.yaw || 0; P.vel.set(0, 0, 0); return; }
     this.waves.wave = s.wave || 0; this.waves.phase = 'prep'; this.waves.prepT = 30;
     this.message('RUN RESUMED', s.wave ? `WAVE ${s.wave} CLEARED — PREPARE FOR WAVE ${s.wave + 1}` : 'PREPARE FOR WAVE 1', 4);
+  }
+
+  // ===================================================================== campaign
+  openCampaign(sel) {
+    loadCampaign();
+    const valid = chapterById(sel) ? sel : null;
+    this.chSel = valid || campaign.checkpoint?.chapter || 'ch0';
+    this.show('menu', false); this.show('campaign', true); this._renderCampaign();
+  }
+
+  _renderCampaign() {
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    $('ch-list').innerHTML = CHAPTERS.map((c) => {
+      const done = campaign.done[c.id];
+      const state = c.planned ? 'IN DEVELOPMENT' : done ? 'COMPLETED' : 'AVAILABLE';
+      return `<div class="ch-card ${c.id === this.chSel ? 'sel' : ''} ${c.planned ? 'locked' : ''}" data-id="${c.id}"><div class="ch-num">CHAPTER ${c.num}</div><div class="ch-title">${esc(c.title)}</div><div class="ch-state ${done ? 'done' : ''}">${state}</div></div>`;
+    }).join('');
+    for (const el of $('ch-list').querySelectorAll('.ch-card')) el.onclick = () => { this.chSel = el.dataset.id; this._renderCampaign(); };
+    const c = chapterById(this.chSel), cp = campaign.checkpoint, hasCp = !!cp && cp.chapter === c.id;
+    $('ch-detail').innerHTML = `<div class="ch-loc">${esc(c.location)}</div><div class="ch-brief">${esc(c.briefing)}</div>`
+      + (hasCp ? `<div class="ch-cp">Checkpoint: ${esc(c.steps[cp.step]?.obj || '')} · ${DIFFICULTY[cp.diff]?.label || ''}</div>` : '')
+      + (c.planned ? '<div class="ch-cp">This chapter is still being built.</div>' : '');
+    $('ch-diff').innerHTML = 'DIFFICULTY ' + Object.entries(DIFFICULTY).map(([k, d]) => `<button data-d="${k}" class="${campaign.difficulty === k ? 'sel' : ''}" title="${esc(d.note)}">${d.label}</button>`).join('');
+    for (const b of $('ch-diff').querySelectorAll('button')) b.onclick = () => { campaign.difficulty = b.dataset.d; saveCampaign(); this._renderCampaign(); };
+    $('btn-ch-resume').classList.toggle('hidden', !hasCp);
+    $('btn-ch-start').disabled = !!c.planned;
+    $('btn-ch-start').textContent = hasCp ? 'RESTART CHAPTER' : 'START CHAPTER';
+  }
+
+  startChapter(id, fromCheckpoint) {
+    const ch = chapterById(id); if (!ch || ch.planned) return;
+    if (ch.map !== this.map.id) { location.href = `${location.pathname}?map=${ch.map}&chapter=${ch.id}`; return; }
+    const cp = fromCheckpoint && campaign.checkpoint?.chapter === id ? campaign.checkpoint : null;
+    this.chapter = ch;
+    this._cpDiff = cp?.diff || campaign.difficulty;
+    this.campaignDiff = DIFFICULTY[this._cpDiff] || DIFFICULTY.standard;
+    this.startRun('campaign', cp?.snap || null);
+    if (!cp) { this.player.pos.fromArray(ch.start || this.map.playerStart); this.player.vel.set(0, 0, 0); }
+    this.mission = new Mission(this, ch, cp ? cp.step : 0);
+    this.mission.start();
+    this._lastObj = null;
+    if (cp) this.message('CHECKPOINT', ch.steps[cp.step]?.obj || '', 3);
+    else this.message(`CHAPTER ${ch.num}`, ch.title, 4.5);
+  }
+
+  saveCheckpoint(step) {
+    campaign.checkpoint = { chapter: this.chapter.id, step, diff: this._cpDiff, snap: this._snapshot(), savedAt: Date.now() };
+    saveCampaign(); saveProgress();
+    if (step > 0) this.message('', 'CHECKPOINT SAVED', 1.4);
+  }
+
+  onObjective() {
+    const el = $('objective');
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+  }
+
+  onObjectiveDone(s) {
+    if (s !== this.chapter.steps[this.chapter.steps.length - 1]) this.message('', 'OBJECTIVE COMPLETE', 1.6);
+    this.audio.play('killconfirm', null, { vol: 0.8, rate: 0.7 });
+  }
+
+  onChapterComplete() {
+    const c = this.chapter;
+    const prev = campaign.done[c.id];
+    campaign.done[c.id] = { time: Math.round(this.stats.time), kills: this.stats.kills, diff: this._cpDiff, best: Math.min(prev?.best ?? Infinity, Math.round(this.stats.time)) };
+    if (campaign.checkpoint?.chapter === c.id) campaign.checkpoint = null;
+    saveCampaign(); saveProgress();
+    this.message('CHAPTER COMPLETE', c.title, 4);
+    setTimeout(() => this._endScreen(true), 2500);
+  }
+
+  _missionHud() {
+    const M = this.mission, o = M.objective;
+    if (o) {
+      this._set('ob-text', o.text); this._set('ob-prog', o.prog);
+      $('objective').classList.toggle('done', !!o.complete);
+    }
+    const wp = M.waypoint, wel = $('waypoint');
+    const P = this.player.pos;
+    if (!wp || Math.hypot(wp.x - P.x, wp.z - P.z) < 2.2) wel.classList.add('hidden');
+    else {
+      wel.classList.remove('hidden');
+      _v.copy(wp).applyMatrix4(this.camera.matrixWorldInverse);
+      const behind = _v.z > 0;
+      _v.copy(wp).project(this.camera);
+      let x = _v.x, y = _v.y;
+      if (behind) { x = -x; y = -y; }
+      const out = behind || Math.abs(x) > 0.92 || Math.abs(y) > 0.88;
+      if (behind && Math.abs(y) < 0.3) y = -0.88;               // behind you: pin to the bottom edge
+      if (out) { const k = 1 / Math.max(Math.abs(x) / 0.92, Math.abs(y) / 0.88, 1e-3); x *= k; y *= k; }
+      wel.style.left = ((x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px';
+      wel.style.top = ((-y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px';
+      this._set('wp-dist', Math.round(Math.hypot(wp.x - P.x, wp.z - P.z)) + 'm');
+    }
+    const hp = M.holdProgress;
+    $('hold-bar').classList.toggle('on', hp > 0);
+    $('hold-fill').style.width = (hp * 100).toFixed(1) + '%';
   }
 
   pause() {
@@ -325,7 +443,9 @@ export class Game {
     this.state = 'menu'; this.zombies.clear();
     for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings']) this.show(id, false);
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
-    this.show('classes', false); this._refreshMenu();
+    this.show('classes', false); this.show('campaign', false); this._refreshMenu();
+    if (this.mission) { this.mission.dispose(); this.mission = null; }
+    this.radio?.clear(); this.show('objective', false); $('waypoint').classList.add('hidden');
   }
 
   message(title, sub = '', dur = 3, red = false) {
@@ -380,7 +500,7 @@ export class Game {
   }
 
   openClasses(from) {
-    if (from === 'shop' && this.waves.phase !== 'prep') return;
+    if (from === 'shop' && !this._shopAllowed()) return;
     this.classFrom = from; this.show(from, false); this.show('classes', true); this._renderClasses();
   }
 
@@ -442,9 +562,11 @@ export class Game {
   }
 
   openShop() {
-    if (this.waves.phase !== 'prep' || this.shopOpen) return;
+    if (!this._shopAllowed() || this.shopOpen) { if (this.mission && !this.shopOpen) this.message('', this.mission.step?.safe ? 'CLEAR THE AREA FIRST' : 'SUPPLY TERMINAL OFFLINE', 1.2); return; }
     this.shopOpen = true; this._renderShop(); this.show('shop', true); this.input.unlock();
   }
+  _shopAllowed() { return this.mission ? this.mission.safe : this.waves.phase === 'prep'; }
+
   closeShop() {
     if (!this.shopOpen) return;
     this.shopOpen = false; this.show('shop', false);
@@ -591,7 +713,7 @@ export class Game {
     this._zctx = {
       player: { pos: P.pos, damage: (amt, from, knock) => P.damage(amt, from, knock) },
       flow: this.flow, level: this.level, time: 0,
-      speedBoost: (z) => this.waves.speedBoost(z),
+      speedBoost: (z) => (this.mission ? 1 : this.waves.speedBoost(z)),
       onScreamStart: (z) => A.play('scream', zpos(z), { vol: 1.3, ref: 5, occlude: false }),
       onScream: (z, dt) => {
         const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z);
@@ -690,7 +812,8 @@ export class Game {
     S.time += dt;
     // ---- input
     if (alive && I.locked) P.look(I.mouse.dx, I.mouse.dy, settings.sensitivity);
-    if (I.hit('KeyF')) { this.flashOn = !this.flashOn; this.audio.play('dry', null, { vol: 0.4, rate: 1.4 }); }
+    const usable = this.mission && alive ? this.mission.usable : null;
+    if (I.hit('KeyF') && !usable) { this.flashOn = !this.flashOn; this.audio.play('dry', null, { vol: 0.4, rate: 1.4 }); }
     if (I.hit('KeyB')) { if (this.shopOpen) this.closeShop(); else this.openShop(); }
     if (I.hit('KeyH') && P.medCharge >= 1 && P.hp < P.maxHp && alive) {
       const before = P.hp, amt = Math.round(this.mods.stimHeal); P.heal(amt); P.medCharge = 0;
@@ -700,7 +823,7 @@ export class Game {
     }
     // demolisher grenade resupply
     if (this.mods.resupply && alive) { this.resupplyT += dt; if (this.resupplyT > this.mods.resupply) { this.resupplyT = 0; if (this.weapons.grenadesN < this.mods.maxNades) { this.weapons.grenadesN++; this.audio.play('pin', null, { vol: 0.3 }); } } }
-    if (I.hit('Enter') && this.waves.phase === 'prep' && this.waves.prepT > 3) this.waves.prepT = 3;
+    if (I.hit('Enter')) { if (this.mission) this.radio.skip(); else if (this.waves.phase === 'prep' && this.waves.prepT > 3) this.waves.prepT = 3; }
 
     // ---- player
     if (alive) {
@@ -736,7 +859,8 @@ export class Game {
     if (!this.freezeAI) this.zombies.update(dt, zc, this.camera);
     if (alive) this._bodyBlock();
     this._zombieAudio(dt);
-    if (this.state === 'playing') this.waves.update(dt);
+    if (this.state === 'playing') { if (this.mission) this.mission.update(dt, I); else this.waves.update(dt); }
+    if (this.radio && this.state !== 'paused') this.radio.update(dt);
     this.fx.update(dt);
 
     // ---- flashlight (lags slightly behind view)
@@ -792,8 +916,9 @@ export class Game {
     const P = this.player, W = this.weapons, S = this.stats, Wv = this.waves;
     const h = W.hud();
     this._set('wave-num', String(Math.max(1, Wv.wave)));
-    this._set('zeds-left', String(Wv.phase === 'combat' ? Wv.remaining : 0));
+    this._set('zeds-left', String(this.mission ? this.zombies.alive : Wv.phase === 'combat' ? Wv.remaining : 0));
     const prep = Wv.phase === 'prep';
+    if (this.mission) this._missionHud();
     $('timer-block').style.display = prep ? '' : 'none';
     if (prep) this._set('prep-timer', String(Math.ceil(Wv.prepT)));
     this._set('score', String(S.score)); this._set('kills', String(S.kills)); this._set('cash', String(S.cash));
@@ -835,12 +960,15 @@ export class Game {
     $('scope-overlay').style.opacity = W.scoped ? 1 : 0;
     // interact prompt
     let prompt = '';
-    if (Wv.phase === 'prep' && !this.shopOpen) prompt = `[B] SUPPLY TERMINAL   ·   [ENTER] START WAVE NOW`;
+    const use = this.mission?.usable;
+    if (use) prompt = `[HOLD F] ${this.mission.step.verb} ${use.label}`;
+    else if (this.mission && this.mission.safe && !this.shopOpen) prompt = '[B] SUPPLY TERMINAL';
+    else if (Wv.phase === 'prep' && !this.shopOpen) prompt = `[B] SUPPLY TERMINAL   ·   [ENTER] START WAVE NOW`;
     else if (h.mag === 0 && h.res === 0) prompt = 'OUT OF AMMO — SWITCH WEAPON';
     else if (h.mag <= Math.ceil(h.magMax * 0.2) && !h.reloading && h.res > 0) prompt = '[R] RELOAD';
     else if (P.medCharge >= 1 && P.hp < 50) prompt = '[H] INJECT STIM';
     this._set('interact-prompt', prompt);
-    if (this.shopOpen) { this._set('shop-timer', String(Math.ceil(Wv.prepT))); if (Wv.phase !== 'prep') this.closeShop(); }
+    if (this.shopOpen) { this._set('shop-timer', this.mission ? '—' : String(Math.ceil(Wv.prepT))); if (!this._shopAllowed()) this.closeShop(); }
     // fps / stats
     const fpsEl = $('fps');
     fpsEl.style.display = settings.showFps || this.showStats ? '' : 'none';
@@ -853,16 +981,21 @@ export class Game {
 
   _endScreen(win) {
     if (this.state !== 'dead' && this.state !== 'playing') return;
-    this._recordRun(win); clearRun();
+    if (!this.mission) { this._recordRun(win); clearRun(); }
     this.state = win ? 'won' : 'over';
+    const camp = !!this.mission;
+    $('btn-retry').classList.toggle('hidden', camp);
+    $('btn-checkpoint').classList.toggle('hidden', !camp || win || !campaign.checkpoint);
+    $('btn-next').classList.toggle('hidden', !camp || !win);
     const S = this.stats;
     $('go-title').textContent = win ? 'FACILITY SECURED' : 'YOU DIED';
     $('go-title').classList.toggle('win', win);
-    $('go-sub').textContent = win ? 'SUBJECT ZERO TERMINATED' : `OVERRUN ON WAVE ${this.waves.wave}`;
+    $('go-sub').textContent = camp ? (win ? `CHAPTER ${this.chapter.num} — ${this.chapter.title}` : (this.mission.step?.obj || '')) : win ? 'SUBJECT ZERO TERMINATED' : `OVERRUN ON WAVE ${this.waves.wave}`;
+    if (camp && win) $('go-title').textContent = 'CHAPTER COMPLETE';
     const acc = S.shots ? Math.round(S.hits / S.shots * 100) : 0;
     const t = Math.floor(S.time);
     const rows = [
-      ['Waves survived', win ? this.waves.wave : Math.max(0, this.waves.wave - 1)], ['Score', S.score], ['Kills', S.kills], ['Headshots', S.heads],
+      ...(camp ? [] : [['Waves survived', win ? this.waves.wave : Math.max(0, this.waves.wave - 1)]]), ['Score', S.score], ['Kills', S.kills], ['Headshots', S.heads],
       ['Accuracy', acc + '%'], ['Damage taken', Math.round(S.dmgTaken)], ['Time', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`],
     ];
     $('go-stats').innerHTML = rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('');

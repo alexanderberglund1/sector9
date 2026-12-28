@@ -68,6 +68,10 @@
       <div class="weapon-slots" id="weapon-slots"></div>
     </div>
 
+    <div id="objective" class="hidden"><div class="ob-label">OBJECTIVE</div><div class="ob-row"><span id="ob-text"></span><span id="ob-prog"></span></div></div>
+    <div id="waypoint" class="hidden"><i></i><span id="wp-dist"></span></div>
+    <div id="radio"></div>
+    <div id="hold-bar"><i id="hold-fill"></i></div>
     <div id="interact-prompt"></div>
     <div id="center-msg"><div class="cm-title" id="cm-title"></div><div class="cm-sub" id="cm-sub"></div></div>
     <div id="kill-feed"></div>
@@ -98,7 +102,8 @@
       </div>
       <div id="menu-buttons" class="hidden">
         <button id="btn-continue" class="primary hidden">CONTINUE</button>
-        <button id="btn-play" class="primary">NEW RUN</button>
+        <button id="btn-campaign" class="primary">CAMPAIGN</button>
+        <button id="btn-play" class="primary">SURVIVAL — NEW RUN</button>
         <button id="btn-class" class="class-btn">CLASS: <span id="menu-class">BREACHER</span></button>
         <div class="mode-row">
           <label><input type="radio" name="mode" value="standard" checked /> 10 Waves + Boss</label>
@@ -108,7 +113,7 @@
         <div id="profile-line"></div>
         <div class="controls-help">
           <div><b>WASD</b> move · <b>SHIFT</b> sprint · <b>CTRL/C</b> crouch · <b>SPACE</b> jump · <b>Q/E</b> lean</div>
-          <div><b>LMB</b> fire · <b>RMB</b> aim · <b>R</b> reload · <b>F</b> flashlight · <b>G</b> grenade · <b>V</b> melee · <b>H</b> stim</div>
+          <div><b>LMB</b> fire · <b>RMB</b> aim · <b>R</b> reload · <b>F</b> flashlight / interact · <b>G</b> grenade · <b>V</b> melee · <b>H</b> stim</div>
           <div><b>1-5 / Wheel</b> weapons · <b>B</b> supply terminal (between waves) · <b>ESC</b> pause</div>
         </div>
       </div>
@@ -121,6 +126,20 @@
       <div id="cls-list"></div>
       <div id="cls-detail"></div>
       <button id="btn-cls-back" class="primary">CONFIRM</button>
+    </div>
+  </div>
+
+  <div id="campaign" class="panel hidden">
+    <div class="panel-inner wide">
+      <div class="panel-head"><h2>CAMPAIGN — CONTAINMENT BREACH</h2><div class="cls-note">Your class, XP and talents carry over. Checkpoints save automatically.</div></div>
+      <div id="ch-list"></div>
+      <div id="ch-detail"></div>
+      <div class="ch-diff" id="ch-diff"></div>
+      <div class="ch-buttons">
+        <button id="btn-ch-resume" class="primary">CONTINUE FROM CHECKPOINT</button>
+        <button id="btn-ch-start" class="primary">START CHAPTER</button>
+        <button id="btn-ch-back">BACK</button>
+      </div>
     </div>
   </div>
 
@@ -171,6 +190,8 @@
       <h2 id="go-title">YOU DIED</h2>
       <div id="go-sub"></div>
       <div id="go-stats"></div>
+      <button id="btn-next" class="primary hidden">NEXT CHAPTER</button>
+      <button id="btn-checkpoint" class="primary hidden">RETRY FROM CHECKPOINT</button>
       <button id="btn-retry" class="primary">TRY AGAIN</button>
       <button id="btn-menu">MAIN MENU</button>
     </div>

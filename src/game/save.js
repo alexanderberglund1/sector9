@@ -8,6 +8,7 @@ import { settings, saveSettings } from '../core/settings.js';
 const K_PROFILE = 'sector9.profile.v1';
 const K_RUN = 'sector9.run.v1';
 const K_CLASSES = 'sector9.classes.v1';
+const K_CAMPAIGN = 'sector9.campaign.v1';
 export const SAVE_VERSION = 1;
 
 const read = (k) => { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : null; } catch { return null; } };
@@ -37,10 +38,20 @@ export const loadRun = () => { const r = read(K_RUN); return r && r.v === SAVE_V
 export const saveRun = (snap) => write(K_RUN, { ...snap, v: SAVE_VERSION, savedAt: Date.now() });
 export const clearRun = () => remove(K_RUN);
 
+// ------------------------------------------------------------------ campaign
+// { done: {chapterId: {time, kills, diff}}, difficulty, checkpoint: {chapter, step, diff, snap, savedAt} | null }
+export const campaign = { done: {}, difficulty: 'standard', checkpoint: null };
+export function loadCampaign() {
+  const c = read(K_CAMPAIGN);
+  campaign.done = c?.done || {}; campaign.difficulty = c?.difficulty || 'standard'; campaign.checkpoint = c?.checkpoint || null;
+  return campaign;
+}
+export const saveCampaign = () => write(K_CAMPAIGN, campaign);
+
 // ------------------------------------------------------------------ portable save code
 export function exportCode() {
   saveClasses();
-  const data = { v: SAVE_VERSION, profile, classes: classProgress, run: loadRun(), settings: { ...settings } };
+  const data = { v: SAVE_VERSION, profile, classes: classProgress, run: loadRun(), campaign, settings: { ...settings } };
   const json = JSON.stringify(data);
   return 'S9-' + btoa(unescape(encodeURIComponent(json)));
 }
@@ -57,7 +68,8 @@ export function importCode(code) {
   write(K_PROFILE, data.profile);
   write(K_CLASSES, data.classes);
   if (data.run) write(K_RUN, data.run); else remove(K_RUN);
+  if (data.campaign) write(K_CAMPAIGN, data.campaign);
   if (data.settings) { Object.assign(settings, data.settings); saveSettings(); }
-  loadProfile(); loadClasses();
+  loadProfile(); loadClasses(); loadCampaign();
   return null;
 }

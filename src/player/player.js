@@ -2,7 +2,6 @@
 // stamina, collision vs. level + props, step-up, head bob, landing dip,
 // camera shake / roll, health + armor with directional damage feedback.
 import * as THREE from 'three';
-import { PLAYER_START } from '../world/level.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const LEAN_DIST = 0.42;   // metres the head shifts at full lean
@@ -18,7 +17,7 @@ export class Player {
   }
 
   reset() {
-    this.pos.copy(PLAYER_START); this.vel.set(0, 0, 0);
+    this.pos.fromArray(this.level.map.playerStart); this.vel.set(0, 0, 0);
     this.yaw = -Math.PI / 2; this.pitch = 0;
     this.hp = 100; this.maxHp = 100; this.armor = 25; this.dead = false;
     this.stamina = 1; this.crouch = 0; this.crouching = false; this.onGround = true; this.sprinting = false;

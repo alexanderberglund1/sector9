@@ -292,6 +292,18 @@ export class Audio {
     B.headshot = v(3, () => { const d = impact('flesh'); const c = click({ f: 2200, decay: 0.005, low: 1.2, dur: 0.06, vol: 0.9 }); for (let i = 0; i < c.length; i++) d[i] += c[i] * 1.2; return normalize(d, 0.9); });
     B.killconfirm = [click({ f: 900, decay: 0.03, low: 1.5, dur: 0.15, vol: 0.6 })];
     B.levelup = [loopNoise(1.6, (t) => [523, 659, 784].reduce((a, f, i) => a + Math.sin(2 * Math.PI * f * t) * Math.exp(-Math.max(0, t - i * 0.12) * 3) * (t > i * 0.12 ? 1 : 0), 0) * 0.4)];
+    // radio key-up: squelch tone, then band-passed static that fades out
+    B.radio = v(2, () => {
+      const d = mk(0.42); let y1 = 0, y2 = 0;
+      for (let i = 0; i < d.length; i++) {
+        const t = i / SR, n = Math.random() * 2 - 1;
+        y1 += (n - y1) * 0.35; y2 += (y1 - y2) * 0.35;          // crude band-pass
+        const stat = (y1 - y2) * (t < 0.05 ? 0 : Math.exp(-(t - 0.05) * 7)) * 3;
+        const tone = t < 0.06 ? Math.sin(2 * Math.PI * 1850 * t) * 0.5 * (1 - t / 0.06) : 0;
+        d[i] = stat + tone;
+      }
+      return fadeEdges(normalize(d, 0.7), 0.002, 0.05);
+    });
     B.dry = v(2, () => click({ f: 2600, decay: 0.004, vol: 0.5 }));
     B.magOut = v(2, () => click({ f: 1800, decay: 0.01, low: 1, second: 0.05, dur: 0.12 }));
     B.magIn = v(2, () => click({ f: 1400, decay: 0.012, low: 1.2, second: 0.04, dur: 0.14, vol: 0.8 }));

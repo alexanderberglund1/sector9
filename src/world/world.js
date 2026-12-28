@@ -7,10 +7,10 @@ import { GIVolume } from '../render/gi.js';
 import { Level } from './level.js';
 import { PropKit } from './props.js';
 import { Lights } from './lights.js';
-import { dressLevel } from './layout.js';
 
 export class World {
-  constructor(pipeline, q) {
+  constructor(pipeline, q, map) {
+    this.map = map;
     this.pipeline = pipeline;
     this.q = q;
     this.scene = new THREE.Scene();
@@ -28,11 +28,11 @@ export class World {
     this.mats = this.matLib.build();
     this.mats.signMaker = (t, o) => this.matLib.sign(t, o);
     await step(0.12, 'Constructing facility');
-    this.level = new Level();
+    this.level = new Level(this.map);
     const gb = this.level.buildGeometry(this.mats, this.staticGroup);
     this.kit = new PropKit(this.level, gb, this.mats, this.scene);
     this.lights = new Lights(this.scene, this.level, this.mats, this.q);
-    dressLevel(this.kit, this.lights, this.scene);
+    this.map.dress(this.kit, this.lights, this.scene);
     this.level.finalizeNav();
     this.meshes = gb.build(this.staticGroup);
     this.floorMeshes = this.meshes.filter((m) => m.material.userData.patch?.planar);
