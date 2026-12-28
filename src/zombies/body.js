@@ -35,7 +35,10 @@ function roundCone(a, b, ra, rb, bone, op = 'add', k = 0.035) { return { t: 'rc'
 function ellip(c, r, bone, op = 'add', k = 0.035) { return { t: 'el', c: v3(c), r: v3(r), bone, op, k }; }
 function sphere(c, r, bone, op = 'add', k = 0.02) { return { t: 'el', c: v3(c), r: v3([r, r, r]), bone, op, k }; }
 
+function halfSpace(h, op = 'sub', k = 0.01) { return { t: 'hs', h, bone: 'hips', op, k }; } // inside: y < h
+
 function sdPrim(p, s) {
+  if (s.t === 'hs') return p.y - s.h;
   if (s.t === 'rc') {
     // round cone (capsule with varying radius) — iq
     const bax = s.b.x - s.a.x, bay = s.b.y - s.a.y, baz = s.b.z - s.a.z;
@@ -69,11 +72,11 @@ function vnoise(x, y, z) {
 // ------------------------------------------------------------------ variants
 export const VARIANTS = {
   walker:   { height: 1.0, girth: 1.0, arm: 1.0, leg: 1.0, gaunt: 0.3, belly: 0.0, mouth: 0.6, legsMissing: false, hair: 0.2, growths: 0, female: 0, seed: 11 },
-  runner:   { height: 1.03, girth: 0.82, arm: 1.06, leg: 1.04, gaunt: 1.0, belly: -0.3, mouth: 0.9, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 23 },
+  runner:   { height: 1.03, girth: 0.82, arm: 1.06, leg: 1.04, gaunt: 1.0, belly: -0.3, mouth: 0.9, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 23, barefoot: 1 },
   brute:    { height: 1.0, girth: 1.45, arm: 1.12, leg: 0.95, gaunt: 0.0, belly: 0.9, mouth: 0.5, legsMissing: false, hair: 0.0, growths: 3, female: 0, seed: 37 },
   crawler:  { height: 1.0, girth: 0.9, arm: 1.04, leg: 1.0, gaunt: 0.8, belly: 0.0, mouth: 1.0, legsMissing: true, hair: 0.4, growths: 0, female: 0, seed: 41 },
   screamer: { height: 1.02, girth: 0.78, arm: 1.08, leg: 1.02, gaunt: 0.9, belly: -0.2, mouth: 1.6, legsMissing: false, hair: 1.0, growths: 0, female: 1, seed: 53 },
-  boss:     { height: 1.0, girth: 1.7, arm: 1.3, leg: 0.95, gaunt: 0.0, belly: 0.6, mouth: 1.2, legsMissing: false, hair: 0.0, growths: 9, female: 0, seed: 67 },
+  boss:     { height: 1.0, girth: 1.7, arm: 1.3, leg: 0.95, gaunt: 0.0, belly: 0.6, mouth: 1.2, legsMissing: false, hair: 0.0, growths: 9, female: 0, seed: 67, barefoot: 1 },
 };
 
 /** A-pose arm rig: arms angled out so they never fuse with the torso */
@@ -139,6 +142,13 @@ function buildPrims(V) {
     P.push(sphere([s * 0.032, 1.692, 0.1], 0.021, 'head', 'sub', 0.012)); // eye sockets
     P.push(sphere([s * 0.045, 1.645, 0.09], 0.02, 'head', 'sub', 0.025)); // sunken cheeks
   }
+  // lips and nostrils come after the sockets are carved (eyelids are explicit geometry)
+  for (const s of [1, -1]) {
+    P.push(sphere([s * 0.0075, 1.6555, 0.113], 0.0042, 'head', 'sub', 0.003)); // nostrils
+  }
+  P.push(roundCone([-0.021, 1.6345 - 0.002 * mo, 0.1015], [0.021, 1.6345 - 0.002 * mo, 0.1015], 0.0055, 0.0055, 'head', 'post', 0.008)); // upper lip
+  P.push(sphere([0, 1.636 - 0.002 * mo, 0.106], 0.006, 'head', 'post', 0.006)); // philtrum / cupid's bow
+  P.push(roundCone([-0.019, 1.6035 - 0.022 * mo, 0.097], [0.019, 1.6035 - 0.022 * mo, 0.097], 0.0062, 0.0062, 'jaw', 'post', 0.008)); // lower lip
   // mouth cavity (open)
   P.push(ellip([0, 1.622 - 0.008 * mo, 0.1], [0.026 + 0.004 * mo, 0.008 + 0.012 * mo, 0.04], 'jaw', 'sub', 0.008));
   if (V.mouth > 1.3) P.push(ellip([0, 1.6, 0.09], [0.034, 0.03, 0.05], 'jaw', 'sub', 0.01)); // screamer: unhinged jaw
@@ -155,7 +165,10 @@ function buildPrims(V) {
     P.push(roundCone(fm0, fm1, 0.037 * g, 0.03 * g, 'farm' + L, 'add', 0.03)); // forearm muscle
     // palm (fingers are explicit geometry)
     P.push(roundCone(ar.wr, ar.hand, 0.022, 0.024, 'hand' + L, 'add', 0.02));
-    P.push(roundCone([ar.hand[0], ar.hand[1], -0.025], [ar.hand[0], ar.hand[1], 0.03], 0.015, 0.015, 'hand' + L, 'add', 0.025));
+    // flat palm: wide front-to-back, thin across, reaching the knuckles
+    const kn = [ar.hand[0] + ar.dir[0] * 0.022, ar.hand[1] + ar.dir[1] * 0.022, 0];
+    P.push(roundCone([kn[0], kn[1], -0.022], [kn[0], kn[1], 0.026], 0.013, 0.013, 'hand' + L, 'add', 0.02)); // knuckle line
+    P.push(roundCone([ar.wr[0] * 0.7 + kn[0] * 0.3, ar.wr[1] * 0.7 + kn[1] * 0.3, -0.016], [ar.wr[0] * 0.7 + kn[0] * 0.3, ar.wr[1] * 0.7 + kn[1] * 0.3, 0.022], 0.017, 0.017, 'hand' + L, 'add', 0.025));
   }
   // legs
   const Lg = V.leg;
@@ -167,13 +180,28 @@ function buildPrims(V) {
     if (!V.legsMissing) {
       P.push(roundCone(knee, ank, 0.05 * Math.sqrt(g), 0.032, 'shin' + L, 'add', 0.03));
       P.push(ellip([s * 0.115, 0.36, -0.03], [0.045 * Math.sqrt(g), 0.1, 0.05 * Math.sqrt(g)], 'shin' + L, 'add', 0.04)); // calf
-      P.push(roundCone([s * 0.115, 0.06, -0.03], [s * 0.12, 0.035, 0.13], 0.04, 0.032, 'foot' + L, 'add', 0.03)); // foot
-      P.push(sphere([s * 0.115, 0.05, -0.035], 0.04, 'foot' + L, 'add', 0.02));
+      const ft = 'foot' + L;
+      P.push(roundCone([s * 0.115, 0.1, -0.02], [s * 0.115, 0.14, -0.015], 0.036, 0.04, ft, 'add', 0.03)); // ankle
+      P.push(sphere([s * 0.116, 0.045, -0.04], 0.042, ft, 'add', 0.03)); // heel
+      if (V.barefoot) {
+        P.push(ellip([s * 0.118, 0.042, 0.035], [0.04, 0.036, 0.085], ft, 'add', 0.03)); // arch / instep
+        P.push(ellip([s * 0.122, 0.022, 0.105], [0.043, 0.02, 0.035], ft, 'add', 0.02)); // ball of the foot
+        for (let t = 0; t < 5; t++) { // toes, big toe on the inside
+          const tx = s * (0.103 + t * 0.0085) + (t === 0 ? -s * 0.004 : 0), tl = t === 0 ? 0.03 : 0.024 - t * 0.0025;
+          P.push(roundCone([tx, 0.017, 0.125], [tx, 0.012, 0.125 + tl], t === 0 ? 0.011 : 0.0075 - t * 0.0006, t === 0 ? 0.01 : 0.0065 - t * 0.0006, ft, 'add', 0.006));
+        }
+      } else {
+        // shoe: rounded toe box, instep, and a welt that the flat sole cuts below
+        P.push(ellip([s * 0.118, 0.05, 0.035], [0.047, 0.048, 0.095], ft, 'add', 0.03));
+        P.push(ellip([s * 0.121, 0.034, 0.112], [0.047, 0.034, 0.055], ft, 'add', 0.025));
+        P.push(roundCone([s * 0.116, 0.016, -0.055], [s * 0.121, 0.016, 0.15], 0.022, 0.026, ft, 'add', 0.02)); // welt
+      }
     } else {
       // ragged stump just below the knee
       P.push(roundCone(knee, [s * 0.112, 0.38, 0.0], 0.052, 0.045, 'shin' + L, 'add', 0.03));
     }
   }
+  if (!V.legsMissing) P.push(halfSpace(0.0035, 'sub', 0.006)); // flat soles
   // gaunt ribs: subtract grooves between ribs on the flanks
   if (V.gaunt > 0.5) {
     for (let i = 0; i < 6; i++) {
@@ -189,23 +217,35 @@ function buildPrims(V) {
   return P;
 }
 
+/** lower bound on a primitive's distance (0 when unknown) */
+const lb = (q, s) => { if (!s.bc) return -1e9; const x = q.x - s.bc.x, y = q.y - s.bc.y, z = q.z - s.bc.z; return Math.sqrt(x * x + y * y + z * z) - s.br; };
+function bound(s) {
+  if (s.t === 'rc') { s.bc = s.a.clone().add(s.b).multiplyScalar(0.5); s.br = s.a.distanceTo(s.b) / 2 + Math.max(s.ra, s.rb); }
+  else if (s.t === 'el') { s.bc = s.c.clone(); s.br = Math.max(s.r.x, s.r.y, s.r.z); }
+}
+
 function makeSDF(V) {
   const prims = buildPrims(V);
-  const adds = prims.filter((p) => p.op === 'add'), subs = prims.filter((p) => p.op === 'sub');
+  prims.forEach(bound);
+  const adds = prims.filter((p) => p.op === 'add'), subs = prims.filter((p) => p.op === 'sub' && p.t !== 'hs'), cuts = prims.filter((p) => p.t === 'hs'), post = prims.filter((p) => p.op === 'post');
   const H = V.height;
   const seedOff = V.seed * 7.31;
   const fn = (p) => {
     // un-scale into canonical space
     const q = { x: p.x, y: p.y / H, z: p.z };
     let d = 1e9;
-    for (const s of adds) d = smin(d, sdPrim(q, s), s.k);
-    for (const s of subs) d = smax(d, -sdPrim(q, s), s.k);
+    // bounding-sphere culling: a primitive further than d + k cannot change a smooth union,
+    // and one further than k - d cannot change a smooth subtraction
+    for (const s of adds) { if (lb(q, s) > d + s.k) continue; d = smin(d, sdPrim(q, s), s.k); }
+    for (const s of subs) { if (lb(q, s) > s.k - d) continue; d = smax(d, -sdPrim(q, s), s.k); }
+    for (const s of post) { if (lb(q, s) > d + s.k) continue; d = smin(d, sdPrim(q, s), s.k); }
     // skin surface detail: wrinkles / decay bumps
     const n = vnoise(q.x * 38 + seedOff, q.y * 38, q.z * 38) - 0.5;
-    d += n * 0.004 + (vnoise(q.x * 9 + seedOff, q.y * 9 + 3, q.z * 9) - 0.5) * 0.008;
+    d += n * 0.0022 + (vnoise(q.x * 9 + seedOff, q.y * 9 + 3, q.z * 9) - 0.5) * 0.006;
+    for (const s of cuts) d = smax(d, -sdPrim(q, s), s.k);
     return d;
   };
-  return { fn, prims, adds };
+  return { fn, prims, adds: adds.concat(post) };
 }
 
 // ------------------------------------------------------------------ surface nets
@@ -315,22 +355,139 @@ function addPart(geo, part, boneName, out) {
   for (const i of ix) out.idx.push(base + i);
 }
 
+/** strand clumps grown from the scalp, draped by gravity and kept out of the body SDF */
+function hair(V, out, lod, fn) {
+  if (V.hair < 0.35 || lod > 1) return; // thin hair is painted stubble only
+  const H = V.height, long = V.hair > 0.6;
+  let sd = V.seed * 977 + 13; const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+  const n = Math.round((long ? 150 : 70) * V.hair * (lod === 0 ? 1 : 0.45));
+  const q = { x: 0, y: 0, z: 0 };
+  const F = (x, y, z) => { q.x = x; q.y = y; q.z = z; return fn(q); };
+  const radial = lod === 0 ? 5 : 3;
+  for (let c = 0; c < n; c++) {
+    // root on the scalp: crown, sides and back, never the face; patchy when short
+    const th = rnd() * Math.PI * 2, ph = Math.acos(1 - rnd() * 1.15);
+    let dx = Math.sin(ph) * Math.sin(th), dy = Math.cos(ph), dz = Math.sin(ph) * Math.cos(th);
+    if (dz > 0.35 && dy < 0.8) { dz = -dz * 0.5; const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l; }
+    if (!long && vnoise(dx * 3 + 7, dy * 3, dz * 3) < 0.45) continue; // bald patches
+    const cen = [0, 1.705 * H, 0.005], rr = [0.083, 0.102 * H, 0.1];
+    let p = [cen[0] + dx * rr[0], cen[1] + dy * rr[1], cen[2] + dz * rr[2]];
+    // pull the root onto the surface
+    for (let i = 0; i < 6; i++) { const d = F(p[0], p[1], p[2]); p = [p[0] - dx * d, p[1] - dy * d, p[2] - dz * d]; }
+    const len = long ? 0.16 + rnd() * 0.2 : 0.025 + rnd() * 0.04, segs = long ? 9 : 3, sl = len / segs;
+    const r0 = (long ? 0.0052 : 0.0045) * (0.6 + rnd() * 0.7), flat = 0.3 + rnd() * 0.25;
+    const pts = [p.slice()];
+    // long hair leaves the scalp at an angle; short matted hair lies flat toward the back
+    let dir = long ? [dx * 0.8, dy * 0.8 - 0.2, dz * 0.8] : [dx * 0.25, dy * 0.25 - 0.45, dz * 0.25 - 0.5];
+    for (let i = 1; i <= segs; i++) {
+      // stiff near the root, then gravity takes over; wet clumps curl a little
+      const gk = Math.min(1, i / (long ? 3 : 6));
+      dir = [dir[0] * (1 - gk * 0.5) + (rnd() - 0.5) * 0.25, dir[1] * (1 - gk * 0.5) - gk * 0.9, dir[2] * (1 - gk * 0.5) + (rnd() - 0.5) * 0.25 - gk * 0.08];
+      const dl = Math.hypot(...dir); dir = dir.map((v) => v / dl);
+      let np = [pts[i - 1][0] + dir[0] * sl, pts[i - 1][1] + dir[1] * sl, pts[i - 1][2] + dir[2] * sl];
+      // stay just outside the skin
+      const rad = r0 * (1 - i / segs * 0.8) + 0.003;
+      for (let k = 0; k < 4; k++) {
+        const d = F(np[0], np[1], np[2]);
+        if (d >= rad) break;
+        const e = 0.004, gx = F(np[0] + e, np[1], np[2]) - d, gy = F(np[0], np[1] + e, np[2]) - d, gz = F(np[0], np[1], np[2] + e) - d, gl = Math.hypot(gx, gy, gz) || 1;
+        np = [np[0] + gx / gl * (rad - d), np[1] + gy / gl * (rad - d), np[2] + gz / gl * (rad - d)];
+      }
+      // keep the segment length after the push
+      const v = [np[0] - pts[i - 1][0], np[1] - pts[i - 1][1], np[2] - pts[i - 1][2]], vl = Math.hypot(...v) || 1;
+      np = [pts[i - 1][0] + v[0] / vl * sl, pts[i - 1][1] + v[1] / vl * sl, pts[i - 1][2] + v[2] / vl * sl];
+      dir = v.map((x) => x / vl);
+      pts.push(np);
+    }
+    // tapered, flattened tube along the chain
+    const pos = [], nrm = [], idx = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+      const T = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+      // flatten against the head: the wide side faces outward
+      const out0 = new THREE.Vector3(pts[i][0] - cen[0], pts[i][1] - cen[1] - 0.05, pts[i][2] - cen[2]).normalize();
+      const B = new THREE.Vector3().crossVectors(T, out0).normalize(), N = new THREE.Vector3().crossVectors(B, T);
+      const rad = r0 * Math.pow(1 - i / (pts.length - 1) * 0.85, 0.8);
+      for (let j = 0; j < radial; j++) {
+        const an = j / radial * Math.PI * 2, cx = Math.cos(an), cy = Math.sin(an);
+        const o = new THREE.Vector3().addScaledVector(B, cx * rad).addScaledVector(N, cy * rad * flat);
+        pos.push(pts[i][0] + o.x, pts[i][1] + o.y, pts[i][2] + o.z);
+        const nn = new THREE.Vector3().addScaledVector(B, cx * flat).addScaledVector(N, cy).normalize();
+        nrm.push(nn.x, nn.y, nn.z);
+      }
+    }
+    for (let i = 0; i < pts.length - 1; i++) for (let j = 0; j < radial; j++) {
+      const a = i * radial + j, b = i * radial + (j + 1) % radial, c2 = a + radial, d = b + radial;
+      idx.push(a, c2, b, b, c2, d);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    g.setIndex(idx);
+    addPart(g, 4, 'head', out);
+  }
+}
+
+/** per-vertex ambient occlusion from the body SDF: armpits, groin, mouth, eye sockets, between fingers */
+function bakeAO(out, fn) {
+  const n = out.pos.length / 3, ao = new Float32Array(n), q = { x: 0, y: 0, z: 0 };
+  const steps = [0.012, 0.03, 0.06, 0.1];
+  for (let v = 0; v < n; v++) {
+    const x = out.pos[v * 3], y = out.pos[v * 3 + 1], z = out.pos[v * 3 + 2];
+    const nx = out.nrm[v * 3], ny = out.nrm[v * 3 + 1], nz = out.nrm[v * 3 + 2];
+    // detail parts sit on the surface, so start from where the body field says they are
+    q.x = x; q.y = y; q.z = z; const d0 = Math.max(0, fn(q));
+    let occ = 0, wsum = 0;
+    for (let i = 0; i < steps.length; i++) {
+      const t = steps[i];
+      q.x = x + nx * t; q.y = y + ny * t; q.z = z + nz * t;
+      const d = fn(q), w = 1 / (1 + i);
+      occ += Math.max(0, (t + d0 - d) / t) * w; wsum += w;
+    }
+    ao[v] = Math.max(0.12, 1 - occ / wsum * 1.1);
+  }
+  return ao;
+}
+
 function details(V, out, lod) {
   const H = V.height, g = V.girth;
   const seg = lod === 0 ? 6 : 4;
-  // fingers: clawed, slightly curled, aligned with the A-pose hand
+  // fingers: three jointed, tapered segments curling toward the palm (which faces the thigh in
+  // the A-pose), knuckles at the joints, the thumb set forward; the tips are their own part
+  let fs = V.seed * 53 + 3; const fr = () => ((fs = (fs * 16807) % 2147483647) / 2147483647);
+  const seg3 = (a0, dir, inw, len, r0, curl, side, tipPart) => {
+    let p = a0.clone(), d = dir.clone();
+    const ax = new THREE.Vector3().crossVectors(d, inw).normalize(); // curl axis
+    const L = [0.44, 0.31, 0.25], R = [r0, r0 * 0.88, r0 * 0.76];
+    for (let k = 0; k < 3; k++) {
+      d.applyAxisAngle(ax, -curl[k]);
+      const l = len * L[k];
+      const g = new THREE.CapsuleGeometry(R[k], l, 3, seg);
+      // capsule along +y -> along d
+      g.translate(0, l / 2, 0);
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d));
+      g.translate(p.x, p.y, p.z);
+      addPart(g, k === 2 ? tipPart : 3, side, out);
+      p.addScaledVector(d, l);
+    }
+  };
   for (const s of [1, -1]) {
-    const ar = armRig(V, s);
-    const hx = ar.hand[0] + ar.dir[0] * 0.02, hy = (ar.hand[1] + ar.dir[1] * 0.02) * H;
-    const fingers = [[0.028, 0.075], [0.01, 0.085], [-0.008, 0.08], [-0.025, 0.065]];
+    const ar = armRig(V, s), side = s > 0 ? 'handL' : 'handR';
+    const sg = Math.sqrt(g);
+    const dir = new THREE.Vector3(ar.dir[0], ar.dir[1], 0).normalize();
+    const inw = new THREE.Vector3(-s * Math.cos(ar.a), -Math.sin(ar.a), 0).normalize();
+    const base = new THREE.Vector3(ar.hand[0] + ar.dir[0] * 0.028, (ar.hand[1] + ar.dir[1] * 0.028) * H, 0);
+    const fingers = [[0.024, 0.07], [0.008, 0.08], [-0.008, 0.076], [-0.023, 0.062]];
     fingers.forEach(([fz, len], i) => {
-      const gf = new THREE.CapsuleGeometry(0.0085 * Math.sqrt(g), len, 3, seg);
-      gf.translate(0, -len / 2, 0); gf.rotateX(-0.45 - i * 0.05); gf.rotateZ(s * ar.a); gf.translate(hx, hy, fz);
-      addPart(gf, 3, s > 0 ? 'handL' : 'handR', out);
+      const spread = dir.clone().addScaledVector(new THREE.Vector3(0, 0, 1), fz * 1.6).normalize();
+      const a0 = base.clone().addScaledVector(dir, -0.004 * Math.abs(i - 1.5)); a0.z = fz;
+      const c = 0.32 + i * 0.07 + fr() * 0.25;
+      seg3(a0, spread, inw, len, 0.0094 * sg, [c * 0.7, c, c * 0.8], side, 5);
     });
-    const th = new THREE.CapsuleGeometry(0.01 * Math.sqrt(g), 0.05, 3, seg);
-    th.translate(0, -0.025, 0); th.rotateZ(s * 0.5); th.rotateX(-0.9); th.rotateZ(s * ar.a); th.translate(hx - s * 0.01, hy + 0.03, 0.04);
-    addPart(th, 3, s > 0 ? 'handL' : 'handR', out);
+    // thumb: from the heel of the hand, forward and across the palm
+    const tb = base.clone().addScaledVector(dir, -0.035).addScaledVector(inw, 0.012); tb.z = 0.03;
+    const td = dir.clone().multiplyScalar(0.55).add(new THREE.Vector3(0, 0, 0.75)).addScaledVector(inw, 0.35).normalize();
+    seg3(tb, td, inw, 0.062, 0.0108 * sg, [0.1, 0.35, 0.3], side, 5);
   }
   if (lod > 1) return;
   // eyes
@@ -339,21 +496,49 @@ function details(V, out, lod) {
     e.translate(s * 0.032, 1.692 * H, 0.094);
     addPart(e, 1, 'head', out);
   }
-  // teeth (upper on head, lower on jaw)
+  // eyelids: thin skin caps over the eyeballs (too fine for the voxel grid), drooping over
+  // the pupil, with a rounded margin; the lower lid sags
+  const er = 0.0135, lseg = lod === 0 ? 18 : 10;
+  for (const s of [1, -1]) {
+    const c = [s * 0.032, 1.692 * H, 0.094];
+    const lid = (thLen, tilt, R, up) => {
+      const g = new THREE.SphereGeometry(R, lseg, 6, 0, Math.PI * 2, 0, thLen);
+      const rim = new THREE.TorusGeometry(R * Math.sin(thLen), 0.0016, 5, lseg);
+      rim.rotateX(Math.PI / 2); rim.translate(0, R * Math.cos(thLen), 0);
+      for (const p of [g, rim]) {
+        if (!up) p.rotateX(Math.PI);
+        p.rotateX(tilt); p.rotateY(s * 0.15); p.translate(c[0], c[1], c[2]);
+        addPart(p, 0, 'head', out);
+      }
+    };
+    lid(1.3, -0.19, er * 1.09, true);  // upper: edge just above the pupil at the front
+    lid(1.05, 0.2, er * 1.07, false);  // lower: sagging below the iris
+  }
+  // teeth (upper on head, lower on jaw): rounded crowns of uneven size and tilt, some missing,
+  // canines longer
   const mo = V.mouth;
+  let ts = V.seed * 31 + 7; const tr = () => ((ts = (ts * 16807) % 2147483647) / 2147483647);
+  const tooth = (w, h, d) => { const g = new THREE.CapsuleGeometry(w * 0.5, Math.max(0.0005, h - w), 2, lod === 0 ? 6 : 4); g.scale(1, 1, d / w); return g; };
   for (let i = 0; i < 10; i++) {
     const a = (i / 9 - 0.5) * 2.2;
     const tx = Math.sin(a) * 0.026, tz = 0.1 + Math.cos(a) * 0.012 - 0.012;
-    const up = new THREE.BoxGeometry(0.006, 0.012 + (i % 3) * 0.002, 0.004); up.rotateY(-a);
-    up.translate(tx, (1.627 - 0.002 * mo) * H, tz); addPart(up, 2, 'head', out);
-    if (i % 4 !== 1) {
-      const lo = new THREE.BoxGeometry(0.0055, 0.01, 0.004); lo.rotateY(-a);
+    const canine = i === 2 || i === 7, front = i >= 3 && i <= 6;
+    if (tr() > 0.12) {
+      const h = (front ? 0.012 : canine ? 0.014 : 0.009) * (0.85 + tr() * 0.3);
+      const up = tooth(front ? 0.0068 : 0.0058, h, 0.0045);
+      up.rotateZ((tr() - 0.5) * 0.35); up.rotateX((tr() - 0.5) * 0.3); up.rotateY(-a);
+      up.translate(tx, (1.627 - 0.002 * mo + 0.002 - (h - 0.012) * 0.5) * H, tz); addPart(up, 2, 'head', out);
+    }
+    if (i % 4 !== 1 && tr() > 0.1) {
+      const h = (canine ? 0.011 : 0.0085) * (0.85 + tr() * 0.3);
+      const lo = tooth(0.0054, h, 0.0042);
+      lo.rotateZ((tr() - 0.5) * 0.4); lo.rotateX((tr() - 0.5) * 0.3); lo.rotateY(-a);
       lo.translate(tx * 0.95, (1.612 - 0.017 * mo) * H, tz - 0.002); addPart(lo, 2, 'jaw', out);
     }
   }
 }
 
-const LOD_H = [0.0125, 0.024, 0.05];
+const LOD_H = [0.0088, 0.0125, 0.024, 0.05], DETAIL = [0, 0, 1, 2];
 
 /** builds { lods: [BufferGeometry x3], height } for a variant */
 export function buildZombieGeometry(name) {
@@ -363,7 +548,7 @@ export function buildZombieGeometry(name) {
   const bmin = new THREE.Vector3(-0.42 * Math.max(1, V.girth), -0.02, -0.3 * Math.max(1, V.girth * 0.9));
   const bmax = new THREE.Vector3(0.42 * Math.max(1, V.girth), 1.86 * H, 0.32 * Math.max(1, V.girth * 0.9));
   const lods = [];
-  for (let l = 0; l < 3; l++) {
+  for (let l = 0; l < LOD_H.length; l++) {
     const { pos, idx } = surfaceNets(sdf.fn, bmin, bmax, LOD_H[l]);
     // normals from SDF gradient
     const nrm = new Float32Array(pos.length);
@@ -378,12 +563,15 @@ export function buildZombieGeometry(name) {
     }
     const { si, sw } = skinWeights(pos, sdf, H);
     const out = { pos: [...pos], nrm: [...nrm], si: [...si], sw: [...sw], idx: [...idx], part: new Array(pos.length / 3).fill(0) };
-    details(V, out, l);
+    details(V, out, DETAIL[l]);
+    hair(V, out, DETAIL[l], sdf.fn);
+    const ao = bakeAO(out, sdf.fn);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(out.pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(out.nrm, 3));
     geo.setAttribute('aRest', new THREE.Float32BufferAttribute(out.pos, 3));
     geo.setAttribute('aPart', new THREE.Float32BufferAttribute(out.part, 1));
+    geo.setAttribute('aAO', new THREE.Float32BufferAttribute(ao, 1));
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(out.si, 4));
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(out.sw, 4));
     geo.setIndex(out.pos.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(out.idx, 1) : new THREE.Uint16BufferAttribute(out.idx, 1));

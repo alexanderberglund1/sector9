@@ -1,7 +1,10 @@
 // Zombie entity: procedural animation + AI.
 import * as THREE from 'three';
+import { SHADOW_PROXY_LAYER } from '../render/lightpatch.js';
+const SHADOW_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 import { createSkeleton, BONE_INDEX, armAngle } from './body.js';
 import { MAX_HITS } from './zmaterial.js';
+import { Ragdoll } from './ragdoll.js';
 
 export const ZTYPES = {
   walker:   { hp: 110, speed: [0.85, 1.35], dmg: 11, reach: 1.15, atkTime: 1.15, scale: [0.94, 1.06], score: 10, cash: 14, gait: 'walk', stride: 1.15, mass: 1, radius: 0.32 },
@@ -34,7 +37,12 @@ export class Zombie {
     this.mesh = new THREE.SkinnedMesh(assets.lods[0], material);
     this.mesh.add(bones[0]);
     this.mesh.bind(this.skeleton);
-    this.mesh.castShadow = true; this.mesh.receiveShadow = true;
+    // shadows come from a low-poly proxy sharing the skeleton, seen only by shadow cameras
+    this.mesh.castShadow = false; this.mesh.receiveShadow = true;
+    this.shadow = new THREE.SkinnedMesh(assets.lods[2], SHADOW_MAT);
+    this.shadow.layers.set(SHADOW_PROXY_LAYER); this.shadow.castShadow = true; this.shadow.frustumCulled = false;
+    this.mesh.add(this.shadow);
+    this.shadow.bind(this.skeleton, this.mesh.bindMatrix);
     this.mesh.frustumCulled = false;
     this.mesh.userData.zombie = this;
     this.lod = 0;
@@ -78,7 +86,7 @@ export class Zombie {
     this.pauseT = 0;
     this.lastProgress = 0; this.stuckT = 0; this.bestDist = Infinity;
     this.deathT = 0; this.corpseT = 0;
-    this.headless = false; this.armless = {};
+    this.headless = false; this.armless = {}; this.rag = null;
     this.hitN = 0;
     this.lastHitDir = new THREE.Vector3(0, 0, 1);
     this.material.userData.local.zHitN.value = 0;
@@ -312,10 +320,20 @@ export class Zombie {
     this.vel.x += dir.x * (opts.explosive ? 5 : 1.2); this.vel.z += dir.z * (opts.explosive ? 5 : 1.2);
     this.atk = -1; this.screaming = 0; this.charging = 0;
     this.material.userData.local.zBlood.value = Math.min(1, this.material.userData.local.zBlood.value + 0.3);
+    // physical death: the body falls from the pose it died in
+    if (!opts.noRagdoll) this.rag = new Ragdoll(this, { dir, zone, explosive: opts.explosive, strength: opts.force ?? 1 });
   }
 
   _updateDeath(dt, ctx) {
     this.deathT += dt;
+    if (this.rag) {
+      const R = this.rag;
+      if (R.presettle) { R.presettle = false; for (let i = 0; i < 700 && !R.asleep; i++) R.step(1 / 90, ctx.level); R.apply(); }
+      else if (R.step(dt, ctx.level)) R.apply();
+      if (this.deathT > 1.6) this.corpseT += dt;
+      this.mesh.position.y = this.pos.y - (this.corpseT > 18 ? (this.corpseT - 18) * 0.12 : 0);
+      return;
+    }
     this.vel.multiplyScalar(Math.max(0, 1 - dt * 4));
     this._integrate(dt, ctx);
     if (this.deathT > 1.6) this.corpseT += dt;
@@ -546,7 +564,7 @@ export class Zombie {
   }
 
   setLOD(camDist, bias) {
-    const l = camDist < 9 * bias ? 0 : camDist < 22 * bias ? 1 : 2;
+    const l = camDist < 4.5 * bias ? 0 : camDist < 10 * bias ? 1 : camDist < 22 * bias ? 2 : 3;
     if (l !== this.lod) { this.lod = l; this.mesh.geometry = this.assets.lods[l]; }
   }
 

@@ -31,7 +31,7 @@ export function dressLevel(kit, lights, scene) {
       kit.cyl(x, y, z, 0.07, 0.12, o.off ? M.lampOff : M.lampWhite, { col: false, cast: false, seg: 10 });
       for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; kit.box(x + Math.cos(a) * 0.1, y - 0.02, z + Math.sin(a) * 0.1, 0.012, 0.2, 0.012, M.darkSteel, { col: false, cast: false }); }
       kit.cyl(x, y + 0.14, z, 0.16, 0.05, M.painted.green, { col: false, seg: 14 });
-      if (ceil - y > 0.3) kit.box(x, y + 0.19, z, 0.015, ceil - y - 0.19, 0.015, M.darkSteel, { col: false });
+      if (!o.noRod && ceil - y > 0.3) kit.box(x, y + 0.19, z, 0.015, ceil - y - 0.19, 0.015, M.darkSteel, { col: false });
     } else if (type === 'emergency') {
       // wall-mounted: dir points away from wall
       const rot = Math.atan2(dir.x, dir.z);
@@ -39,6 +39,20 @@ export function dressLevel(kit, lights, scene) {
       kit.box(x, y - 0.06, z, 0.26, 0.11, 0.06, o.off ? M.lampOff : M.lampRed, { rot, col: false, cast: false });
       lightPos = V(x + dir.x * 0.15, y - 0.1, z + dir.z * 0.15);
       dir = V(dir.x, -0.9, dir.z);
+    } else if (type === 'flood') {
+      // battery emergency unit: a boxy housing on the wall with two adjustable heads aimed at the floor
+      const rot = Math.atan2(dir.x, dir.z);
+      const px = -dir.z, pz = dir.x; // along the wall
+      kit.box(x - dir.x * 0.06, y, z - dir.z * 0.06, 0.34, 0.14, 0.09, M.painted.white, { rot, col: false });
+      kit.box(x - dir.x * 0.012, y - 0.02, z - dir.z * 0.012, 0.05, 0.03, 0.01, M.lampRed, { rot, col: false, cast: false }); // charge LED
+      for (const k of [-1, 1]) {
+        const hx = x + px * k * 0.11 + dir.x * 0.03, hz = z + pz * k * 0.11 + dir.z * 0.03;
+        kit.box(hx, y + 0.1, hz, 0.012, 0.07, 0.012, M.darkSteel, { col: false, cast: false });
+        kit.box(hx + dir.x * 0.02, y + 0.15, hz + dir.z * 0.02, 0.085, 0.065, 0.085, M.painted.white, { rot, col: false });
+        kit.box(hx + dir.x * 0.064, y + 0.14, hz + dir.z * 0.064, 0.06, 0.045, 0.008, o.off ? M.lampOff : M.lampWhite, { rot, col: false, cast: false });
+      }
+      lightPos = V(x + dir.x * 0.2, y + 0.1, z + dir.z * 0.2);
+      dir = V(dir.x, -1.15, dir.z);
     } else if (type === 'beacon') {
       kit.cyl(x, y - 0.12, z, 0.1, 0.08, M.darkSteel, { col: false });
       kit.cyl(x, y - 0.04, z, 0.08, 0.16, M.lampSodium, { col: false, cast: false, seg: 12 });
@@ -129,6 +143,7 @@ export function dressLevel(kit, lights, scene) {
   for (const z of [6.4, 10.8, 15.2, 19.5]) for (const x of [37.5, 44, 50.5]) stL.push([x, z]);
   stL.forEach(([x, z], i) => lamp('fluoro', x, 6.6, z, { rot: Math.PI / 2 * 0, flicker: i === 4 || i === 9 ? 1 : i === 7 ? 2 : 0, off: i === 11 }));
   lamp('emergency', 30.12, 3.1, 19.5, { dir: V(1, 0, 0), pulse: true });
+  lamp('flood', 30.12, 2.6, 4.5, { dir: V(1, 0, 0) });
   lamp('emergency', 42.5, 3.1, 24.88, { dir: V(0, 0, -1) });
 
   // ================================================================ PUMP ROOM (59..70, 1..24, h5, wet)
@@ -152,6 +167,7 @@ export function dressLevel(kit, lights, scene) {
   kit.debris(59.5, 1.5, 70.5, 24.5, 35);
   lamp('cage', 66, 4.5, 3, {}); lamp('cage', 66, 4.5, 9.5, { flicker: 1 }); lamp('cage', 66, 4.5, 16, {}); lamp('cage', 66, 4.5, 22, { flicker: 2 });
   lamp('emergency', 59.12, 3.0, 9, { dir: V(1, 0, 0), pulse: true });
+  lamp('flood', 59.12, 2.55, 22.5, { dir: V(1, 0, 0) }); lamp('flood', 64.5, 2.55, 1.12, { dir: V(0, 0, 1), flicker: 1 });
   sign(65.5, 2.9, 24.88, Math.PI, 'PUMP STATION 4', { pw: 1.8, ph: 0.42, bg: '#8a2017', fg: '#eee', size: 70 });
 
   // ================================================================ SERVICE CORRIDOR (1..70, 26..28, h3.6)
@@ -241,6 +257,9 @@ export function dressLevel(kit, lights, scene) {
   [[5.5, 32.5, 0], [11, 37.5, 1], [5.5, 42, 0], [12.5, 46, 2], [5.5, 52.5, 0], [11.5, 52, 0]].forEach(([x, z, f]) => lamp('cage', x, 5.9, z, { flicker: f }));
   lamp('beacon', 2.2, 4.6, 31.0, { rotating: true });
   lamp('emergency', 16.88, 2.8, 46.5, { dir: V(-1, 0, 0), pulse: true });
+  lamp('flood', 16.88, 2.7, 32.5, { dir: V(-1, 0, 0) }); lamp('flood', 1.12, 2.7, 52.5, { dir: V(1, 0, 0) });
+  // work lights slung under the catwalk: the deck shades the east aisle from the high cages
+  [[33.5, 0], [39, 2], [44.5, 0], [50.5, 1]].forEach(([z, f]) => lamp('cage', 12.5, 3.42, z, { flicker: f, intensity: 26, range: 8, noRod: true }));
 
   // ================================================================ SECURITY OFFICE (18..28, 30..38, h3.2)
   kit.desk(21, 33, 0); kit.desk(25.5, 33, 0); kit.desk(22.5, 36.6, Math.PI);
@@ -320,6 +339,7 @@ export function dressLevel(kit, lights, scene) {
   [[35, 32], [40, 36], [35.5, 41], [48, 35.5], [54, 39.5], [37, 47.5], [45, 50.5], [52, 47], [40, 52.5]].forEach(([x, z], i) =>
     lamp('cold', x, 3.75, z, { flicker: i === 2 || i === 7 ? 1 : i === 5 ? 2 : 0, off: i === 8 }));
   lamp('emergency', 32.12, 2.8, 49.5, { dir: V(1, 0, 0), pulse: true });
+  lamp('flood', 18.12, 2.35, 41.5, { dir: V(1, 0, 0) });
   lamp('emergency', 56.88, 2.8, 42.5, { dir: V(-1, 0, 0) });
   lamp('beacon', 44.5, 3.6, 44.4, { rotating: true });
 
@@ -343,4 +363,5 @@ export function dressLevel(kit, lights, scene) {
   [[61.5, 34], [67.5, 39.5], [61.5, 47], [67.5, 52]].forEach(([x, z], i) => lamp('cold', x, 4.4, z, { flicker: i === 2 ? 1 : 0, rot: Math.PI / 2 }));
   lamp('tank', 64.5, 3.8, 44, { color: 0x58b6ff, intensity: 30, flicker: 1 });
   lamp('emergency', 58.12, 2.9, 38, { dir: V(1, 0, 0), pulse: true });
+  lamp('flood', 58.12, 2.6, 52.5, { dir: V(1, 0, 0) }); lamp('flood', 70.88, 2.6, 32.5, { dir: V(-1, 0, 0), flicker: 1 });
 }

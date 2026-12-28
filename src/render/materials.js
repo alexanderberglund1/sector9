@@ -64,6 +64,12 @@ export function patchMaterial(mat, opts = {}) {
     local.uBand = { value: o.paint.band ?? 1.2 };
   }
   if (o.tint) local.uTint = { value: new THREE.Color(o.tint) };
+  if (o.vm) {
+    local.uBare = { value: new THREE.Color(o.vm.bare ?? 0x8a8c8e) };
+    local.uBareRough = { value: o.vm.rough ?? 0.32 };
+    local.uBareMetal = { value: o.vm.metal ?? 1 };
+    local.uCavity = { value: o.vm.cavity ?? 0.5 };
+  }
   local.uWet = { value: o.wet };
   mat.userData.local = local;
 
@@ -79,12 +85,17 @@ export function patchMaterial(mat, opts = {}) {
     if (o.tint) defs.push('#define USE_TINT');
     if (o.planar) defs.push('#define USE_PLANAR');
     if (o.orm) defs.push('#define USE_ORM');
+    if (o.vm) defs.push('#define VIEWMODEL');
     const header = defs.join('\n') + '\n';
 
     // ---------- vertex ----------
-    shader.vertexShader = header + 'varying vec3 vWPos;\n' + (o.planar ? 'uniform mat4 reflectMatrix; varying vec4 vReflCoord;\n' : '') + shader.vertexShader.replace(
+    shader.vertexShader = header + 'varying vec3 vWPos;\n' + (o.planar ? 'uniform mat4 reflectMatrix; varying vec4 vReflCoord;\n' : '') +
+      (o.vm ? 'attribute vec3 aWear; varying vec3 vWear; varying vec3 vLPos;\n' : '') + shader.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
+      #ifdef VIEWMODEL
+        vWear = aWear; vLPos = position;
+      #endif
       vec4 _wp = vec4(transformed, 1.0);
       #ifdef USE_BATCHING
         _wp = batchingMatrix * _wp;
@@ -104,6 +115,7 @@ export function patchMaterial(mat, opts = {}) {
     fs = header + COMMON_PARS + (o.gi ? GI_PARS : '') +
       (o.paint ? 'uniform vec3 uPaintLower, uPaintUpper, uPaintStripe; uniform float uBand;\n' : '') +
       (o.tint ? 'uniform vec3 uTint;\n' : '') +
+      (o.vm ? 'uniform vec3 uBare; uniform float uBareRough, uBareMetal, uCavity; varying vec3 vWear; varying vec3 vLPos;\n' : '') +
       'uniform float uWet;\n' +
       (o.planar ? 'uniform sampler2D tReflect; uniform float reflectOn; varying vec4 vReflCoord;\n' : '') +
       /* glsl */`
@@ -116,7 +128,7 @@ export function patchMaterial(mat, opts = {}) {
         #endif
         return a;
       }
-      float wetMask = 0.0; float grimeRough = 0.0; float puddle = 0.0;
+      float wetMask = 0.0; float grimeRough = 0.0; float puddle = 0.0; float vmWear = 0.0;
       ` + fs;
 
     // start of main: compute anti-tile blend
@@ -145,7 +157,11 @@ export function patchMaterial(mat, opts = {}) {
         diffuseColor *= vec4(texelColor.rgb, 1.0);
       #endif
       {
-        vec3 wp = vWPos;
+        #ifdef VIEWMODEL
+          vec3 wp = vLPos * 9.0;   // object space: wear and grime stay glued to the moving gun
+        #else
+          vec3 wp = vWPos;
+        #endif
         float macro = texture2D(uNoise, wp.xz * 0.013 + wp.y * 0.007).g;
         float macro2 = texture2D(uNoise, wp.zx * 0.041 + wp.y * 0.023 + 0.3).r;
         diffuseColor.rgb *= 0.82 + 0.36 * macro;
@@ -183,6 +199,29 @@ export function patchMaterial(mat, opts = {}) {
           wetMask = smoothstep(thr - 0.06, thr, pn);
           diffuseColor.rgb *= 1.0 - wetMask * 0.45;
         #endif
+        #ifdef VIEWMODEL
+        {
+          // per-weapon wear. vWear.x = edge (bevels, corners, rims), vWear.y = weapon wear amount,
+          // vWear.z = handling (grip / pump / mag faces that hands rub).
+          vec3 lp = vLPos;
+          float wn = texture2D(uNoise, lp.zy * 3.1 + lp.x * 1.7).r * 0.55 + texture2D(uNoise, lp.xz * 11.0 + lp.y * 5.0).g * 0.45;
+          float fine = texture2D(uNoise, lp.yz * 37.0 + lp.x * 13.0).b;
+          float edge = vWear.x * (0.55 + vWear.y * 0.9);
+          float ew = smoothstep(0.42, 0.62, edge + (wn - 0.5) * 0.55 + (fine - 0.5) * 0.18);
+          // long fine scratches along the barrel axis, more on worn guns
+          float sc = texture2D(uNoise, vec2(lp.z * 0.9 + lp.x * 3.0, lp.y * 47.0 + lp.x * 41.0)).a;
+          float scr = smoothstep(0.86, 0.93, sc) * smoothstep(0.3, 0.7, texture2D(uNoise, lp.zx * 2.3).r) * vWear.y;
+          // handling polish: broad soft areas where the hands sit
+          float pol = vWear.z * smoothstep(0.25, 0.75, wn) * 0.6;
+          vmWear = clamp(ew * step(0.001, vWear.y) + scr * 0.55, 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uBare, vmWear);
+          grimeRough -= pol * 0.25;
+          // grime settles in flat low-wear areas and away from edges
+          float dirt = smoothstep(0.55, 0.85, texture2D(uNoise, lp.xy * 6.0 + lp.z * 2.0).g) * (1.0 - vWear.x) * vWear.y;
+          diffuseColor.rgb *= 1.0 - dirt * uCavity * 0.35;
+          grimeRough += dirt * 0.12;
+        }
+        #endif
         #ifdef GRIME_METAL
           float gm = smoothstep(0.5, 0.85, texture2D(uNoise, wp.xz * 0.07 + wp.y * 0.09).b);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.42, 0.34), gm * 0.6);
@@ -204,11 +243,17 @@ export function patchMaterial(mat, opts = {}) {
         #endif
       #endif
       roughnessFactor = clamp(roughnessFactor + grimeRough, 0.03, 1.0);
+      #ifdef VIEWMODEL
+        roughnessFactor = mix(roughnessFactor, uBareRough, vmWear);
+      #endif
       roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.35), wetMask);
       roughnessFactor = mix(roughnessFactor, 0.025, puddle);
     `);
     fs = fs.replace('#include <metalnessmap_fragment>', /* glsl */`
       float metalnessFactor = metalness * ormMetal;
+      #ifdef VIEWMODEL
+        metalnessFactor = mix(metalnessFactor, uBareMetal, vmWear);
+      #endif
       metalnessFactor *= 1.0 - puddle;
     `);
     fs = fs.replace('#include <normal_fragment_maps>', /* glsl */`
@@ -249,7 +294,7 @@ export function patchMaterial(mat, opts = {}) {
     shader.fragmentShader = fs;
   };
   // ensure distinct programs for distinct option sets
-  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm });
+  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm, vm: !!o.vm });
   mat.customProgramCacheKey = () => key;
   return mat;
 }

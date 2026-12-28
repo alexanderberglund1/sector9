@@ -126,7 +126,7 @@ void main(){
           vec4 sc = fShadowMat * vec4(p, 1.); sc.xyz /= sc.w;
           if (sc.x > 0. && sc.x < 1. && sc.y > 0. && sc.y < 1. && sc.z < 1.) vis = texture(fShadow, vec3(sc.xy, sc.z - 0.0015));
         }
-        float att = smoothstep(fCosO, fCosI, ca) / (ld*ld + 0.3) * pow(1. - ld/fRange, 2.);
+        float att = smoothstep(fCosO, fCosI, ca) / (ld*ld + 0.5) * pow(1. - ld/fRange, 2.);
         L += fColor * att * vis * phase(dot(ln, -rd));
       }
     }
@@ -202,26 +202,29 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D tSrc, tPrev; uniform float uDt, uInit;
 void main(){
-  float s = 0.;
+  // r: centre-weighted log average (scene key). g: centre-weighted quadratic mean, which a small
+  // very bright area (flashlight hotspot on a desk) dominates, so the grade can hold highlights.
+  float s = 0., h = 0., hw = 0.;
   for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++){
     vec2 uv = (vec2(float(x), float(y)) + 0.5) / 8.;
     uv = mix(vec2(0.5), uv, 0.85);
     float l = dot(texture2D(tSrc, uv).rgb, vec3(.2126,.7152,.0722));
     float wgt = 1. - 0.6*length(uv - 0.5);
     s += log(max(l, 1e-5)) * wgt;
+    float hwg = wgt * wgt; h += min(l, 60.) * min(l, 60.) * hwg; hw += hwg;
   }
-  float cur = exp(s / (64. * 0.84));
-  float prev = texture2D(tPrev, vec2(.5)).r;
-  float rate = cur > prev ? 2.2 : 1.1;
-  float v = uInit > 0.5 ? cur : prev + (cur - prev) * (1. - exp(-uDt * rate));
-  gl_FragColor = vec4(v, 0., 0., 1.);
+  vec2 cur = vec2(exp(s / (64. * 0.84)), sqrt(h / hw));
+  vec2 prev = texture2D(tPrev, vec2(.5)).rg;
+  vec2 rate = vec2(cur.x > prev.x ? 2.2 : 1.1, cur.y > prev.y ? 4.0 : 1.4);
+  vec2 v = uInit > 0.5 ? cur : prev + (cur - prev) * (1. - exp(-uDt * rate));
+  gl_FragColor = vec4(v, 0., 1.);
 }`;
 
 const FINAL_FS = /* glsl */`
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D tSrc, tBloom, tLum;
-uniform float uBloom, uKey, uMinE, uMaxE, uBright, uTime;
+uniform float uBloom, uKey, uMinE, uMaxE, uBright, uTime, uHiWhite;
 uniform float uDamage, uLowHP, uScream, uFlash, uScope, uCA, uGrain;
 uniform vec2 uRes;
 vec3 RRTAndODTFit(vec3 v){ vec3 a = v*(v + 0.0245786) - 0.000090537; vec3 b = v*(0.983729*v + 0.4329510) + 0.238081; return a/b; }
@@ -247,8 +250,10 @@ void main(){
   col.b = texture2D(tSrc, uv + cc*ca).b;
   vec3 bloom = texture2D(tBloom, uv).rgb;
   col += bloom * uBloom;
-  float lum = texture2D(tLum, vec2(.5)).r;
-  float expo = clamp(uKey / max(lum, 1e-5), uMinE, uMaxE) * uBright;
+  vec2 lum = texture2D(tLum, vec2(.5)).rg;
+  float expo = clamp(uKey / max(lum.x, 1e-5), uMinE, uMaxE);
+  // highlight guard: pull exposure down (at most 2.5x) when bright areas would clip to white
+  expo = min(expo, max(uHiWhite / max(lum.y, 1e-5), expo * 0.4)) * uBright;
   col *= expo * (1. + uFlash);
   col = ACES(col);
   // grade: cool shadows, warm-neutral highlights, mild desaturation
@@ -318,7 +323,7 @@ export class Pipeline {
     this.upMat = fsMat(UP_FS, { tSrc: { value: null }, tBase: { value: null }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 } });
     this.lumMat = fsMat(LUM_FS, { tSrc: { value: null }, tPrev: { value: null }, uDt: { value: 0.016 }, uInit: { value: 1 } });
     this.finalMat = fsMat(FINAL_FS, {
-      tSrc: { value: null }, tBloom: { value: null }, tLum: { value: null }, uBloom: { value: 0.05 }, uKey: { value: 0.18 }, uMinE: { value: 0.3 }, uMaxE: { value: 6 },
+      tSrc: { value: null }, tBloom: { value: null }, tLum: { value: null }, uBloom: { value: 0.05 }, uKey: { value: 0.18 }, uMinE: { value: 0.3 }, uMaxE: { value: 6 }, uHiWhite: { value: 1.6 },
       uBright: { value: 1 }, uTime: { value: 0 }, uDamage: { value: 0 }, uLowHP: { value: 0 }, uScream: { value: 0 }, uFlash: { value: 0 }, uScope: { value: 0 },
       uCA: { value: 0.6 }, uGrain: { value: 0.35 }, uRes: { value: new THREE.Vector2() },
     });

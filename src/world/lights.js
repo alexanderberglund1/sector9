@@ -2,6 +2,7 @@
 // Every fixture is baked into the irradiance volume (indirect) and, when it is among
 // the most relevant ones for the camera, gets one of the real-time shadowed spot lights.
 import * as THREE from 'three';
+import { shadowSeesProxies } from '../render/lightpatch.js';
 
 const TYPES = {
   fluoro:    { color: 0xeef3ff, intensity: 70,  angle: 1.45, penumbra: 0.9, range: 13, vol: 0.55, mat: 'lampWhite' },
@@ -12,6 +13,7 @@ const TYPES = {
   emergency: { color: 0xff2410, intensity: 34,  angle: 1.1,  penumbra: 0.7, range: 10, vol: 1.1,  mat: 'lampRed' },
   tank:      { color: 0x40ff78, intensity: 18,  angle: 1.45, penumbra: 1.0, range: 7,  vol: 0.6,  mat: 'lampGreen' },
   spark:     { color: 0x9fc8ff, intensity: 0,   angle: 1.5,  penumbra: 1.0, range: 8,  vol: 1.2,  mat: 'lampCold' },
+  flood:     { color: 0xffe0b4, intensity: 46,  angle: 0.95, penumbra: 0.85, range: 11, vol: 0.3, mat: 'lampWhite' }, // battery twin-head emergency light
   beacon:    { color: 0xff6a00, intensity: 90,  angle: 0.45, penumbra: 0.5, range: 14, vol: 1.6,  mat: 'lampSodium' },
 };
 
@@ -69,6 +71,7 @@ export class Lights {
         l.shadow.bias = -0.0004; l.shadow.normalBias = 0.02; l.shadow.radius = 2.5;
         l.shadow.camera.near = 0.15;
         l.shadow.autoUpdate = false;
+        shadowSeesProxies(l);
       }
       l.layers.enableAll();
       l.userData.fixture = null;

@@ -3,14 +3,16 @@
 // cube faces rendered into an atlas; SH projection happens on the CPU after a single
 // readback per batch. A second pass re-captures with bounce 1 applied (2 bounces).
 import * as THREE from 'three';
+import { shadowSeesProxies } from './lightpatch.js';
 import { SHARED } from './materials.js';
 import { W, D, ZONES, AIR, DOOR, DOOR_H } from '../world/level.js';
 
-const GI_VERSION = 8;
+const GI_VERSION = 9;
 const TILE = 16;
 const ATLAS = 512;
 const PER_ATLAS = Math.floor((ATLAS / TILE) * (ATLAS / TILE) / 6);
 const BAKE_LIGHTS = 8;
+const GI_MULTI_BOUNCE = 1.45;
 
 const FACES = [
   [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)],
@@ -126,12 +128,16 @@ export class GIVolume {
       c.ups = c.lights.map((f) => f.companion).filter(Boolean);
     }
 
-    // ---- bake rig
+    // ---- bake rig. Every other shadow caster (dynamic pool, flashlight) is switched off for the
+    // bake: their shadow maps would push the world shaders past 16 texture units, the programs
+    // would fail to link and the probes would capture black
+    const otherCasters = [];
+    scene.traverse((o) => { if (o.isLight && o.castShadow) { otherCasters.push(o); o.castShadow = false; } });
     const rig = [];
     for (let i = 0; i < BAKE_LIGHTS; i++) {
       const l = new THREE.SpotLight(0xffffff, 0, 10, 1, 0.8, 2);
       l.castShadow = true; l.shadow.mapSize.set(512, 512); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.03; l.shadow.radius = 3;
-      l.shadow.camera.near = 0.1;
+      l.shadow.camera.near = 0.1; shadowSeesProxies(l);
       scene.add(l); scene.add(l.target); rig.push(l);
     }
     const rigUp = [];
@@ -156,7 +162,9 @@ export class GIVolume {
     const total = probes.length * 2;
     let done = 0;
     for (let bounce = 0; bounce < 2; bounce++) {
-      SHARED.giStrength.value = bounce === 0 ? 0 : 1;
+      // the second capture sees the first bounce; scaling it stands in for the bounces we do not
+      // bake (enclosed rooms keep most of their light: sum of r^n ~ 1/(1 - r) for wall albedo r)
+      SHARED.giStrength.value = bounce === 0 ? 0 : GI_MULTI_BOUNCE;
       let curCl = null;
       for (let start = 0; start < probes.length; start += PER_ATLAS) {
         const batch = probes.slice(start, start + PER_ATLAS);
@@ -213,6 +221,7 @@ export class GIVolume {
     atlas.dispose();
     SHARED.giAmbient.value.copy(prevAmb);
     lights.setPoolEnabled(true);
+    otherCasters.forEach((o) => { o.castShadow = true; });
     idbSet(key, result).catch(() => {});
   }
 

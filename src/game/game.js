@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { settings, saveSettings, quality, pixelRatio } from '../core/settings.js';
 import { Input } from '../core/input.js';
 import { Pipeline } from '../render/pipeline.js';
+import { flashlightCookie, shadowSeesProxies } from '../render/lightpatch.js';
 import { PlanarReflection } from '../render/reflection.js';
 import { World } from '../world/world.js';
 import { ZombieManager } from '../zombies/manager.js';
@@ -73,7 +74,17 @@ export class Game {
     this.player.onSecondWind = () => { this.message('SECOND WIND', '', 1.5); this.audio.play('heartbeat', null, { vol: 0.9 }); };
     loadProgress(); loadProfile(); loadCampaign(); this.applyMods();
     this.radio = new Radio($('radio'), this.audio);
-    addEventListener('beforeunload', () => saveProgress());
+    // Ctrl is crouch, so Ctrl+W (crouch-walk) is the browser's close-tab shortcut, which a page
+    // cannot cancel from keydown. During a run, ask before leaving so it can be dismissed; in
+    // fullscreen, Keyboard Lock (Chromium) captures the combo outright.
+    addEventListener('beforeunload', (e) => {
+      saveProgress();
+      if (this.state === 'playing' || this.state === 'paused') { e.preventDefault(); e.returnValue = ''; }
+    });
+    document.addEventListener('fullscreenchange', () => {
+      if (document.fullscreenElement) navigator.keyboard?.lock?.().catch(() => {});
+      else navigator.keyboard?.unlock?.();
+    });
     // warm up shaders: render one frame with everything visible
     this.player.reset(); this.player.applyCamera(0);
     this._spawnDecor();
@@ -95,12 +106,20 @@ export class Game {
 
   // ===================================================================== setup
   _flashlight() {
-    const L = this.flash = new THREE.SpotLight(0xfff1dc, 0, 38, 0.44, 0.5, 2);
-    L.castShadow = true;
+    // wide cone; the cookie map shapes it into a soft hot core with a dim spill
+    const L = this.flash = new THREE.SpotLight(0xfff1dc, 0, 38, 0.62, 0.3, 2);
+    L.map = flashlightCookie();
+    L.castShadow = true; shadowSeesProxies(L);
     L.shadow.mapSize.set(this.q.flashShadow, this.q.flashShadow);
     L.shadow.camera.near = 0.15; L.shadow.camera.far = 38; L.shadow.bias = -0.0004; L.shadow.normalBias = 0.02; L.shadow.radius = 2;
-    L.layers.enableAll();
+    L.layers.set(0);   // world only: the viewmodel camera (layer 1) never sees it, so it can sit at the gun
     this.scene.add(L); this.scene.add(L.target);
+    // beam bounce onto the viewmodel: a layer-1 light at the lit spot. Reflected flux from the spot is
+    // ~albedo * I * tan^2(angle) regardless of distance, so it brightens the gun and gloves when
+    // the beam hits something close and fades out in open space.
+    this.vmBounce = new THREE.PointLight(0xffeedd, 0, 12, 2);
+    this.vmBounce.layers.set(1);
+    this.scene.add(this.vmBounce);
     this.flashOn = true; this.flashI = 0; this.flashDir = new THREE.Vector3(0, 0, -1);
   }
 
@@ -767,8 +786,8 @@ export class Game {
   }
 
   _flashReach(o, d) {
-    const h = this.level.raycast(o, d, 0.9);
-    return h ? Math.max(0.05, h.t - 0.12) : 0.8;
+    const h = this.level.raycast(o, d, 0.6);
+    return h ? Math.max(0, Math.min(0.3, h.t - 0.3)) : 0.3;
   }
 
   inView(x, y, z) {
@@ -829,7 +848,7 @@ export class Game {
     this.camera.fov = 70; this.camera.updateProjectionMatrix(); this.camera.updateMatrixWorld();
     this.world.update(dt, this.time, this.camera.position);
     this.weapons.holder.visible = false;
-    this.flash.intensity = 0;
+    this.flash.intensity = 0; this.vmBounce.intensity = 0;
     this._zombieCtx().time = this.time;
     this.zombies.update(dt, this._zombieCtx(), this.camera);
     this.fx.update(dt);
@@ -900,12 +919,26 @@ export class Game {
     this.flashI += ((this.flashOn && alive ? 1 : 0) - this.flashI) * Math.min(1, dt * 20);
     const right = _v2.set(1, 0, 0).applyQuaternion(cam.quaternion);
     const upv = _v3.set(0, 1, 0).applyQuaternion(cam.quaternion);
-    // weapon-mounted light: sits just beyond the muzzle so it never lights the viewmodel itself
+    // weapon-mounted light at the rail, a little ahead of the eye (never inside a wall). Being on
+    // layer 0 it doesn't light the viewmodel, so it no longer has to be pushed out to the surface.
     this.flash.position.copy(cam.position).addScaledVector(right, 0.09 * (1 - W.ads)).addScaledVector(fwd, this._flashReach(cam.position, fwd)).addScaledVector(upv, -0.07);
     this.flash.target.position.copy(this.flash.position).addScaledVector(this.flashDir, 10);
     this.flash.target.updateMatrixWorld();
     const flick = 1 - (Math.random() < 0.003 ? 0.4 : 0);
-    this.flash.intensity = this.flashI * 85 * flick;
+    // near dimming: a surface filling the beam within ~1.5 m gets less power, like eyes squinting
+    // at a hand-held light (smoothed so walking past a doorframe doesn't pop)
+    // (zombies count too: a face right in the beam is the classic blow-out)
+    const hit = this.level.raycast(this.flash.position, this.flashDir, 1.6);
+    const zh = this.zombies ? this.zombies.raycast(this.flash.position, this.flashDir, 1.6, { corpses: true }) : null;
+    const nt = Math.min(hit ? hit.t : 9, zh ? zh.t + 0.15 : 9);
+    const nearK = nt < 1.6 ? clamp(Math.pow(nt / 1.6, 1.2), 0.35, 1) : 1;
+    this.flashNear = (this.flashNear ?? 1) + (nearK - (this.flashNear ?? 1)) * Math.min(1, dt * 10);
+    this.flash.intensity = this.flashI * 85 * flick * this.flashNear;
+    const bh = this.level.raycast(this.flash.position, this.flashDir, 12);
+    const bd = bh ? bh.t : 12;
+    this.vmBounceD = (this.vmBounceD ?? bd) + (bd - (this.vmBounceD ?? bd)) * Math.min(1, dt * 12);
+    this.vmBounce.position.copy(this.flash.position).addScaledVector(this.flashDir, Math.max(0.35, this.vmBounceD - 0.05));
+    this.vmBounce.intensity = this.flash.intensity * 0.45 * 0.5 * Math.tan(this.flash.angle) ** 2 * (bh ? 1 : 0.3);
 
     // ---- screen fx
     const fxp = this.pipeline.fx;
@@ -924,7 +957,7 @@ export class Game {
     const W = this.weapons, P = this.player;
     const flashVol = this.flash && this.flash.intensity > 0.1 ? {
       on: true, pos: this.flash.position, dir: this.flashDir, color: this.flash.color, intensity: this.flash.intensity * 0.05,
-      angle: this.flash.angle, penumbra: this.flash.penumbra, range: this.flash.distance, light: this.flash,
+      angle: this.flash.angle * 0.85, penumbra: 0.75, range: this.flash.distance, light: this.flash,
     } : null;
     const points = [];
     if (W && W.muzzleI > 0.5) points.push({ pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.02, range: 6 });

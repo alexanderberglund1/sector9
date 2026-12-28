@@ -656,6 +656,8 @@ export class WeaponSystem {
     if (G.lhand) G.lhand.position.copy(lhand || R.lhand);
     if (this.cur === 'sniper' && G.bolt && this.state !== 'reload' && this.state !== 'action') { G.bolt.rotation.z = 0; G.bolt.position.z = R.bolt.z; }
 
+    // test hook: hold a fixed pose ({x, y, z, rx, ry, rz}) for screenshots of the model
+    if (this.inspect) { const I = this.inspect; px = I.x; py = I.y; pz = I.z; rx = I.rx || 0; ry = I.ry || 0; rz = I.rz || 0; }
     this.holder.position.set(px, py, pz);
     this.holder.rotation.set(rx, ry, rz, 'YXZ');
     this.holder.visible = !this.scoped;
