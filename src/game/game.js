@@ -437,7 +437,7 @@ export class Game {
     }
     const wp = M.waypoint, wel = $('waypoint');
     const P = this.player.pos;
-    if (!wp || Math.hypot(wp.x - P.x, wp.z - P.z) < 2.2) wel.classList.add('hidden');
+    if (!wp) wel.classList.add('hidden');
     else {
       wel.classList.remove('hidden');
       _v.copy(wp).applyMatrix4(this.camera.matrixWorldInverse);
@@ -448,9 +448,11 @@ export class Game {
       const out = behind || Math.abs(x) > 0.92 || Math.abs(y) > 0.88;
       if (behind) { x = x < 0 ? -0.94 : 0.94; y = clamp(y, -0.15, 0.4); }   // behind you: left/right screen edge, clear of the HUD
       else if (out) { const k = 1 / Math.max(Math.abs(x) / 0.94, Math.abs(y) / 0.8, 1e-3); x *= k; y *= k; if (Math.abs(x) > 0.6) y = Math.max(y, -0.15); }
-      wel.style.left = ((x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px';
+      wel.style.left = clamp((x * 0.5 + 0.5) * innerWidth, 100, innerWidth - 100).toFixed(0) + 'px';   // keep the label on screen
       wel.style.top = ((-y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px';
-      this._set('wp-dist', Math.round(Math.hypot(wp.x - P.x, wp.z - P.z)) + 'm');
+      const dist = Math.hypot(wp.x - P.x, wp.z - P.z);
+      this._set('wp-dist', `${M.waypointLabel ? M.waypointLabel + ' · ' : ''}${dist < 10 ? dist.toFixed(1) : Math.round(dist)}m`);
+      wel.classList.toggle('close', dist < 2.5);
     }
     const hp = M.holdProgress;
     $('hold-bar').classList.toggle('on', hp > 0);
@@ -493,7 +495,8 @@ export class Game {
   }
 
   addXp(id, amount) {
-    if (!CLASSES[id] || !(amount > 0) || this.state !== 'playing') return;
+    // XP only ever goes to the class you're playing (no cross-class leveling)
+    if (!CLASSES[id] || id !== progress.selected || !(amount > 0) || this.state !== 'playing') return;
     const before = levelOf(id);
     progress.xp[id] = (progress.xp[id] || 0) + amount;
     const after = levelOf(id);
@@ -648,8 +651,8 @@ export class Game {
       if (z.def.boss && !z.dead) this._bossBar(z);
       const xpDmg = Math.min(h.dmg, z.maxHp) * 0.15 + (h.killed ? z.def.score * 3 : 0);
       const cls = WEAPON_CLASS[h.weapon];
-      if (cls) this.addXp(cls, xpDmg);
-      if (this.mods.id === 'surgeon' && cls !== 'surgeon') this.addXp('surgeon', xpDmg * 0.5);
+      if (cls && cls === progress.selected) this.addXp(cls, xpDmg);
+      else if (progress.selected === 'surgeon') this.addXp('surgeon', xpDmg * 0.5);
       if (!h.killed) {
         if (Math.random() < 0.35) this.audio.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', z.pos.clone().setY(1.5), { vol: 0.6, rate: z.type === 'screamer' ? 1.4 : 1 });
         continue;

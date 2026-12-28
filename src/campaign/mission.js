@@ -83,18 +83,29 @@ export class Mission {
     return z ? this._wp.set((z.x0 + z.x1) / 2, 1.2, (z.z0 + z.z1) / 2) : null;
   }
 
-  /** world point for the HUD waypoint, or null. Search points only point at their room. */
+  /** world point for the HUD waypoint, or null. Locked onto the exact object to use;
+   *  search points show their room until you're inside it. Sets this.waypointLabel. */
   get waypoint() {
+    this.waypointLabel = '';
     const s = this.step; if (!s || this.complete) return null;
     const P = this.g.player.pos;
-    if (s.type === 'reach') return s.at ? this._wp.set(s.at[0], 1.2, s.at[1]) : this._zoneCenter(s.zone);
+    if (s.type === 'reach') {
+      const z = s.zone && this.g.level.map.zones.find((q) => q.key === s.zone);
+      this.waypointLabel = s.label || (z ? z.name : 'DESTINATION');
+      return s.at ? this._wp.set(s.at[0], 1.2, s.at[1]) : this._zoneCenter(s.zone);
+    }
     if (s.type === 'interact') {
       const p = this._nearestPoint(Infinity); if (!p) return null;
-      if (p.zone) return this.g.level.zoneData(P.x, P.z)?.key === p.zone ? null : this._zoneCenter(p.zone);
-      return this._wp.set(p.at[0], p.at[1] + 0.25, p.at[2]);
+      if (p.zone && this.g.level.zoneData(P.x, P.z)?.key !== p.zone) {
+        this.waypointLabel = 'SEARCH ' + (this.g.level.map.zones.find((q) => q.key === p.zone)?.name || '');
+        return this._zoneCenter(p.zone);
+      }
+      this.waypointLabel = p.label;
+      return this._wp.set(p.at[0], p.at[1] + 0.12, p.at[2]);
     }
     if (s.type === 'kill') {
-      const z = this.targets.find((t) => !t.dead); if (z) return this._wp.set(z.pos.x, 2.3 * (z.scale || 1), z.pos.z);
+      const z = this.targets.find((t) => !t.dead);
+      if (z) { this.waypointLabel = 'TARGET'; return this._wp.set(z.pos.x, 2.3 * (z.scale || 1), z.pos.z); }
     }
     return null;
   }
@@ -166,7 +177,7 @@ export class Mission {
   _finish() {
     const s = this.step;
     this.complete = true;
-    this.pauseT = s.pause || 0.6;
+    this.pauseT = Math.min(s.pause || 0.5, 1.5);
     if (s.done) this.g.radio.say(s.done);
     this._openDoors(s.open);
     this.g.onObjectiveDone(s);
@@ -191,9 +202,9 @@ export class Mission {
       if (u.prog >= hold) this._use(u, s);
     }
     if (this.complete) {
-      // wait for the pause (and for this step's own closing lines) before moving on
+      // short beat, then the next objective (and its pin) right away; closing radio lines keep playing
       this.pauseT -= dt;
-      if (this.pauseT <= 0 && (!this.step.done || !g.radio.busy)) this._next();
+      if (this.pauseT <= 0) this._next();
       return;
     }
     this._horde(dt, s);
