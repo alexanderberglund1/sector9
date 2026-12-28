@@ -64,7 +64,7 @@ export class Zombie {
 
   spawn(x, z, opts = {}) {
     const d = this.def;
-    this.pos.set(x, 0, z);
+    this.pos.set(x, opts.y || 0, z);
     this.vel.set(0, 0, 0);
     this.yaw = opts.yaw ?? Math.random() * TAU;
     this.scale = d.scale[0] + Math.random() * (d.scale[1] - d.scale[0]);
@@ -143,8 +143,11 @@ export class Zombie {
     this.losT -= dt;
     if (this.losT <= 0) {
       this.losT = 0.18 + Math.random() * 0.12;
-      this.hasLOS = dist < 30 && ctx.level.los(this.pos.x, this.pos.z, P.x, P.z, 1.5);
-      this.directOK = this.hasLOS && dist < 14 && ctx.level.walkLine(this.pos.x, this.pos.z, P.x, P.z);
+      const L = ctx.level;
+      this.floor = L.multi ? L.floorAt(this.pos.x, this.pos.y, this.pos.z) : 0;
+      this.hasLOS = dist < 30 && L.los(this.pos.x, this.pos.z, P.x, P.z, 1.5, this.pos.y, P.y);
+      // straight at the target only on the same storey (otherwise the stairs are the way)
+      this.directOK = this.hasLOS && dist < 14 && (!L.multi || L.floorAt(P.x, P.y, P.z) === this.floor) && L.walkLine(this.pos.x, this.pos.z, P.x, P.z, this.floor);
     }
     this.aggro = Math.max(0, this.aggro - dt * 0.2);
     this.stagger = Math.max(0, this.stagger - dt);
@@ -207,7 +210,7 @@ export class Zombie {
       this.wpT -= dt;
       if (this.wpT <= 0) {
         this.wpT = 0.25 + Math.random() * 0.15;
-        ctx.flow.waypoint(this.pos.x, this.pos.z, _wp);
+        ctx.flow.waypoint(this.pos.x, this.pos.z, _wp, ctx.level.multi ? ctx.level.floorAt(this.pos.x, this.pos.y, this.pos.z) : 0);
         this.waypoint.x = _wp.x; this.waypoint.z = _wp.z;
       }
       tx = this.waypoint.x; tz = this.waypoint.z;
@@ -278,7 +281,7 @@ export class Zombie {
     this._face(faceYaw, dt, brace ? 1.6 : d.gait === 'sprint' ? 7 : d.mass > 3 ? 2.2 : 3.5);
 
     // stuck detection
-    const fd = ctx.flow.distAt(this.pos.x, this.pos.z);
+    const fd = ctx.flow.distAt(this.pos.x, this.pos.z, ctx.level.multi ? ctx.level.floorAt(this.pos.x, this.pos.y, this.pos.z) : 0);
     if (fd < this.bestDist - 0.5) { this.bestDist = fd; this.stuckT = 0; } else this.stuckT += dt;
     if (this.stuckT > 4 && dist > 3 && this.atk < 0) {
       this.stuckT = 0; this.bestDist = Infinity;

@@ -507,7 +507,8 @@ export class WeaponSystem {
           }
         }
         g.pos.addScaledVector(g.vel, sdt);
-        if (g.pos.y < 0.035) { if (this.mods.impact && !g.mini && g.t > 0.05) g.t = g.fuse; g.pos.y = 0.035; if (g.vel.y < -1.5) this.audio.play('bounce', g.pos, { vol: Math.min(1, -g.vel.y / 8) }); g.vel.y = -g.vel.y * 0.35; g.vel.x *= 0.7; g.vel.z *= 0.7; g.spin.multiplyScalar(0.5); }
+        const gy = this.level.multi ? this.level.floorH(g.pos.x, g.pos.z, this.level.floorAt(g.pos.x, g.pos.y + 0.1, g.pos.z)) + 0.035 : 0.035;
+        if (g.pos.y < gy) { if (this.mods.impact && !g.mini && g.t > 0.05) g.t = g.fuse; g.pos.y = gy; if (g.vel.y < -1.5) this.audio.play('bounce', g.pos, { vol: Math.min(1, -g.vel.y / 8) }); g.vel.y = -g.vel.y * 0.35; g.vel.x *= 0.7; g.vel.z *= 0.7; g.spin.multiplyScalar(0.5); }
       }
       g.mesh.position.copy(g.pos);
       g.mesh.rotation.x += g.spin.x * dt; g.mesh.rotation.y += g.spin.y * dt; g.mesh.rotation.z += g.spin.z * dt;
@@ -544,7 +545,7 @@ export class WeaponSystem {
     for (const z of this.zombies.inRadius(p, R)) {
       const zc = new THREE.Vector3(z.pos.x, z.pos.y + 0.9 * z.scale, z.pos.z);
       const dist = zc.distanceTo(p);
-      if (!this.level.los(p.x, p.z, z.pos.x, z.pos.z, 0.6) && dist > 1.5) continue;
+      if (!(this.level.multi ? this.level.los3(p.x, p.y, p.z, z.pos.x, z.pos.y + 0.6, z.pos.z) : this.level.los(p.x, p.z, z.pos.x, z.pos.z, 0.6)) && dist > 1.5) continue;
       const k = clamp(1 - dist / R, 0, 1);
       const amt = (380 * k * k + 40 * k) * DM;
       const dir = zc.clone().sub(p).normalize();
@@ -560,7 +561,7 @@ export class WeaponSystem {
     const P = this.player;
     const pd = new THREE.Vector3(P.pos.x, P.pos.y + 1, P.pos.z).distanceTo(p);
     const pr = o.big ? R * 0.8 : 6;
-    if (!M.selfImmune && pd < pr && this.level.los(p.x, p.z, P.pos.x, P.pos.z, 0.8)) P.damage((o.big ? 140 : 70) * (1 - pd / pr) ** 1.5 * (1 - M.eresist) * (mini ? 0.4 : 1), p, 6 * (1 - pd / pr));
+    if (!M.selfImmune && pd < pr && (this.level.multi ? this.level.los3(p.x, p.y, p.z, P.pos.x, P.pos.y + 0.8, P.pos.z) : this.level.los(p.x, p.z, P.pos.x, P.pos.z, 0.8))) P.damage((o.big ? 140 : 70) * (1 - pd / pr) ** 1.5 * (1 - M.eresist) * (mini ? 0.4 : 1), p, 6 * (1 - pd / pr));
     P.shake = Math.max(P.shake, clamp((o.big ? 2.2 : 1.4) - pd / (o.big ? 30 : 14), 0, 1.2));
     this.hooks.onExplosion && this.hooks.onExplosion(p, pd);
   }

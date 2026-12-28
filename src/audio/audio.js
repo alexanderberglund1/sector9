@@ -504,7 +504,8 @@ export class Audio {
       let occl = false;
       if (o.occlude !== false && this.level) {
         const lpPos = this.listenerPos;
-        occl = !this.level.los(pos.x, pos.z, lpPos.x, lpPos.z, Math.min(1.5, Math.max(0.4, pos.y)));
+        occl = this.level.multi ? !this.level.los3(pos.x, pos.y + 0.25, pos.z, lpPos.x, lpPos.y, lpPos.z)   // stacked floors: slabs occlude too
+          : !this.level.los(pos.x, pos.z, lpPos.x, lpPos.z, Math.min(1.5, Math.max(0.4, pos.y)));
       }
       const dist = Math.hypot(pos.x - this.listenerPos.x, pos.z - this.listenerPos.z);
       lp.frequency.value = occl ? 700 : Math.max(2500, 20000 - dist * 400);
@@ -532,7 +533,7 @@ export class Audio {
   powerAmbience(level) {
     if (!this.ready || !this.ambient) return;
     const t = this.ctx.currentTime;
-    for (const a of this.ambient) if (a.elec) a.v.gain.gain.setTargetAtTime(a.vol * level(a.x, a.z), t, 0.12);
+    for (const a of this.ambient) if (a.elec) a.v.gain.gain.setTargetAtTime(a.vol * level(a.x, a.z, a.y || 0), t, 0.12);
   }
 
   moveVoice(v, pos) { if (v && v.panner && v.panner.positionX) { const t = this.ctx.currentTime; v.panner.positionX.setTargetAtTime(pos.x, t, 0.03); v.panner.positionY.setTargetAtTime(pos.y, t, 0.03); v.panner.positionZ.setTargetAtTime(pos.z, t, 0.03); } }
@@ -544,7 +545,7 @@ export class Audio {
     this.ambient = [];
     const L = (name, x, y, z, vol, ref = 3) => {
       const v = this.play(name, { x, y, z }, { loop: true, vol, ref, occlude: false, rateVar: 0.02, rolloff: 1.3 });
-      if (v) { v.ambient = true; this.ambient.push({ v, x, z, vol, elec: name === 'hum' || name === 'machine' }); }
+      if (v) { v.ambient = true; this.ambient.push({ v, x, y, z, vol, elec: name === 'hum' || name === 'machine' }); }
     };
     L('machine', 8, 1.5, 42, 0.5, 4); L('machine', 12, 1.2, 50, 0.35, 3);
     L('hum', 30, 3, 27.5, 0.08, 2); L('hum', 50, 3, 40, 0.08, 2); L('hum', 22, 2.8, 34, 0.07, 2);

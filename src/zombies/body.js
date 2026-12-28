@@ -557,7 +557,7 @@ function riotGear(V, out, lod) {
   const H = V.height, g = V.girth, hi = lod === 0 ? 1 : lod === 1 ? 0.75 : 0.45;
   const n = (k) => Math.max(5, Math.round(k * hi));
   const at = (geo, x, y, z) => { geo.translate(x, y * H, z); return geo; };
-  const rbox = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, lod === 0 ? 3 : 2, r).toNonIndexed();
+  const rbox = (w, h, d, r) => { const g = new RoundedBoxGeometry(w, h, d, lod === 0 ? 3 : 2, r); return g.index ? g.toNonIndexed() : g; };
   // helmet: a full-cut shell that comes down over the ears and the back of the skull
   const shell = new THREE.SphereGeometry(0.128, n(30), n(18), 0, Math.PI * 2, 0, Math.PI * 0.6);
   shell.scale(1.0, 0.95, 1.12); shell.rotateX(-0.2);
@@ -604,7 +604,7 @@ function gear(V, out, lod) {
   const H = V.height, g = V.girth, hi = lod === 0 ? 1 : lod === 1 ? 0.75 : 0.45;
   const n = (k) => Math.max(5, Math.round(k * hi));
   const at = (geo, x, y, z) => { geo.translate(x, y * H, z); return geo; };
-  const rbox = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, lod === 0 ? 3 : 2, r).toNonIndexed();
+  const rbox = (w, h, d, r) => { const g = new RoundedBoxGeometry(w, h, d, lod === 0 ? 3 : 2, r); return g.index ? g.toNonIndexed() : g; };
   // helmet: a high-cut shell over the cranium with a rolled rim and side rails
   const shell = new THREE.SphereGeometry(0.117, n(28), n(16), 0, Math.PI * 2, 0, Math.PI * 0.53);
   shell.scale(1.0, 0.9, 1.1); shell.rotateX(-0.12);

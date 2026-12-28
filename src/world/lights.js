@@ -50,8 +50,9 @@ export class Lights {
    * The lamp material a fixture in this zone should be built with: one clone per zone, circuit
    * and base material, so a merged batch of tubes can be powered down with its zone.
    */
-  lampMat(x, z, type, key, standby = false) {
-    const zone = this.level.zoneAt(x, z), circ = standby ? 's' : BATTERY.has(type) ? 'b' : 'm';
+  /** y: fixture height (picks the storey on stacked maps) */
+  lampMat(x, z, type, key, standby = false, y = 0) {
+    const zone = this.level.zoneAt(x, z, y), circ = standby ? 's' : BATTERY.has(type) ? 'b' : 'm';
     const id = `${zone}|${circ}|${key}`;
     let m = this._lampMats.get(id);
     if (!m) {
@@ -127,7 +128,7 @@ export class Lights {
       color: new THREE.Color(opts.color ?? t.color), intensity: opts.intensity ?? t.intensity,
       angle: opts.angle ?? t.angle, penumbra: t.penumbra, range: opts.range ?? t.range, vol: t.vol * (opts.volMul ?? 1),
       flicker: opts.flicker || 0, off: !!opts.off, rotating: !!opts.rotating, bake: opts.bake !== false && !opts.rotating && type !== 'spark',
-      zone: this.level.zoneAt(pos.x, pos.z), level: 1, target: 1, weight: 0, seed: Math.random() * 1000, mesh: null, emissive: null,
+      zone: this.level.zoneAt(pos.x, pos.z, pos.y - 0.3), level: 1, target: 1, weight: 0, seed: Math.random() * 1000, mesh: null, emissive: null,
       flickT: 0, flickState: 1,
     };
     if (f.off) f.level = 0;
@@ -248,7 +249,7 @@ export class Lights {
     if (!K || this._poolOff) return;
     // score fixtures
     const scored = [];
-    const camZone = this.level.zoneAt(cam.x, cam.z);
+    const camZone = this.level.zoneAt(cam.x, cam.z, cam.y - 1.5);
     for (const f of this.fixtures) {
       if ((f.off && !f.flicker) || f.bakeOnly || f.live === false) continue;
       const dx = f.pos.x - cam.x, dz = f.pos.z - cam.z, dy = f.pos.y - cam.y;
@@ -259,7 +260,7 @@ export class Lights {
       if (!f._losT || this.time - f._losT > 0.25) {
         f._losT = this.time + Math.random() * 0.1;
         const tx = f.pos.x - f.dir.x * 0.3 - Math.sign(dx) * 0.05, tz = f.pos.z - f.dir.z * 0.3;
-        f._los = this.level.los(cam.x, cam.z, tx, tz, Math.min(cam.y, 2.0));
+        f._los = this.level.multi ? this.level.los3(cam.x, cam.y, cam.z, tx, f.pos.y - 0.2, tz) : this.level.los(cam.x, cam.z, tx, tz, Math.min(cam.y, 2.0));
       }
       const vis = f._los ? 1 : (f.zone === camZone ? 0.6 : 0.08);
       const s = (f.intensity * (f.type === 'sodium' || far ? 0.25 : 1) + 25) * vis / (d2 + 4);

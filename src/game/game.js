@@ -78,9 +78,9 @@ export class Game {
     // zone power changes: breaker sounds where it happens, electrical ambience follows the circuits
     this.world.lights.onPower = (zi, mode, prev, instant) => {
       const L = this.world.lights, Z = this.level.map.zones;
-      this.audio.powerAmbience((x, z) => { const m = L.zonePower(this.level.zoneAt(x, z)); return m === 'normal' ? 1 : m === 'flicker' ? 0.6 : 0; });
+      this.audio.powerAmbience((x, z, y) => { const m = L.zonePower(this.level.zoneAt(x, z, y)); return m === 'normal' ? 1 : m === 'flicker' ? 0.6 : 0; });
       if (instant || zi < 0) return;
-      const z = Z[zi], here = this.level.zoneAt(this.player.pos.x, this.player.pos.z) === zi;
+      const z = Z[zi], here = this.level.zoneAt(this.player.pos.x, this.player.pos.z, this.player.pos.y) === zi;
       const rank = { normal: 2, flicker: 1, dark: 0, red: 0, off: 0 };
       const down = rank[mode] < rank[prev] || (mode === 'off' && prev !== 'off'), up = rank[mode] > rank[prev];
       const at = { x: (z.x0 + z.x1) / 2, y: Math.min(3, z.h - 0.5), z: (z.z0 + z.z1) / 2 };
@@ -158,32 +158,38 @@ export class Game {
   _storytelling() {
     const R = rng(4242), L = this.level, list = [], MW = L.W - 2, MD = L.D - 2, area = (MW * MD) / (70 * 54);
     const up = new THREE.Vector3(0, 1, 0);
+    // stacked maps: each decal picks a storey (single-floor maps draw no extra random numbers)
+    const FL = L.F || 1, area0 = area * FL;
+    const pickF = () => (FL > 1 ? (R() * FL) | 0 : 0);
+    const flat = (x, z, f) => !L.multi || !L.zoneData(x, z, L.base[f])?.ramp;
+    const fy = (x, z, f) => (L.multi ? L.floorH(x, z, f) : 0);
     // floor: dirt, oil, water, old blood trails
-    for (let i = 0; i < 260 * area; i++) {
-      const x = 1 + R() * MW, z = 1 + R() * MD;
-      if (!L.walkable(Math.floor(x), Math.floor(z))) continue;
-      const zd = L.zoneData(x, z); const name = zd?.key || '';
+    for (let i = 0; i < 260 * area0; i++) {
+      const x = 1 + R() * MW, z = 1 + R() * MD, f = pickF();
+      if (!L.walkable(Math.floor(x), Math.floor(z), f) || !flat(x, z, f)) continue;
+      const zd = L.zoneData(x, z, fy(x, z, f)); const name = zd?.key || '';
       const r = R();
       let c = DECAL.dirt, s = 1 + R() * 2.5, age = 0.8;
       if (r < 0.22) { c = DECAL.oil; s = 0.8 + R() * 1.8; if (!/bay|storage|generator|pump/.test(name)) c = DECAL.dirt; }
       else if (r < 0.34) { c = DECAL.water; s = 1 + R() * 2; }
       else if (r < 0.5) { c = (R() * 4) | 0; s = 0.4 + R() * 0.9; age = 0.7 + R() * 0.3; }
       else if (r < 0.56) { c = DECAL.smear; s = 1.2 + R(); age = 0.8; }
-      list.push({ p: new THREE.Vector3(x, 0, z), n: up, c, s, age });
+      list.push({ p: new THREE.Vector3(x, fy(x, z, f), z), n: up, c, s, age });
     }
     // drag trails: chains of smears
-    for (let k = 0; k < 9 * area; k++) {
-      let x = 2 + R() * (MW - 2), z = 2 + R() * (MD - 2); let a = R() * 6.28;
+    for (let k = 0; k < 9 * area0; k++) {
+      let x = 2 + R() * (MW - 2), z = 2 + R() * (MD - 2); let a = R() * 6.28; const f = pickF();
       for (let i = 0; i < 9; i++) {
-        if (!L.walkable(Math.floor(x), Math.floor(z))) break;
-        list.push({ p: new THREE.Vector3(x, 0, z), n: up, c: DECAL.smear, s: 1.0, sx: 0.7, sy: 1.4, roll: -a + Math.PI / 2, age: 0.85 });
+        if (!L.walkable(Math.floor(x), Math.floor(z), f) || !flat(x, z, f)) break;
+        list.push({ p: new THREE.Vector3(x, fy(x, z, f), z), n: up, c: DECAL.smear, s: 1.0, sx: 0.7, sy: 1.4, roll: -a + Math.PI / 2, age: 0.85 });
         x += Math.cos(a) * 0.9; z += Math.sin(a) * 0.9; a += (R() - 0.5) * 0.4;
       }
     }
     // walls: old splatter and scorch, by casting from random points
-    for (let i = 0; i < 160 * area; i++) {
-      const o = new THREE.Vector3(1 + R() * MW, 0.3 + R() * 1.8, 1 + R() * MD);
-      if (!L.walkable(Math.floor(o.x), Math.floor(o.z))) continue;
+    for (let i = 0; i < 160 * area0; i++) {
+      const o = new THREE.Vector3(1 + R() * MW, 0.3 + R() * 1.8, 1 + R() * MD), f = pickF();
+      if (!L.walkable(Math.floor(o.x), Math.floor(o.z), f)) continue;
+      o.y += fy(o.x, o.z, f);
       const a = R() * 6.28, d = new THREE.Vector3(Math.cos(a), (R() - 0.5) * 0.3, Math.sin(a));
       const h = L.raycast(o, d, 6);
       if (!h || Math.abs(h.normal.y) > 0.5) continue;
@@ -194,6 +200,14 @@ export class Game {
       if (c === DECAL.holeConcrete) for (let j = 0; j < 6; j++) list.push({ p: p.clone().add(new THREE.Vector3((R() - 0.5) * 0.6, (R() - 0.5) * 0.5, (R() - 0.5) * 0.6).projectOnPlane(h.normal)), n: h.normal, c, s: 0.08 + R() * 0.04 });
     }
     this.fx.dressDecals(list);
+  }
+
+  /** planar floor reflection; stacked maps mirror about the floor of the player's storey */
+  _reflect() {
+    if (!this.pipeline.reflectRT) return;
+    const L = this.level, P = this.player.pos;
+    this.refl.planeY = L.multi ? L.base[L.floorAt(P.x, P.y, P.z)] : 0; this.refl.band = L.multi ? 0.08 : 1e9;
+    this.refl.render(this.pipeline.renderer, this.scene, this.camera, this.pipeline.reflectRT);
   }
 
   // ===================================================================== UI
@@ -830,10 +844,11 @@ export class Game {
   }
 
   // ===================================================================== callbacks
-  spawnZombie(type, x, z, mods) {
+  /** y: world floor height of the spawn (stacked maps) */
+  spawnZombie(type, x, z, mods, y = 0) {
     const P = this.player.pos;
     const yaw = Math.atan2(P.x - x, P.z - z);
-    const zb = this.zombies.spawn(type, x, z, { yaw, ...mods, riseDur: Math.random() < 0.45 ? rnd(1.4, 2.2) : 0.01 });
+    const zb = this.zombies.spawn(type, x, z, { yaw, y, ...mods, riseDur: Math.random() < 0.45 ? rnd(1.4, 2.2) : 0.01 });
     zb.groanT = rnd(0.5, 4); zb.stepAcc = 0; zb.prevX = x; zb.prevZ = z;
     if (type === 'boss') {
       this.boss = zb;
@@ -974,7 +989,7 @@ export class Game {
       onScreamStart: (z) => A.play('scream', zpos(z), { vol: 1.3, ref: 5, occlude: false }),
       onScream: (z, dt) => {
         const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z);
-        if (d < 11 && this.level.los(z.pos.x, z.pos.z, P.pos.x, P.pos.z, 1.5)) {
+        if (d < 11 && this.level.los(z.pos.x, z.pos.z, P.pos.x, P.pos.z, 1.5, z.pos.y, P.pos.y)) {
           const k = 1 - d / 11;
           this.pipeline.fx.scream = Math.max(this.pipeline.fx.scream, k);
           P.damage(5 * k * dt, null, 0, true); P.shake = Math.max(P.shake, 0.35 * k);
@@ -987,8 +1002,8 @@ export class Game {
       onAttackStart: (z) => A.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', zpos(z), { vol: 0.9, rate: z.type === 'screamer' ? 1.5 : z.type === 'runner' ? 1.15 : 1 }),
       onAttackSwing: (z, close) => A.play('swish', zpos(z, 1.2), { vol: close ? 0.6 : 0.35, rate: z.def.mass > 3 ? 0.6 : 1 }),
       unstick: (z) => {
-        if (this.inView(z.pos.x, 1, z.pos.z) && this.level.los(z.pos.x, z.pos.z, P.pos.x, P.pos.z)) return;
-        const p = this.waves.spawnPoint(10); if (p) { z.pos.x = p.x; z.pos.z = p.z; z.prevX = p.x; z.prevZ = p.z; }
+        if (this.inView(z.pos.x, z.pos.y + 1, z.pos.z) && this.level.los(z.pos.x, z.pos.z, P.pos.x, P.pos.z, 1.5, z.pos.y, P.pos.y)) return;
+        const p = this.waves.spawnPoint(10); if (p) { z.pos.x = p.x; z.pos.z = p.z; z.pos.y = p.y || 0; z.prevX = p.x; z.prevZ = p.z; }
       },
     };
     return this._zctx;
@@ -1086,22 +1101,24 @@ export class Game {
       P.update(dt, I, {
         blockSprint: W.state === 'reload' && false, firing: W.firing,
         onStep: (sprint, crouch) => {
-          const zd = this.level.zoneData(P.pos.x, P.pos.z);
-          const surf = P.pos.y > 0.3 ? 'step_metal' : zd?.floor === 'floorDiamond' ? 'step_metal' : (zd?.wet || /Wet/.test(zd?.floor || '')) ? 'step_wet' : 'step_concrete';
+          const L = this.level, zd = L.zoneData(P.pos.x, P.pos.z, P.pos.y);
+          const fy = L.multi ? L.floorH(P.pos.x, P.pos.z, L.floorAt(P.pos.x, P.pos.y, P.pos.z)) : 0;
+          const surf = P.pos.y - fy > 0.3 ? 'step_metal' : zd?.floor === 'floorDiamond' ? 'step_metal' : (zd?.wet || /Wet/.test(zd?.floor || '')) ? 'step_wet' : 'step_concrete';
           this.audio.play(surf, null, { vol: crouch ? 0.12 : sprint ? 0.42 : 0.26, verb: 0.5, rateVar: 0.1 });
         },
         onLand: (k) => this.audio.play('step_concrete', null, { vol: 0.3 + k * 0.4, rate: 0.8 }),
       });
     } else {
       // death camera: fall over
+      if (!this.deadT) this.deadY = this.level.multi ? this.level.floorH(P.pos.x, P.pos.z, this.level.floorAt(P.pos.x, P.pos.y, P.pos.z)) : 0;
       this.deadT += dt;
-      P.pos.y = Math.max(-1.2, -this.deadT * 2.2);
+      P.pos.y = this.deadY + Math.max(-1.2, -this.deadT * 2.2);
       P.roll = Math.min(1.1, this.deadT * 1.4);
       P.bobAmt = 0;
       if (this.state === 'playing') { this.state = 'dead'; this.audio.play('grunt', null, { vol: 0.8, rate: 0.7 }); this.input.unlock(); setTimeout(() => this._endScreen(false), 2600); }
     }
     const bob = P.applyCamera(this.time);
-    if (!alive) { this.camera.position.y = Math.max(0.25, P.eye.y); }
+    if (!alive) { this.camera.position.y = Math.max(this.deadY + 0.25, P.eye.y); }
     // fov / zoom
     this.camera.fov = settings.fov / (W.zoom || 1) + W.fovKick / (W.zoom || 1); this.camera.updateProjectionMatrix();
 
@@ -1111,7 +1128,7 @@ export class Game {
     // ---- world / AI
     this.world.pushAt = P.pos;   // grass parts around the player's legs
     this.world.update(dt, this.time, this.camera.position);
-    this.flow.update(P.pos.x, P.pos.z);
+    this.flow.update(P.pos.x, P.pos.z, P.pos.y);
     const zc = this._zombieCtx(); zc.time = this.time;
     zc.escort = this.escort && this.escort.active ? this.escort : null; zc.zombies = this.zombies.active;
     if (!this.freezeAI) this.zombies.update(dt, zc, this.camera);
@@ -1161,7 +1178,7 @@ export class Game {
     fxp.scream = Math.max(0, fxp.scream - dt * 1.2);
     fxp.flash = Math.max(0, fxp.flash - dt * 2.5);
     this.audio.ambientTick(dt, P.pos);
-    const zd = this.level.zoneData(P.pos.x, P.pos.z);
+    const zd = this.level.zoneData(P.pos.x, P.pos.z, P.pos.y);
     this.audio.updateListener(cam.position, fwd, _v2.set(0, 1, 0).applyQuaternion(cam.quaternion), zd?.h || 4);
     if (P.hp < 30 && alive) { this.hbT = (this.hbT || 0) - dt; if (this.hbT <= 0) { this.hbT = 0.55 + P.hp / 60; this.audio.play('heartbeat', null, { vol: 0.5 * (1 - P.hp / 30) + 0.15, verb: 0 }); } }
     this._hud(dt);
@@ -1179,7 +1196,7 @@ export class Game {
     if (this.fx) this.fx.setFlash(flashVol && { ...flashVol, intensity: this.flash.intensity * 0.05 }, W && W.muzzleI > 0.5 ? { pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.05 } : null);
     const vm = W && (this.state === 'playing' || this.state === 'dead' || this.state === 'paused' || this.state === 'won') ? { scene: this.scene, camera: W.vmCam } : null;
     this.pipeline.render(this.scene, this.camera, vm, { flash: flashVol, fixtures: this.world.lights.volFixtures, points, moon: this.world.moon && { light: this.world.moon, dir: this.world.sky.moonDir, vol: this.map.atmosphere?.moonVol ?? 1 } }, dt, this.time,
-      () => this.pipeline.reflectRT && this.refl.render(this.pipeline.renderer, this.scene, this.camera, this.pipeline.reflectRT));
+      () => this._reflect());
   }
 
   // ===================================================================== HUD

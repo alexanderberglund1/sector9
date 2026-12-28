@@ -4,6 +4,7 @@
 export const MAPS = {
   sector9: () => import('./sector9/index.js'),
   marrow: () => import('./marrow/index.js'),
+  floortest: () => import('./floortest/index.js'),   // engine test (stacked floors), not in the menu
 };
 
 /** static facts the menu shows without loading a map module */

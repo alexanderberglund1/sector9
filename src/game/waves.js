@@ -82,20 +82,22 @@ export class WaveDirector {
   spawnPoint(minD = 13) {
     const g = this.g, P = g.player.pos, L = g.level, F = g.flow;
     const cands = [];
-    for (const [x, z] of this.g.level.map.spawns) {
-      const d = Math.hypot(x - P.x, z - P.z);
+    for (const [x, z, f = 0] of this.g.level.map.spawns) {
+      const y = L.multi ? L.floorH(x, z, f) : 0;
+      const d = Math.hypot(x - P.x, z - P.z, (y - P.y) * 2);
       if (d < minD) continue;
-      const fd = F.distAt(x, z);
+      const fd = F.distAt(x, z, f);
       if (!isFinite(fd)) continue;
-      const vis = d < 40 && L.los(P.x, P.z, x, z, 1.5) && g.inView(x, 1, z);
+      const vis = d < 40 && L.los(P.x, P.z, x, z, 1.5, P.y, y) && g.inView(x, y + 1, z);
       // closer (by path) is better, but not visible
       const score = fd + (vis ? 60 : 0) + Math.random() * 12;
-      cands.push({ x, z, score });
+      cands.push({ x, z, f, score });
     }
     if (!cands.length) return null;
     cands.sort((a, b) => a.score - b.score);
     const c = cands[Math.floor(Math.random() * Math.min(3, cands.length))];
-    return { x: c.x + rnd(-0.6, 0.6), z: c.z + rnd(-0.6, 0.6) };
+    const x = c.x + rnd(-0.6, 0.6), z = c.z + rnd(-0.6, 0.6);
+    return { x, z, f: c.f, y: L.multi ? L.floorH(x, z, c.f) : 0 };
   }
 
   update(dt) {
@@ -114,7 +116,7 @@ export class WaveDirector {
         const p = this.spawnPoint();
         if (!p) break;
         const type = this.queue.shift();
-        g.spawnZombie(type, p.x + i * 0.7, p.z, this.mods);
+        g.spawnZombie(type, p.x + i * 0.7, p.z, this.mods, p.y);
       }
       this.spawnCd = Math.max(0.35, 2.2 - this.wave * 0.13) * rnd(0.6, 1.3);
     }

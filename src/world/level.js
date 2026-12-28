@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GeoBuilder } from './geobuilder.js';
 
-export const SOLID = 0, AIR = 1, DOOR = 2, WINDOW = 3;
+export const SOLID = 0, AIR = 1, DOOR = 2, WINDOW = 3, VOID = 4;   // VOID: open to a taller room on a floor below (stairwell, atrium)
 export const DOOR_H = 2.6, SILL = 1.0, HEAD = 2.2;
 export const SKY_TOP = 40;   // ray ceiling of open-sky zones
 
@@ -10,14 +10,25 @@ export const SKY_TOP = 40;   // ray ceiling of open-sky zones
 // (which import them) always see the active map. Only one map is loaded at a time.
 export let W = 0, D = 0, ZONES = [];
 
+// Floors. A map with `floorY: [y0, y1, ...]` (base heights, ascending) has stacked storeys:
+// every per-cell array holds one W*D layer per floor (index f*W*D + z*W + x), zones carry their
+// floor in `f`, and doors/windows/innerWalls take it as a 5th entry. A zone whose top reaches past
+// a higher floor's base punches VOID cells there (stair shafts, atria). A zone may raise its floor
+// (`lift`) or slope it (`ramp: {axis:'x'|'z', a, b, y0, y1}`: floor height y0 at coordinate a,
+// y1 at b, linear between). Single-floor maps keep their original code paths everywhere.
+const RAMP_TOL = 0.45;
+
 export class Level {
   constructor(map) {
     this.map = map;
     W = this.W = map.W; D = this.D = map.D; ZONES = map.zones;
-    this.cells = new Uint8Array(W * D);     // SOLID by default
-    this.zone = new Int8Array(W * D).fill(-1);
-    this.blocked = new Uint8Array(W * D);  // nav blocked by props
-    this.sealed = new Uint8Array(W * D);   // closed doors/shutters: solid for nav, sight and sound
+    this.base = Float32Array.from(map.floorY || [0]);
+    this.F = this.base.length; this.multi = this.F > 1; this.WD = W * D;
+    const N = this.F * W * D;
+    this.cells = new Uint8Array(N);     // SOLID by default
+    this.zone = new Int16Array(N).fill(-1);
+    this.blocked = new Uint8Array(N);  // nav blocked by props
+    this.sealed = new Uint8Array(N);   // closed doors/shutters: solid for nav, sight and sound
     this.navVersion = 0;                   // bumps whenever walkability changes at runtime
     // outdoor maps: solid cells can have a height (building blocks, border walls) with open sky
     // above, and floors can be resurfaced per cell (road, sidewalk, lawn)
@@ -26,43 +37,112 @@ export class Level {
     this.groundOf = new Int16Array(W * D).fill(-1);
     this.boxes = [];                        // prop colliders {min:Vector3, max:Vector3, mat, kind}
     this.boxGrid = new Map();
+    this.hasGround = this.multi;   // zombies follow floor heights (stairs, upper storeys)
     this._layout();
   }
 
-  idx(x, z) { return z * W + x; }
+  idx(x, z, f = 0) { return f * this.WD + z * W + x; }
   inside(x, z) { return x >= 0 && z >= 0 && x < W && z < D; }
-  cell(x, z) { return this.inside(x, z) ? this.cells[z * W + x] : SOLID; }
-  zoneOf(x, z) { return this.inside(x, z) ? this.zone[z * W + x] : -1; }
-  zoneAt(px, pz) { return this.zoneOf(Math.floor(px), Math.floor(pz)); }
-  zoneData(px, pz) { const z = this.zoneAt(px, pz); return z >= 0 ? ZONES[z] : null; }
-  ceilAt(px, pz) {
+  cell(x, z, f = 0) { return this.inside(x, z) && f >= 0 && f < this.F ? this.cells[f * this.WD + z * W + x] : SOLID; }
+  zoneOf(x, z, f = 0) { return this.inside(x, z) && f >= 0 && f < this.F ? this.zone[f * this.WD + z * W + x] : -1; }
+  /** zone index at a world point (py picks the floor on stacked maps) */
+  zoneAt(px, pz, py = 0) { return this.zoneOf(Math.floor(px), Math.floor(pz), this.multi ? this.floorAt(px, py, pz) : 0); }
+  zoneData(px, pz, py = 0) { const z = this.zoneAt(px, pz, py); return z >= 0 ? ZONES[z] : null; }
+  ceilAt(px, pz, py = 0) {
+    if (this.multi) { const f = this.floorAt(px, py, pz), s = this.span(Math.floor(px), Math.floor(pz), f, px, pz); return s ? s[1] : this.base[f] + 3; }
     const x = Math.floor(px), z = Math.floor(pz), c = this.cell(x, z);
     if (c === DOOR) return DOOR_H;
     const zi = this.zoneOf(x, z);
     return zi >= 0 ? ZONES[zi].h : 3;
   }
 
+  // ------------------------------------------------------------------ floors
+  /** floor height a zone adds over its storey's base at a point (raised landings, stair ramps) */
+  static lift(zn, px, pz) {
+    if (!zn) return 0;
+    const r = zn.ramp;
+    if (!r) return zn.lift || 0;
+    const c = r.axis === 'x' ? px : pz, t = Math.min(1, Math.max(0, (c - r.a) / (r.b - r.a)));
+    return (r.y0 || 0) + (r.y1 - (r.y0 || 0)) * t;
+  }
+  /** world floor height of a cell column on floor f, at the point (px, pz) inside it */
+  floorH(px, pz, f = 0) {
+    const x = Math.floor(px), z = Math.floor(pz), zi = this.zoneOf(x, z, f);
+    const c = this.cell(x, z, f);
+    if (zi < 0) return this.base[f];
+    const zn = ZONES[zi];
+    return this.base[f] + (c === AIR || !zn.ramp ? Level.lift(zn, px, pz) : 0);
+  }
+  /** open world interval [lo, hi] of a cell column on floor f, or null (solid / void) */
+  span(x, z, f, px = x + 0.5, pz = z + 0.5) {
+    const c = this.cell(x, z, f), b = this.base[f];
+    if (c === AIR) { const zn = ZONES[this.zone[this.idx(x, z, f)]]; return [b + Level.lift(zn, px, pz), b + zn.h]; }
+    if (c === DOOR || c === WINDOW) {
+      const zn = ZONES[this.zone[this.idx(x, z, f)]], l = zn && !zn.ramp ? zn.lift || 0 : 0;
+      return c === DOOR ? [b + l, b + l + DOOR_H] : [b + l + SILL, b + l + HEAD];
+    }
+    if (c === SOLID && f === this.F - 1 && this.inside(x, z)) { const sh = this.solidH[z * W + x]; if (sh > 0) return [b + sh, SKY_TOP]; }
+    return null;
+  }
+  /** the storey an agent at (px, py, pz) stands in: the highest floor whose open span it is in (or just above the floor of) */
+  floorAt(px, py, pz) {
+    if (!this.multi) return 0;
+    const x = Math.floor(px), z = Math.floor(pz);
+    for (let f = this.F - 1; f >= 0; f--) {
+      const s = this.span(x, z, f, px, pz);
+      if (s && py >= s[0] - RAMP_TOL && py <= s[1]) return f;
+    }
+    for (let f = this.F - 1; f > 0; f--) if (py >= this.base[f] - RAMP_TOL) return f;
+    return 0;
+  }
+  /** the open span containing world height y at a point, or null; out = [lo, hi, f] */
+  spanAt(x, z, y, px, pz, out = _sp) {
+    for (let f = this.F - 1; f >= 0; f--) {
+      const s = this.span(x, z, f, px, pz);
+      if (s && y >= s[0] - 1e-4 && y <= s[1] + 1e-4) { out[0] = s[0]; out[1] = s[1]; out[2] = f; return out; }
+    }
+    return null;
+  }
+
   _layout() {
+    const WD = this.WD;
     ZONES.forEach((zn, i) => {
+      const f = zn.f || 0;
       for (let z = zn.z0; z < zn.z1; z++) for (let x = zn.x0; x < zn.x1; x++) {
-        this.cells[this.idx(x, z)] = AIR; this.zone[this.idx(x, z)] = i;
+        const k = this.idx(x, z, f);
+        if (this.multi && this.cells[k] !== SOLID) console.warn(`[level] zone ${zn.key} overlaps zone ${ZONES[this.zone[k]]?.key} at ${x},${z} floor ${f}`);
+        this.cells[k] = AIR; this.zone[k] = i;
       }
     });
     const { doors: DOORS, windows: WINDOWS, innerWalls: INNER_WALLS = [] } = this.map;
-    for (const [x0, z0, x1, z1] of INNER_WALLS)
-      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.cells[this.idx(x, z)] = SOLID;
+    for (const [x0, z0, x1, z1, f = 0] of INNER_WALLS)
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.cells[this.idx(x, z, f)] = SOLID;
     const carve = (list, type) => {
-      for (const [x0, z0, x1, z1] of list)
+      for (const [x0, z0, x1, z1, f = 0] of list)
         for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
-          this.cells[this.idx(x, z)] = type;
+          this.cells[this.idx(x, z, f)] = type;
           // inherit a zone from an adjacent room for styling
-          const n = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => this.zoneOf(x + dx, z + dz)).filter((v) => v >= 0);
-          this.zone[this.idx(x, z)] = n.length ? n[0] : 0;
+          const n = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => this.zoneOf(x + dx, z + dz, f)).filter((v) => v >= 0);
+          this.zone[this.idx(x, z, f)] = n.length ? n[0] : 0;
         }
     };
     carve(DOORS, DOOR);
     carve(WINDOWS, WINDOW);
     this.doors = DOORS; this.windows = WINDOWS;
+    if (this.multi) {
+      // tall rooms punch through the storeys above them
+      ZONES.forEach((zn) => {
+        const f = zn.f || 0, top = this.base[f] + zn.h;
+        for (let g = f + 1; g < this.F; g++) {
+          if (this.base[g] >= top - 0.05) break;
+          for (let z = zn.z0; z < zn.z1; z++) for (let x = zn.x0; x < zn.x1; x++) {
+            const k = this.idx(x, z, g);
+            if (this.cells[k] !== SOLID) { console.warn(`[level] ${zn.key} (floor ${f}) rises into an open cell at ${x},${z} floor ${g}`); continue; }
+            this.cells[k] = VOID;
+          }
+        }
+      });
+    }
     this._outdoor();
   }
 
@@ -142,6 +222,8 @@ export class Level {
       else gb.quad(V(x, y, z), V(x + 1, y, z), V(x + 1, y, z + 1), V(x, y, z + 1), V(0, -1, 0), mat, tile);
     };
 
+    if (this.multi) { this._geoMulti(gb, mats, face, hface, wallMat, floorOf, tileOf); return gb; }
+
     for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
       const c = this.cell(x, z);
       const zi = this.zone[this.idx(x, z)];
@@ -193,6 +275,100 @@ export class Level {
     return gb;
   }
 
+  /**
+   * Stacked-floor geometry. Every open cell draws, toward each neighbour, the parts of its own span
+   * that no open span of the neighbouring column covers: walls, lintels over doors, window jambs,
+   * slab edges and shaft walls all fall out of that one rule. Stair zones get treads and risers.
+   */
+  _geoMulti(gb, mats, face, hface, wallMat, floorOf, tileOf) {
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const cover = (x, z) => {
+      const out = [];
+      for (let f = 0; f < this.F; f++) {
+        const s = this.span(x, z, f); if (!s) continue;
+        const zn = ZONES[this.zoneOf(x, z, f)];
+        out.push([this.cell(x, z, f) === AIR && zn?.ramp ? this.base[f] : s[0], s[1]]);   // a stair column is closed by its own steps
+      }
+      return out;
+    };
+    const minus = (lo, hi, cov) => {
+      let parts = [[lo, hi]];
+      for (const [a, b] of cov) {
+        const next = [];
+        for (const [p, q] of parts) {
+          if (b <= p || a >= q) { next.push([p, q]); continue; }
+          if (a > p) next.push([p, a]);
+          if (b < q) next.push([b, q]);
+        }
+        parts = next;
+      }
+      return parts.filter(([p, q]) => q - p > 0.01);
+    };
+    for (let f = 0; f < this.F; f++) for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+      const c = this.cell(x, z, f);
+      if (c !== AIR && c !== DOOR && c !== WINDOW) continue;
+      const i = this.idx(x, z), zi = this.zoneOf(x, z, f), zn = ZONES[zi], s = this.span(x, z, f);
+      const ramp = c === AIR && !!zn.ramp, lo = ramp ? this.base[f] : s[0], hi = s[1];
+      const wm = c === DOOR ? mats.darkSteel : c === WINDOW ? mats.painted.gray : wallMat(zi);
+      const wt = c === AIR ? tileOf(wm, 2.4) : 1;
+      for (const [dx, dz] of dirs) {
+        for (const [y0, y1] of minus(lo, hi, cover(x + dx, z + dz))) face(x + dx, z + dz, -dx, -dz, y0, y1, wm, wt);
+      }
+      if (!ramp) {
+        const fm = c === WINDOW ? mats.painted.gray : floorOf(i, zn);
+        hface(x, z, s[0], true, fm, c === WINDOW ? 1 : tileOf(fm, zn.floor === 'floorTile' ? 1.2 : zn.floor === 'floorDiamond' ? 1.0 : 4));
+      }
+      hface(x, z, hi, false, c === DOOR ? mats.darkSteel : c === WINDOW ? mats.painted.gray : mats.ceiling, c === AIR ? 4 : 1);
+    }
+    for (const zn of ZONES) if (zn.ramp) this._stairs(gb, zn, mats, floorOf, tileOf);
+  }
+
+  /** treads and risers for a ramp zone (collision stays the smooth ramp through the tread centres) */
+  _stairs(gb, zn, mats, floorOf, tileOf) {
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const f = zn.f || 0, B = this.base[f], r = zn.ramp, X = r.axis === 'x';
+    const y0 = B + (r.y0 || 0), y1 = B + r.y1, R = y1 - y0;
+    const n = Math.max(1, Math.round(Math.abs(R) / 0.175)), run = (r.b - r.a) / n;
+    const c0 = X ? zn.x0 : zn.z0, c1 = X ? zn.x1 : zn.z1;      // along the flight
+    const w0 = X ? zn.z0 : zn.x0, w1 = X ? zn.z1 : zn.x1;      // across it
+    const m = mats[zn.stairMat] || floorOf(this.idx(zn.x0, zn.z0), zn), t = tileOf(m, 1.2);
+    // axis-aligned rectangles in flight coordinates (u along, w across)
+    const top = (ua, ub, y) => {
+      const u0 = Math.min(ua, ub), u1 = Math.max(ua, ub);
+      if (u1 - u0 < 1e-3) return;
+      if (X) gb.quad(V(u0, y, w1), V(u1, y, w1), V(u1, y, w0), V(u0, y, w0), V(0, 1, 0), m, t);
+      else gb.quad(V(w0, y, u1), V(w1, y, u1), V(w1, y, u0), V(w0, y, u0), V(0, 1, 0), m, t);
+    };
+    const riser = (u, ya, yb, sgn) => {   // a vertical face across the flight at u, facing sgn along it
+      if (yb - ya < 1e-3) return;
+      if (X) { if (sgn > 0) gb.quad(V(u, ya, w1), V(u, ya, w0), V(u, yb, w0), V(u, yb, w1), V(1, 0, 0), m, t); else gb.quad(V(u, ya, w0), V(u, ya, w1), V(u, yb, w1), V(u, yb, w0), V(-1, 0, 0), m, t); }
+      else if (sgn > 0) gb.quad(V(w0, ya, u), V(w1, ya, u), V(w1, yb, u), V(w0, yb, u), V(0, 0, 1), m, t);
+      else gb.quad(V(w1, ya, u), V(w0, ya, u), V(w0, yb, u), V(w1, yb, u), V(0, 0, -1), m, t);
+    };
+    const side = (wSide, ua, ub, yb) => {   // the flight's open side: closes the step from the storey floor
+      const u0 = Math.min(ua, ub), u1 = Math.max(ua, ub), out = wSide === w0 ? -1 : 1;
+      const cx = X ? Math.floor((u0 + u1) / 2) : (out < 0 ? w0 - 1 : w1), cz = X ? (out < 0 ? w0 - 1 : w1) : Math.floor((u0 + u1) / 2);
+      if (this.cell(cx, cz, f) === SOLID || yb - B < 1e-3) return;
+      if (X) { if (out > 0) gb.quad(V(u0, B, wSide), V(u1, B, wSide), V(u1, yb, wSide), V(u0, yb, wSide), V(0, 0, 1), m, t); else gb.quad(V(u1, B, wSide), V(u0, B, wSide), V(u0, yb, wSide), V(u1, yb, wSide), V(0, 0, -1), m, t); }
+      else if (out > 0) gb.quad(V(wSide, B, u1), V(wSide, B, u0), V(wSide, yb, u0), V(wSide, yb, u1), V(1, 0, 0), m, t);
+      else gb.quad(V(wSide, B, u0), V(wSide, B, u1), V(wSide, yb, u1), V(wSide, yb, u0), V(-1, 0, 0), m, t);
+    };
+    const dir = Math.sign(r.b - r.a);
+    // landings at either end of the flight inside the zone
+    const uLo = dir > 0 ? c0 : c1, uHi = dir > 0 ? c1 : c0;
+    top(uLo, r.a, y0); top(r.b, uHi, y1);
+    for (const ws of [w0, w1]) { side(ws, uLo, r.a, y0); side(ws, r.b, uHi, y1); }
+    let prevY = y0;
+    for (let k = 0; k <= n; k++) {
+      const ya = y0 + (k * R) / n;
+      const ua = k === 0 ? r.a : r.a + (k - 0.5) * run, ub = k === n ? r.b : r.a + (k + 0.5) * run;
+      top(ua, ub, ya);
+      if (k > 0) riser(ua, Math.min(prevY, ya), Math.max(prevY, ya), R > 0 ? -dir : dir);
+      for (const ws of [w0, w1]) side(ws, ua, ub, ya);
+      prevY = ya;
+    }
+  }
+
   // ------------------------------------------------------------------ colliders
   addBox(min, max, opts = {}) {
     const b = { min: min.clone(), max: max.clone(), kind: opts.kind || 'metal', nav: opts.nav !== false, solid: opts.solid !== false, id: this.boxes.length };
@@ -213,8 +389,8 @@ export class Level {
   }
 
   /** seal / unseal an inclusive cell rectangle (runtime doors) */
-  setSealed(x0, z0, x1, z1, on) {
-    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (this.inside(x, z)) this.sealed[this.idx(x, z)] = on ? 1 : 0;
+  setSealed(x0, z0, x1, z1, on, f = 0) {
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (this.inside(x, z)) this.sealed[this.idx(x, z, f)] = on ? 1 : 0;
     this.navVersion++;
   }
 
@@ -230,27 +406,46 @@ export class Level {
   finalizeNav() {
     // mark cells blocked by props (coverage-based)
     for (const b of this.boxes) {
-      if (!b.nav || b.max.y < 0.45 || b.min.y > 1.6) continue;
+      if (!b.nav) continue;
+      if (!this.multi && (b.max.y < 0.45 || b.min.y > 1.6)) continue;
       const x0 = Math.floor(b.min.x), x1 = Math.floor(b.max.x - 1e-4), z0 = Math.floor(b.min.z), z1 = Math.floor(b.max.z - 1e-4);
       for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
         if (!this.inside(x, z)) continue;
         const ox = Math.min(b.max.x, x + 1) - Math.max(b.min.x, x);
         const oz = Math.min(b.max.z, z + 1) - Math.max(b.min.z, z);
-        if (ox * oz > 0.3) this.blocked[this.idx(x, z)] = 1;
+        if (ox * oz <= 0.3) continue;
+        if (!this.multi) { this.blocked[this.idx(x, z)] = 1; continue; }
+        // stacked maps: block the cell on every storey the box stands in at body height
+        for (let f = 0; f < this.F; f++) {
+          const g = this.floorH(x + 0.5, z + 0.5, f);
+          if (b.max.y - g >= 0.45 && b.min.y - g <= 1.6) this.blocked[this.idx(x, z, f)] = 1;
+        }
       }
     }
   }
 
-  walkable(x, z) {
-    const c = this.cell(x, z);
-    return (c === AIR || c === DOOR) && !this.blocked[z * W + x] && !this.sealed[z * W + x];
+  walkable(x, z, f = 0) {
+    const c = this.cell(x, z, f), i = f * this.WD + z * W + x;
+    return (c === AIR || c === DOOR) && !this.blocked[i] && !this.sealed[i];
   }
 
   /** resolve a vertical cylinder against walls and props. Returns true if collided. */
   collide(pos, radius, height, stepUp = 0.4) {
     let hit = false;
     const cx = Math.floor(pos.x), cz = Math.floor(pos.z);
-    for (let z = cz - 1; z <= cz + 1; z++) for (let x = cx - 1; x <= cx + 1; x++) {
+    if (this.multi) {
+      // a column blocks unless one of its open spans holds the body (feet within a step of its floor)
+      for (let z = cz - 1; z <= cz + 1; z++) for (let x = cx - 1; x <= cx + 1; x++) {
+        const qx = Math.max(x, Math.min(pos.x, x + 1)), qz = Math.max(z, Math.min(pos.z, z + 1));
+        if ((qx - pos.x) ** 2 + (qz - pos.z) ** 2 >= radius * radius) continue;
+        let open = false;
+        for (let f = this.F - 1; f >= 0 && !open; f--) {
+          const s = this.span(x, z, f, qx, qz);
+          if (s && this.cells[this.idx(x, z, f)] !== WINDOW && pos.y >= s[0] - Math.max(stepUp, RAMP_TOL) && pos.y + Math.min(height, 0.9) <= s[1]) open = true;   // ceilings are handled by the mover, not as walls
+        }
+        if (!open && this._pushOut(pos, radius, x, z, x + 1, z + 1)) hit = true;
+      }
+    } else for (let z = cz - 1; z <= cz + 1; z++) for (let x = cx - 1; x <= cx + 1; x++) {
       const c = this.cell(x, z);
       if (c === AIR || c === DOOR) continue;
       if (c === WINDOW && (pos.y > HEAD || pos.y + height < SILL)) continue;
@@ -283,7 +478,7 @@ export class Level {
 
   /** highest prop top under a circle that is reachable from footY */
   groundAt(x, z, r, footY, stepUp = 0.45) {
-    let g = 0;
+    let g = this.multi ? this.floorH(x, z, this.floorAt(x, footY, z)) : 0;
     for (const b of this.boxesNear(x, z, r + 0.2)) {
       if (!b.solid) continue;
       if (b.max.y > footY + stepUp) continue;
@@ -296,6 +491,7 @@ export class Level {
   // ------------------------------------------------------------------ ray casting
   /** world ray cast: returns {t, point, normal, kind} or null */
   raycast(o, d, maxT = 200, opts = {}) {
+    if (this.multi) return this._raycastMulti(o, d, maxT);
     let best = null;
     // grid DDA
     let x = Math.floor(o.x), z = Math.floor(o.z);
@@ -334,6 +530,57 @@ export class Level {
     return best;
   }
 
+  /** stacked-floor ray: grid DDA where each column is the open span holding the ray's height */
+  _raycastMulti(o, d, maxT) {
+    let best = null;
+    let x = Math.floor(o.x), z = Math.floor(o.z);
+    const sx = d.x > 0 ? 1 : -1, sz = d.z > 0 ? 1 : -1;
+    const tdx = d.x !== 0 ? Math.abs(1 / d.x) : Infinity, tdz = d.z !== 0 ? Math.abs(1 / d.z) : Infinity;
+    let tmx = d.x !== 0 ? ((sx > 0 ? x + 1 : x) - o.x) / d.x : Infinity;
+    let tmz = d.z !== 0 ? ((sz > 0 ? z + 1 : z) - o.z) / d.z : Infinity;
+    let t = 0, axis = -1;
+    for (let it = 0; it < 600; it++) {
+      const px = o.x + d.x * t, pz = o.z + d.z * t, y = o.y + d.y * t;
+      // a point exactly on a cell edge: sample just inside the cell being entered
+      const ix = Math.min(x + 1 - 1e-4, Math.max(x + 1e-4, px)), iz = Math.min(z + 1 - 1e-4, Math.max(z + 1e-4, pz));
+      const s = this.spanAt(x, z, y, ix, iz);
+      if (!s) {
+        const n = new THREE.Vector3();
+        if (axis === 0) n.x = -sx; else if (axis === 1) n.z = -sz; else n.y = 1;
+        best = { t, normal: n, kind: 'concrete', world: true };
+        break;
+      }
+      const f = s[2], hi = s[1];
+      const tNext = Math.min(tmx, tmz), tEnd = Math.min(tNext, maxT);
+      // floor (flat or a ramp: height is linear inside a cell, so is the ray's clearance)
+      const ex = Math.min(x + 1 - 1e-4, Math.max(x + 1e-4, o.x + d.x * tEnd)), ez = Math.min(z + 1 - 1e-4, Math.max(z + 1e-4, o.z + d.z * tEnd));
+      const c0 = y - s[0], c1 = o.y + d.y * tEnd - this._spanLo(x, z, f, ex, ez);
+      if (c1 < 0 && c0 >= -1e-4) {
+        const tl = t + (tEnd - t) * (c0 / Math.max(1e-6, c0 - c1));
+        best = { t: tl, normal: this._floorNormal(x, z, f), kind: 'floor', world: true }; break;
+      }
+      if (d.y > 0) {
+        const th = (hi - o.y) / d.y;
+        if (th >= t && th <= tEnd) { best = { t: th, normal: new THREE.Vector3(0, -1, 0), kind: 'concrete', world: true }; break; }
+      }
+      if (tNext >= maxT) break;
+      t = tNext;
+      if (tmx < tmz) { x += sx; tmx += tdx; axis = 0; } else { z += sz; tmz += tdz; axis = 1; }
+    }
+    const limit = best ? best.t : maxT;
+    const hb = this.raycastBoxes(o, d, limit);
+    if (hb) best = hb;
+    if (best) best.point = o.clone().addScaledVector(d, best.t);
+    return best;
+  }
+  _spanLo(x, z, f, px, pz) { const s = this.span(x, z, f, px, pz); return s ? s[0] : -1e9; }
+  _floorNormal(x, z, f) {
+    const zn = ZONES[this.zoneOf(x, z, f)], r = zn?.ramp;
+    if (!r || this.cell(x, z, f) !== AIR) return new THREE.Vector3(0, 1, 0);
+    const k = (r.y1 - (r.y0 || 0)) / (r.b - r.a);
+    return r.axis === 'x' ? new THREE.Vector3(-k, 1, 0).normalize() : new THREE.Vector3(0, 1, -k).normalize();
+  }
+
   raycastBoxes(o, d, maxT) {
     let best = null, bestT = maxT;
     // walk the 4m bucket grid along the ray
@@ -353,7 +600,8 @@ export class Level {
   }
 
   /** 2D line of sight over the grid (eye height considered for windows) */
-  los(ax, az, bx, bz, y = 1.5) {
+  los(ax, az, bx, bz, y = 1.5, ya = 0, yb = ya) {
+    if (this.multi) return this.los3(ax, ya + y, az, bx, yb + y, bz);
     const dx = bx - ax, dz = bz - az, dist = Math.hypot(dx, dz);
     const n = Math.ceil(dist * 3);
     for (let i = 1; i < n; i++) {
@@ -365,10 +613,32 @@ export class Level {
     return true;
   }
 
-  /** walk-line test (no windows, no blocked cells) */
-  walkLine(ax, az, bx, bz) {
+  /** 3D line of sight between world points over the cell grid (stacked floors; props ignored) */
+  los3(ax, ay, az, bx, by, bz) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, dist = Math.hypot(dx, dy, dz);
+    const n = Math.ceil(dist * 3);
+    for (let i = 1; i < n; i++) {
+      const t = i / n, px = ax + dx * t, py = ay + dy * t, pz = az + dz * t;
+      const x = Math.floor(px), z = Math.floor(pz);
+      const s = this.spanAt(x, z, py, px, pz);
+      if (!s || this.sealed[this.idx(x, z, s[2])]) return false;
+    }
+    return true;
+  }
+
+  /** walk-line test (no windows, no blocked cells) on floor f */
+  walkLine(ax, az, bx, bz, f = 0) {
     const dx = bx - ax, dz = bz - az, dist = Math.hypot(dx, dz);
     const n = Math.ceil(dist * 3);
+    if (this.multi) {
+      let h = this.floorH(ax, az, f);
+      for (let i = 1; i <= n; i++) {
+        const t = i / n, px = ax + dx * t, pz = az + dz * t;
+        if (!this.walkable(Math.floor(px), Math.floor(pz), f)) return false;
+        const g = this.floorH(px, pz, f); if (Math.abs(g - h) > 0.4) return false; h = g;
+      }
+      return true;
+    }
     for (let i = 1; i <= n; i++) {
       const t = i / n;
       if (!this.walkable(Math.floor(ax + dx * t), Math.floor(az + dz * t))) return false;
@@ -378,6 +648,7 @@ export class Level {
 }
 
 const _inv = new THREE.Vector3();
+const _sp = [0, 0, 0];
 export function rayBox(o, d, mn, mx) {
   _inv.set(1 / d.x, 1 / d.y, 1 / d.z);
   let t1 = (mn.x - o.x) * _inv.x, t2 = (mx.x - o.x) * _inv.x;

@@ -19,6 +19,8 @@ export const SHARED = {
   tReflect: { value: null },
   reflectMatrix: { value: new THREE.Matrix4() },
   reflectOn: { value: 0 },
+  reflectY: { value: 0 },      // height of the mirrored floor plane (stacked maps: the camera's storey)
+  reflectBand: { value: 1e9 }, // stacked maps: only floors within this of reflectY use the mirror
 };
 
 export const GI_PARS = /* glsl */`
@@ -117,7 +119,7 @@ export function patchMaterial(mat, opts = {}) {
       (o.tint ? 'uniform vec3 uTint;\n' : '') +
       (o.vm ? 'uniform vec3 uBare; uniform float uBareRough, uBareMetal, uCavity; varying vec3 vWear; varying vec3 vLPos;\n' : '') +
       'uniform float uWet;\n' +
-      (o.planar ? 'uniform sampler2D tReflect; uniform float reflectOn; varying vec4 vReflCoord;\n' : '') +
+      (o.planar ? 'uniform sampler2D tReflect; uniform float reflectOn, reflectY, reflectBand; varying vec4 vReflCoord;\n' : '') +
       /* glsl */`
       float atBlend = 0.0; vec2 atUv2 = vec2(0.0);
       const mat2 atRot = mat2(0.8, -0.6, 0.6, 0.8);
@@ -310,7 +312,7 @@ export const GI_LIGHTS_CHUNK = /* glsl */`
           vec3 wR = reflect(-wV, wN);
           vec3 specGI = giRad(normalize(mix(wR, wN, material.roughness * material.roughness)));
           #ifdef USE_PLANAR
-            if (reflectOn > 0.5) {
+            if (reflectOn > 0.5 && abs(vWPos.y - reflectY) < reflectBand) {
               vec4 rc = vReflCoord;
               rc.xy += (normal.xy) * 0.06 * rc.w * (1.0 - puddle * 0.7);
               vec2 ruv = rc.xy / rc.w;

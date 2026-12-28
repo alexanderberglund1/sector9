@@ -116,8 +116,9 @@ export class Survivor extends Zombie {
     if (this.mode === 'follow') {
       // stay a few metres off the player's shoulder; jog to catch up
       if (pd > 3.2) {
-        if (ctx.level.walkLine(me.x, me.z, P.x, P.z)) { tx = P.x; tz = P.z; }
-        else { ctx.flow.waypoint(me.x, me.z, _wp); tx = _wp.x; tz = _wp.z; }
+        const L = ctx.level, f = L.multi ? L.floorAt(me.x, me.y, me.z) : 0;
+        if ((!L.multi || L.floorAt(P.x, P.y, P.z) === f) && L.walkLine(me.x, me.z, P.x, P.z, f)) { tx = P.x; tz = P.z; }
+        else { ctx.flow.waypoint(me.x, me.z, _wp, f); tx = _wp.x; tz = _wp.z; }
         speed = pd > 7 ? this.opts.jog : this.opts.walk * clamp((pd - 2.6) / 1.6, 0.35, 1.25);
       }
     } else if (this.mode === 'path' && this.path && !this.arrived) {

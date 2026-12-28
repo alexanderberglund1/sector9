@@ -175,7 +175,7 @@ export class Mission {
     }
     if (s.type === 'interact') {
       const p = this._nearestPoint(Infinity); if (!p) return null;
-      if (p.zone && this.g.level.zoneData(P.x, P.z)?.key !== p.zone) {
+      if (p.zone && this.g.level.zoneData(P.x, P.z, P.y)?.key !== p.zone) {
         this.waypointLabel = 'SEARCH ' + (this.g.level.map.zones.find((q) => q.key === p.zone)?.name || '');
         return this._zoneCenter(p.zone);
       }
@@ -256,7 +256,8 @@ export class Mission {
       m.glow = this._glow(p.at, 0xffb040, 0.6);
       this.markers.push(m);
     }
-    if (s.spawn) for (const [type, x, z] of s.spawn) this.targets.push(this.g.spawnZombie(type, x, z, this._mods(s)));
+    const L = this.g.level;
+    if (s.spawn) for (const [type, x, z, f = 0] of s.spawn) this.targets.push(this.g.spawnZombie(type, x, z, this._mods(s), L.multi ? L.floorH(x, z, f) : 0));
     this._openDoors(s.openStart);
     // unplayed instructions from the previous step are stale now; story lines from 'done' stay
     this.g.radio.drop('brief');
@@ -460,7 +461,7 @@ export class Mission {
     this._horde(dt, s);
     switch (s.type) {
       case 'reach': {
-        const ok = s.at ? Math.hypot(P.x - s.at[0], P.z - s.at[1]) < (s.r || 2) : g.level.zoneData(P.x, P.z)?.key === s.zone;
+        const ok = s.at ? Math.hypot(P.x - s.at[0], P.z - s.at[1]) < (s.r || 2) : g.level.zoneData(P.x, P.z, P.y)?.key === s.zone;
         if (ok) this._finish();
         break;
       }
@@ -536,7 +537,7 @@ export class Mission {
     const p = g.waves.spawnPoint(h.minD || 12);
     this.spawnCd = rnd(...(h.rate || [2, 4]));
     if (!p) return;
-    g.spawnZombie(pick(h.mix), p.x, p.z, this._mods(s));
+    g.spawnZombie(pick(h.mix), p.x, p.z, this._mods(s), p.y);
     this.spawned++;
   }
 

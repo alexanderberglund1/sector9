@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 await page.addInitScript(() => { let s = 777; Math.random = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; });
-await page.goto('http://127.0.0.1:5173/?map=' + (process.env.MAP || 'marrow') + (process.env.Q || ''));
+await page.goto('http://127.0.0.1:' + (process.env.PORT || 5173) + '/?map=' + (process.env.MAP || 'marrow') + (process.env.Q || ''));
 await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
 await page.addStyleTag({ content: '#hud,#center-msg{display:none!important}' });
 await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true; g.waves.prepT = 1e9; g.flashOn = false; });

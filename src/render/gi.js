@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { shadowSeesProxies } from './lightpatch.js';
 import { SHARED } from './materials.js';
-import { W, D, ZONES, AIR, DOOR, DOOR_H } from '../world/level.js';
+import { W, D, ZONES, AIR, DOOR, DOOR_H, WINDOW } from '../world/level.js';
 
 const GI_VERSION = 10;
 const TILE = 16;
@@ -29,6 +29,14 @@ export class GIVolume {
     this.spacing = new THREE.Vector3(2, 1.55, 2);
     this.origin = new THREE.Vector3(0.5, 0.35, 0.5);
     this.nx = Math.ceil(W / 2); this.ny = 6; this.nz = Math.ceil(D / 2);
+    if (level.multi) {
+      // stacked floors: the volume spans every storey. Rows stay on the 1.55 m lattice from the lowest
+      // floor, so with 4.65 m floor-to-floor each storey gets its own rows and the slab row between
+      // them is invalid (validity-weighted filtering then never blends light through a floor)
+      let top = 0; for (const zn of ZONES) top = Math.max(top, level.base[zn.f || 0] + zn.h);
+      this.origin.y = level.base[0] + 0.35;
+      this.ny = Math.ceil((top - level.base[0]) / this.spacing.y) + 1;
+    }
     this.count = this.nx * this.ny * this.nz;
     this._buildTables();
   }
@@ -63,6 +71,14 @@ export class GIVolume {
 
   _valid(p) {
     const L = this.level;
+    if (L.multi) {
+      const x = Math.floor(p.x), z = Math.floor(p.z), s = L.spanAt(x, z, p.y, p.x, p.z);
+      if (!s || p.y > s[1] - 0.12 || L.cell(x, z, s[2]) === WINDOW) return false;   // not in a window opening
+      for (const b of L.boxesNear(p.x, p.z, 0.6)) {
+        if (p.x > b.min.x - 0.08 && p.x < b.max.x + 0.08 && p.z > b.min.z - 0.08 && p.z < b.max.z + 0.08 && p.y > b.min.y - 0.08 && p.y < b.max.y + 0.08) return false;
+      }
+      return true;
+    }
     const x = Math.floor(p.x), z = Math.floor(p.z), c = L.cell(x, z);
     if (c !== AIR && c !== DOOR) return false;
     const top = c === DOOR ? DOOR_H : ZONES[L.zoneOf(x, z)].h;
@@ -71,6 +87,12 @@ export class GIVolume {
       if (p.x > b.min.x - 0.08 && p.x < b.max.x + 0.08 && p.z > b.min.z - 0.08 && p.z < b.max.z + 0.08 && p.y > b.min.y - 0.08 && p.y < b.max.y + 0.08) return false;
     }
     return true;
+  }
+
+  /** can a probe (cluster) see a fixture: 2D grid sight, or true 3D on stacked floors */
+  _see(a, f) {
+    const L = this.level;
+    return L.multi ? L.los3(a.x, a.y, a.z, f.x, f.y - 0.15, f.z) : L.los(a.x, a.z, f.x, f.z, 1.5);
   }
 
   hashKey(fixtures) {
@@ -90,7 +112,7 @@ export class GIVolume {
     for (let iz = 0; iz < this.nz; iz++) for (let iy = 0; iy < this.ny; iy++) for (let ix = 0; ix < this.nx; ix++) {
       this.probePos(ix, iy, iz, p);
       if (!this._valid(p)) continue;
-      const zone = this.level.zoneAt(p.x, p.z);
+      const zone = this.level.zoneAt(p.x, p.z, p.y);
       const cl = zone + ':' + Math.floor(p.x / 12) + ':' + Math.floor(p.z / 12);
       probes.push({ idx: ix + iy * this.nx + iz * this.nx * this.ny, pos: p.clone(), cl, zone });
     }
@@ -108,7 +130,7 @@ export class GIVolume {
       const cand = bakeable.map((f) => {
         const d = f.pos.distanceTo(c.center);
         const same = f.zone === c.zone;
-        const ok = same || (d < 14 && this.level.los(c.center.x, c.center.z, f.pos.x, f.pos.z, 1.5));
+        const ok = same || (d < 14 && this._see(c.center, f.pos));
         return { f, d: same ? d : d + 6, ok };
       }).filter((e) => e.ok).sort((a, b) => a.d - b.d).slice(0, BAKE_LIGHTS);
       c.lights = cand.map((e) => e.f);
@@ -167,7 +189,7 @@ export class GIVolume {
         v.subVectors(pr.pos, f.pos);
         const d = Math.max(v.length(), 1e-3), R = f.range * 1.6;
         if (d > R) continue;
-        if (f.zone !== pr.zone && !(d < 14 && this.level.los(pr.pos.x, pr.pos.z, f.pos.x, f.pos.z, 1.5))) continue;
+        if (f.zone !== pr.zone && !(d < 14 && this._see(pr.pos, f.pos))) continue;
         const fall = (1 - (d / R) ** 4) ** 2 / Math.max(d * d, 0.3);
         const cosT = v.dot(f.dir) / d, co = Math.cos(f.angle), ci = Math.cos(f.angle * (1 - f.penumbra));
         const w = f.intensity * fall * (0.25 + 0.75 * THREE.MathUtils.smoothstep(cosT, co, Math.max(ci, co + 1e-3)));

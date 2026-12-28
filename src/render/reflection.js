@@ -1,4 +1,4 @@
-// Planar reflection of the scene about the floor plane (y = 0) with an oblique near
+// Planar reflection of the scene about the floor plane (y = planeY, 0 on single-floor maps) with an oblique near
 // plane. Floors sample it with normal-map distortion and roughness-driven mip blur.
 import * as THREE from 'three';
 import { SHARED } from './materials.js';
@@ -16,6 +16,7 @@ export class PlanarReflection {
 
   render(renderer, scene, camera, rt) {
     if (!rt) { SHARED.reflectOn.value = 0; return; }
+    planePos.y = this.planeY || 0; SHARED.reflectY.value = planePos.y; SHARED.reflectBand.value = this.band ?? 1e9;
     camPos.setFromMatrixPosition(camera.matrixWorld);
     rot.extractRotation(camera.matrixWorld);
     lookAt.set(0, 0, -1).applyMatrix4(rot).add(camPos);
