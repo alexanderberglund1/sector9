@@ -610,6 +610,61 @@ export class HospitalKit {
     for (let i = 0; i <= Math.round(L / 1.5); i++) f.box(-L / 2 + 0.03 + i * (L - 0.06) / Math.round(L / 1.5), SILL + h / 2, 0, 0.06, h, 0.07, fm);
   }
 
+  // ------------------------------------------------------------------ records, laundry, plant
+  /** steel records shelving (len along local x, open faces ±z): five shelves of box files and folders, gaps, a few on the floor */
+  fileShelf(x, y, z, yaw, len = 2.4, o = {}) {
+    const M = this.M, f = this.F(x, y, z, yaw), r = rng(o.seed ?? Math.floor(x * 31 + z * 17 + y));
+    const D = 0.62, H = 2.1, cols = [M.painted.blue, M.painted.red, M.painted.white, M.painted.green, M.cardboard, M.painted.cream];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) f.box(sx * (len / 2 - 0.02), H / 2, sz * (D / 2 - 0.02), 0.035, H, 0.035, M.painted.gray);
+    for (let k = 0; k < 6; k++) {
+      const sy = 0.08 + k * 0.4;
+      f.box(0, sy, 0, len, 0.025, D, M.painted.gray);
+      if (k === 5) break;
+      for (let lx = -len / 2 + 0.06; lx < len / 2 - 0.1;) {
+        const w = 0.06 + r() * 0.05, h = 0.26 + r() * 0.08;
+        if (r() < 0.12) { lx += 0.2 + r() * 0.3; continue; }                       // a gap where files were pulled
+        const lean = r() < 0.08 ? 0.3 : 0;
+        for (const side of [-1, 1]) f.box(lx + w / 2, sy + 0.012 + h / 2, side * D / 4, w, h, D / 2 - 0.04, cols[(r() * cols.length) | 0], { rz: lean, cast: false });
+        lx += w + 0.004;
+      }
+    }
+    for (let i = 0; i < (o.spill ?? 3); i++) f.box(-len / 2 + r() * len, 0.01 + i * 0.004, (r() < 0.5 ? -1 : 1) * (D / 2 + 0.2 + r() * 0.4), 0.24, 0.006, 0.31, M.paper, { ry: r() * 3, cast: false });
+    this.col(x, y, z, yaw, len / 2 + 0.03, D / 2 + 0.03, H, 'wood', { decal: true });
+  }
+
+  /** laundry cart: steel frame, canvas bag of linen, castors */
+  linenCart(x, y, z, yaw, o = {}) {
+    const M = this.M, f = this.F(x, y, z, yaw, o.tipped ? 1.5 : 0);
+    const W = 0.6, L = 0.9, H = 0.95;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { f.box(sx * W / 2, H / 2 + 0.08, sz * L / 2, 0.025, H, 0.025, M.chrome); f.cyl(sx * W / 2, 0.05, sz * L / 2, 0.045, 0.035, M.rubber, { rz: Math.PI / 2, seg: 10 }); }
+    for (const sy of [0.12, H + 0.06]) { f.box(0, sy, L / 2, W, 0.02, 0.02, M.chrome); f.box(0, sy, -L / 2, W, 0.02, 0.02, M.chrome); f.box(W / 2, sy, 0, 0.02, 0.02, L, M.chrome); f.box(-W / 2, sy, 0, 0.02, 0.02, L, M.chrome); }
+    f.rbox(0, 0.62, 0, W - 0.04, 0.9, L - 0.04, 0.06, M.curtain.blue);
+    f.rbox(0.02, H + 0.06, 0.05, W - 0.1, 0.16, L - 0.2, 0.07, M.linen, { cast: false });
+    this.col(x, y, z, yaw, W / 2 + 0.03, L / 2 + 0.03, o.tipped ? 0.65 : H + 0.1, 'metal', { porous: 0.7 });
+  }
+
+  /** horizontal boiler / calorifier on saddles, with a flue up to the ceiling (o.ceilY) and a gauge */
+  boiler(x, y, z, yaw, o = {}) {
+    const M = this.M, f = this.F(x, y, z, yaw), R = 0.75, L = o.len || 3.2, cy = 0.35 + R, mat = o.mat || M.painted.teal;
+    f.cyl(0, cy, 0, R, L, mat, { rx: Math.PI / 2, seg: 28 });
+    for (const sz of [-1, 1]) { f.cyl(0, cy, sz * L / 2, R * 0.96, 0.08, M.darkSteel, { rx: Math.PI / 2, seg: 28 }); f.box(0, 0.25, sz * (L / 2 - 0.4), R * 1.6, 0.5, 0.18, M.darkSteel); }
+    for (let k = -1; k <= 1; k++) f.cyl(0, cy, k * L / 3, R + 0.02, 0.05, M.darkSteel, { rx: Math.PI / 2, seg: 28, cast: false });
+    f.cyl(0, cy + R + 0.12, L / 2 - 0.5, 0.12, 0.25, M.steel, { seg: 12 });                                   // valve neck
+    f.cyl(0.35, cy + 0.2, L / 2 + 0.05, 0.08, 0.03, M.plasticCream, { rx: Math.PI / 2, seg: 16, cast: false });  // gauge
+    if (o.ceilY) { const h = o.ceilY - y - (cy + R); if (h > 0.1) f.cyl(0, cy + R + h / 2, -L / 2 + 0.6, 0.18, h, M.steel, { seg: 14 }); }
+    this.col(x, y, z, yaw, R + 0.05, L / 2 + 0.05, cy + R, 'metal', { decal: true });
+  }
+
+  /** circulation pump on a plinth with its motor and two pipe stubs */
+  pump(x, y, z, yaw) {
+    const M = this.M, f = this.F(x, y, z, yaw);
+    f.box(0, 0.08, 0, 0.9, 0.16, 0.6, M.painted.gray);
+    f.cyl(-0.12, 0.42, 0, 0.2, 0.5, M.painted.blue, { rz: Math.PI / 2, seg: 18 });
+    f.cyl(0.25, 0.42, 0, 0.17, 0.3, M.darkSteel, { seg: 16 });
+    for (const sz of [-1, 1]) f.cyl(0.25, 0.42, sz * 0.3, 0.09, 0.3, M.steel, { rx: Math.PI / 2, seg: 12 });
+    this.col(x, y, z, yaw, 0.5, 0.4, 0.7, 'metal', { decal: true });
+  }
+
   // ------------------------------------------------------------------ wayfinding and protection
   /** double-sided sign hung from the ceiling on two rods */
   hangSign(x, y, z, yaw, text, ceilY, o = {}) {

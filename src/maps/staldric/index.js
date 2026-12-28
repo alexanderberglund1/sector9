@@ -106,6 +106,10 @@ function dress(kit, lights) {
     if (i < 3) K.curtain([x + 2, 35.5], [x + 2, 39.9], F1, ceil(1), { open: [0.2, 0.6, 0.1][i], mat: M.curtain.green });
   }
   K.crashCart(32.5, F1, 28.5, -Math.PI / 2, { open: true });
+  K.nurseStation(42, F1, 30.2, 0, 4.0, { label: 'RECEPTION' });
+  // admitting: clerks' desks along the north wall, records shelving behind the door
+  for (const x of [17.5, 22.5, 27.5]) K.controlDesk(x, F1, 15.4, 0, 1.6, { deadOne: x === 22.5 ? 1 : -1 });
+  K.fileShelf(31.5, F1, 19.2, 0, 2.4, { seed: 5 });
   K.hangSign(41, F1 + 2.55, 26.6, 0, 'WARDS  ·  OR  2F', ceil(1), { w: 1.8 });
   K.floorLine([[15, 24], [33, 24], [41, 24], [41, 30]], F1, 'blue');
   K.bumperRail([1.05, 22.2], [33.8, 22.2], F1, [0, 1]);
@@ -144,11 +148,22 @@ function dress(kit, lights) {
   K.railing([35.05, 37.95], [51.95, 37.95], F2, { glass: true });
   K.railing([51.95, 30.05], [51.95, 37.95], F2, { glass: true });
   K.hangSign(28, F2 + 2.55, 25.4, Math.PI, 'OR  ·  RECORDS  ·  STAIR B', ceil(2), { w: 2.0 });
-  // records: shelving runs
-  for (let x = 3; x < 12; x += 2.5) for (const z of [30, 34.5]) kit.box(x, F2, z, 0.6, 2.1, 3.2, M.painted.gray);
+  // records: two banks of shelving either side of a central aisle, the clerk's desk at the back
+  for (const z of [29.6, 32.1, 34.6, 37.1]) for (const x of [3.2, 9.3]) K.fileShelf(x, F2, z, 0, 2.4, { seed: x * 7 + z, spill: z === 34.6 ? 6 : 2 });
+  K.controlDesk(9.3, F2, 39.6, Math.PI, 1.8, { deadOne: 0, chair: true });
+  // ward corridor: abandoned beds and carts the fight flows around
+  K.bed(34, F2, 24, 1.25, { sheet: 'stripped', rails: 'down', pole: false, seed: 91 });
+  K.linenCart(17, F2, 23.1, 0.25); K.linenCart(44.5, F2, 24.9, 1.9, { tipped: true }); K.linenCart(8.5, F2, 24.8, -0.3);
+  K.crashCart(51, F2, 23.0, 0.4, { open: true });
   // ---- F0: plant, morgue
-  for (const [x, z] of [[6, 32], [12, 32], [6, 40], [12, 40]]) kit.box(x, F0, z, 2.6, 2.4, 3.4, M.painted.teal);
-  for (const [x, z] of [[22, 30], [22, 36], [22, 42]]) kit.box(x, F0, z, 3.2, 1.6, 2.0, M.painted.gray);
+  // plant room: four boilers in two rows, pumps on plinths, pipe runs under the slab, drums (it floods in phase 4)
+  for (const [x, z] of [[5, 33], [11, 33], [5, 41], [11, 41]]) K.boiler(x, F0, z, 0, { ceilY: ceil(0), mat: x > 8 ? M.painted.gray : M.painted.teal });
+  // work lamps in the aisle between the boiler rows so the tanks read in the gloom
+  for (const x of [5, 11]) lights.add('cage', V(x, ceil(0) - 0.5, 37), { intensity: 55, flicker: x === 11 ? 1 : 0 });
+  for (const [x, z] of [[19, 31], [22, 31], [25, 31], [19, 41], [22, 41]]) K.pump(x, F0, z, Math.PI / 2);
+  for (const z of [30.2, 43.6]) kit.pipeRun(V(1.6, F0 + 2.75, z), V(28.4, F0 + 2.75, z), 0.14, M.painted.green, 3);
+  kit.pipeRun(V(1.6, F0 + 2.95, 37), V(28.4, F0 + 2.95, 37), 0.09, M.rusty || M.darkSteel, 3);
+  for (const [x, z, t] of [[26.5, 44.5, false], [27.3, 44.2, false], [26.9, 45.3, true]]) kit.drum(x, z, M.painted.yellow, { y: F0, tipped: t, rot: 1 });
   K.morgueCabinet(36, F0, 27.6, 0, 4, 3, { open: [[1, 0], [3, 2]] });
   K.morgueCabinet(44, F0, 27.6, 0, 4, 3, { open: [[0, 1]], empty: true });
   K.autopsyTable(38, F0, 34, Math.PI / 2); K.autopsyTable(45, F0, 34, Math.PI / 2);
