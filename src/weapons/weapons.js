@@ -448,7 +448,7 @@ export class WeaponSystem {
     for (const z of this.zombies.inRadius(P.pos, 2.0)) {
       const to = new THREE.Vector3(z.pos.x - P.pos.x, 0, z.pos.z - P.pos.z);
       const dist = to.length(); to.normalize();
-      if (dist > 1.6 + z.radius || to.dot(new THREE.Vector3(fwd.x, 0, fwd.z).normalize()) < 0.5) continue;
+      if (dist > 1.6 + z.radius || Math.abs(z.pos.y - P.pos.y) > 1.9 || to.dot(new THREE.Vector3(fwd.x, 0, fwd.z).normalize()) < 0.5) continue;
       const pt = new THREE.Vector3(z.pos.x, z.pos.y + 1.3 * z.scale, z.pos.z);
       // a bash into a raised riot shield from the front batters the shield and shoves the zombie back
       if (z.shieldUp && Math.sin(z.yaw) * -to.x + Math.cos(z.yaw) * -to.z > 0.35) {

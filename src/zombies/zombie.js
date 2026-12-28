@@ -260,6 +260,7 @@ export class Zombie {
     let sx = 0, sz = 0;
     for (const o of ctx.neighbors(this)) {
       if (o === this || o.dead || !o.active) continue;
+      if (Math.abs(o.pos.y - this.pos.y) > 1.6) continue;   // stacked maps: no shoving through a floor slab
       const ox = this.pos.x - o.pos.x, oz = this.pos.z - o.pos.z;
       const rr = this.radius + o.radius + 0.15;
       const d2 = ox * ox + oz * oz;

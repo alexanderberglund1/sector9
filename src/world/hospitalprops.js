@@ -63,6 +63,7 @@ export class HospitalKit {
   }
   /** collider along a straight segment (thin barriers: rails, counters) */
   colLine(a, b, y0, y1, t = 0.05, kind = 'metal') {
+    t = Math.max(t, 0.16);   // thin barriers stay thick enough that a shove cannot pop a body through to the far side
     this.level.addBox(V(Math.min(a[0], b[0]) - t, y0, Math.min(a[1], b[1]) - t), V(Math.max(a[0], b[0]) + t, y1, Math.max(a[1], b[1]) + t), { kind, noDecal: true, porous: 0.3 });
   }
 

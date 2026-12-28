@@ -315,6 +315,7 @@ export class Game {
     for (const z of this.zombies.active) {
       if (z.dead || z.decor) continue;
       if (z.type === 'crawler' ? (!P.onGround || P.pos.y > z.pos.y + 0.25) : P.pos.y > z.pos.y + 1.6) continue;   // jump clean over crawlers
+      if (z.pos.y > P.pos.y + P.height) continue;   // stacked maps: a zombie on the floor above does not shove you
       const dx = P.pos.x - z.pos.x, dz = P.pos.z - z.pos.z;
       const min = P.radius + (z.radius || 0.35) * 0.9;
       const d2 = dx * dx + dz * dz;
