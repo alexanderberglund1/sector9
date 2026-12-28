@@ -138,6 +138,8 @@ export class Zombie {
     const P = T.pos;
     const dx = P.x - this.pos.x, dz = P.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
+    // stacked maps: a target on another storey (straight above or below) is not 'right here'
+    const sameLevel = !ctx.level.multi || Math.abs(P.y - this.pos.y) < 1.9;
 
     // perception (staggered)
     this.losT -= dt;
@@ -205,7 +207,7 @@ export class Zombie {
 
     // ---------------- navigation target
     let tx, tz;
-    if (this.directOK || dist < 1.5) { tx = P.x; tz = P.z; }
+    if (this.directOK || (dist < 1.5 && sameLevel)) { tx = P.x; tz = P.z; }
     else {
       this.wpT -= dt;
       if (this.wpT <= 0) {
@@ -253,7 +255,7 @@ export class Zombie {
     const dl = Math.hypot(ddx, ddz) || 1;
     ddx /= dl; ddz /= dl;
     const stopDist = reach * 0.75;
-    if (dist < stopDist && (this.directOK || dist < 1.2)) speed *= clamp((dist - stopDist * 0.6) / (stopDist * 0.4), 0, 1);
+    if (dist < stopDist && (this.directOK || (dist < 1.2 && sameLevel))) speed *= clamp((dist - stopDist * 0.6) / (stopDist * 0.4), 0, 1);
     // separation
     let sx = 0, sz = 0;
     for (const o of ctx.neighbors(this)) {
@@ -283,7 +285,7 @@ export class Zombie {
     // stuck detection
     const fd = ctx.flow.distAt(this.pos.x, this.pos.z, ctx.level.multi ? ctx.level.floorAt(this.pos.x, this.pos.y, this.pos.z) : 0);
     if (fd < this.bestDist - 0.5) { this.bestDist = fd; this.stuckT = 0; } else this.stuckT += dt;
-    if (this.stuckT > 4 && dist > 3 && this.atk < 0) {
+    if (this.stuckT > 4 && (dist > 3 || !sameLevel) && this.atk < 0) {
       this.stuckT = 0; this.bestDist = Infinity;
       ctx.unstick && ctx.unstick(this);
     }
