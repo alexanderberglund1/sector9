@@ -365,7 +365,7 @@ export class WeaponSystem {
 
   _ray(o, dir, d, muzzleW, tracer, hitZ) {
     const L = this.level, Z = this.zombies;
-    const wh = L.raycast(o, dir, 220);
+    const wh = L.raycast(o, dir, 220, { bullet: true });
     const maxT = wh ? wh.t : 220;
     const exclude = new Set(), noShield = new Set();
     let dmg = d.dmg, endT = maxT;

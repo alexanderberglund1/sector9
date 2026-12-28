@@ -481,6 +481,7 @@ export class MaterialLib {
     M.laminate = simple({ color: 0xb9ad94, roughness: 0.4, metalness: 0 });
     M.laminateDark = simple({ color: 0x5d5246, roughness: 0.45, metalness: 0 });
     M.blood = simple({ color: 0x3a0605, roughness: 0.3, metalness: 0 });
+    M.screenLit = simple({ color: 0x050607, roughness: 0.12, metalness: 0, emissive: 0x4a9a88, emissiveIntensity: 1.5 });   // live hospital monitors (the shared screen glows faintly)
     // wired safety glass (control rooms, fire doors, records windows): a pale pane with a welded square mesh.
     // userData.tile 0.25 m per repeat = 3 cm squares
     {

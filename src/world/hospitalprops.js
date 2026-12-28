@@ -59,11 +59,11 @@ export class HospitalKit {
   col(x, y, z, yaw, hx, hz, h, kind = 'metal', o = {}) {
     const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
     const ax = hx * c + hz * s, az = hx * s + hz * c;
-    this.level.addBox(V(x - ax, y + (o.y0 || 0), z - az), V(x + ax, y + h, z + az), { kind, nav: o.nav, noDecal: !o.decal });   // open frames take no decals on their invisible collider faces
+    this.level.addBox(V(x - ax, y + (o.y0 || 0), z - az), V(x + ax, y + h, z + az), { kind, nav: o.nav, noDecal: !o.decal, porous: o.decal ? undefined : o.porous ?? 0.25 });   // open frames take no decals on their invisible collider faces
   }
   /** collider along a straight segment (thin barriers: rails, counters) */
   colLine(a, b, y0, y1, t = 0.05, kind = 'metal') {
-    this.level.addBox(V(Math.min(a[0], b[0]) - t, y0, Math.min(a[1], b[1]) - t), V(Math.max(a[0], b[0]) + t, y1, Math.max(a[1], b[1]) + t), { kind, noDecal: true });
+    this.level.addBox(V(Math.min(a[0], b[0]) - t, y0, Math.min(a[1], b[1]) - t), V(Math.max(a[0], b[0]) + t, y1, Math.max(a[1], b[1]) + t), { kind, noDecal: true, porous: 0.3 });
   }
 
   // ------------------------------------------------------------------ beds and trolleys
@@ -139,7 +139,7 @@ export class HospitalKit {
       }
     }
     if (o.pole !== false && r() < 0.5) this.ivPole(...f.world(-(Wd / 2 + 0.25), 0, -L / 2 + 0.35).toArray(), { seed: r() * 999 });
-    this.col(x, y, z, yaw, Wd / 2 + 0.05, L / 2, deck + mH + 0.1, 'metal');
+    this.col(x, y, z, yaw, Wd / 2 + 0.05, L / 2, deck + mH + 0.1, 'metal', { porous: 0.6 });   // the mattress stops most
   }
 
   /** emergency stretcher: pad on a scissor base, fold-down rails, push bars. o.tipped knocks it on its side */
@@ -206,10 +206,10 @@ export class HospitalKit {
     }
     if (o.pump !== false && r() < 0.7) {
       f.rbox(0, 1.25, 0.07, 0.16, 0.22, 0.12, 0.02, M.plasticCream);
-      f.box(0, 1.3, 0.132, 0.1, 0.05, 0.004, M.screen, { cast: false });
+      f.box(0, 1.3, 0.132, 0.1, 0.05, 0.004, (M.screenLit || M.screen), { cast: false });
       f.box(0, 1.2, 0.132, 0.1, 0.06, 0.004, M.plasticBlack, { cast: false });
     }
-    this.level.addBox(V(x - 0.08, y, z - 0.08), V(x + 0.08, y + 1.9, z + 0.08), { kind: 'metal', nav: false, noDecal: true });
+    this.level.addBox(V(x - 0.08, y, z - 0.08), V(x + 0.08, y + 1.9, z + 0.08), { kind: 'metal', nav: false, noDecal: true, porous: 0.15 });
   }
 
   /** folding wheelchair. o.tipped lays it on its side */
@@ -257,7 +257,7 @@ export class HospitalKit {
     for (const sx of [-1, 1]) f.box(sx * (Wd / 2 + 0.03), H + 0.1, 0, 0.02, 0.06, D + 0.06, M.plasticCream);
     // defibrillator with screen and paddles
     f.rbox(-0.12, H + 0.2, -0.02, 0.36, 0.24, 0.28, 0.03, M.plasticYellow);
-    f.box(-0.12, H + 0.24, 0.125, 0.2, 0.12, 0.005, M.screen, { cast: false });
+    f.box(-0.12, H + 0.24, 0.125, 0.2, 0.12, 0.005, (M.screenLit || M.screen), { cast: false });
     for (const k of [-1, 1]) f.rbox(0.2 + k * 0.06, H + 0.12, 0.05, 0.08, 0.06, 0.14, 0.02, M.plasticBlack);
     // oxygen cylinder in its side bracket, CPR board on the back
     f.cyl(Wd / 2 + 0.08, 0.55, 0.05, 0.07, 0.8, M.painted.green, { seg: 14 });
@@ -402,7 +402,7 @@ export class HospitalKit {
     for (let i = 0; i < 3; i++) f.box(len / 2 - 0.35, 0.18 + i * 0.22, -0.31, 0.5, 0.01, 0.01, M.chrome, { cast: false });
     for (let i = 0, n = Math.max(1, Math.floor(len / 1.5)); i < n; i++) {
       const mx = -len / 2 + (i + 0.5) * (len / n);
-      this.kit.monitor(...f.world(mx, 0.76, 0.05).toArray(), this.yawOf(f) + Math.PI, o.dead ? M.lampOff : M.screen);
+      this.kit.monitor(...f.world(mx, 0.76, 0.05).toArray(), this.yawOf(f) + Math.PI, o.dead ? M.lampOff : (M.screenLit || M.screen));
       f.box(mx, 0.765, -0.12, 0.42, 0.02, 0.14, M.plasticBlack, { cast: false });   // keyboard
     }
     // binders, loose papers, the phone, a chart rack
@@ -464,7 +464,7 @@ export class HospitalKit {
     if (!o.broken) f.box((wx0 + wx1) / 2, (wy0 + wy1) / 2, fz - 0.005, wx1 - wx0, wy1 - wy0, 0.006, M.glass, { cast: false });
     else for (let i = 0; i < 5; i++) f.box(wx0 + 0.05 + r() * 0.5, wy0 + 0.05 + r() * 1.2, fz - 0.005, 0.05 + r() * 0.12, 0.05 + r() * 0.15, 0.006, M.glass, { cast: false, rz: r() * 3 });
     f.box(0.33, 1.15, fz + 0.005, 0.2, 0.5, 0.012, M.darkSteel, { cast: false });   // keypad panel
-    f.box(0.33, 1.32, fz + 0.012, 0.13, 0.05, 0.004, o.lit ? M.lampGreen : M.screen, { cast: false });
+    f.box(0.33, 1.32, fz + 0.012, 0.13, 0.05, 0.004, o.lit ? M.lampGreen : (M.screenLit || M.screen), { cast: false });
     for (let i = 0; i < 12; i++) f.box(0.29 + (i % 3) * 0.04, 1.2 - Math.floor(i / 3) * 0.04, fz + 0.013, 0.03, 0.03, 0.004, M.steel, { cast: false });
     f.box(0.33, 0.95, fz + 0.012, 0.05, 0.08, 0.004, M.plasticBlack, { cast: false });   // coin / card slot
     f.box((wx0 + wx1) / 2, 0.25, fz + 0.005, wx1 - wx0 - 0.04, 0.16, 0.02, M.plasticBlack, { cast: false });   // delivery flap
@@ -548,7 +548,7 @@ export class HospitalKit {
     // the bore: a cold light strip along the top, the dark liner seam
     f.box(0, BY + BR - 0.03, 0, 0.12, 0.012, GD - 0.1, M.lampCold, { cast: false });
     // front panel: status display and the stop / table buttons
-    f.box(0, BY + 0.62, GD / 2 + 0.045, 0.34, 0.13, 0.01, o.dead ? M.lampOff : M.screen, { cast: false });
+    f.box(0, BY + 0.62, GD / 2 + 0.045, 0.34, 0.13, 0.01, o.dead ? M.lampOff : (M.screenLit || M.screen), { cast: false });
     for (const sx of [-1, 1]) {
       f.box(sx * 0.62, BY - 0.1, GD / 2 + 0.042, 0.16, 0.22, 0.012, M.plasticBlack, { cast: false });
       f.cyl(sx * 0.62, BY - 0.05, GD / 2 + 0.05, 0.022, 0.012, M.plasticRed, { rx: Math.PI / 2, seg: 10, cast: false });
@@ -586,7 +586,7 @@ export class HospitalKit {
     const n = Math.max(2, Math.round(len / 0.8));
     for (let i = 0; i < n; i++) {
       const mx = -len / 2 + (i + 0.5) * len / n;
-      this.kit.monitor(...f.world(mx, 0.76, 0.12).toArray(), yaw + Math.PI, o.dead || (o.deadOne === i) ? M.lampOff : M.screen);
+      this.kit.monitor(...f.world(mx, 0.76, 0.12).toArray(), yaw + Math.PI, o.dead || (o.deadOne === i) ? M.lampOff : (M.screenLit || M.screen));
       f.box(mx, 0.765, -0.12, 0.42, 0.02, 0.14, M.plasticBlack, { cast: false });
     }
     f.cyl(len / 2 - 0.25, 0.8, -0.05, 0.05, 0.05, M.plasticBlack, { seg: 12 });                    // intercom base

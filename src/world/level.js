@@ -379,7 +379,7 @@ export class Level {
 
   // ------------------------------------------------------------------ colliders
   addBox(min, max, opts = {}) {
-    const b = { min: min.clone(), max: max.clone(), kind: opts.kind || 'metal', nav: opts.nav !== false, solid: opts.solid !== false, noDecal: !!opts.noDecal, id: this.boxes.length };
+    const b = { min: min.clone(), max: max.clone(), kind: opts.kind || 'metal', nav: opts.nav !== false, solid: opts.solid !== false, noDecal: !!opts.noDecal, porous: opts.porous, id: this.boxes.length };
     if (opts.ground) this.hasGround = true;   // walkable surface props: zombies follow their height
     this.boxes.push(b);
     const x0 = Math.floor(min.x / 4), x1 = Math.floor(max.x / 4), z0 = Math.floor(min.z / 4), z1 = Math.floor(max.z / 4);
@@ -499,7 +499,7 @@ export class Level {
   // ------------------------------------------------------------------ ray casting
   /** world ray cast: returns {t, point, normal, kind} or null */
   raycast(o, d, maxT = 200, opts = {}) {
-    if (this.multi) return this._raycastMulti(o, d, maxT);
+    if (this.multi) return this._raycastMulti(o, d, maxT, opts);
     let best = null;
     // grid DDA
     let x = Math.floor(o.x), z = Math.floor(o.z);
@@ -532,14 +532,14 @@ export class Level {
     }
     const limit = best ? best.t : maxT;
     // props
-    const hb = this.raycastBoxes(o, d, limit);
+    const hb = this.raycastBoxes(o, d, limit, opts);
     if (hb) best = hb;
     if (best) best.point = o.clone().addScaledVector(d, best.t);
     return best;
   }
 
   /** stacked-floor ray: grid DDA where each column is the open span holding the ray's height */
-  _raycastMulti(o, d, maxT) {
+  _raycastMulti(o, d, maxT, opts = {}) {
     let best = null;
     let x = Math.floor(o.x), z = Math.floor(o.z);
     const sx = d.x > 0 ? 1 : -1, sz = d.z > 0 ? 1 : -1;
@@ -576,7 +576,7 @@ export class Level {
       if (tmx < tmz) { x += sx; tmx += tdx; axis = 0; } else { z += sz; tmz += tdz; axis = 1; }
     }
     const limit = best ? best.t : maxT;
-    const hb = this.raycastBoxes(o, d, limit);
+    const hb = this.raycastBoxes(o, d, limit, opts);
     if (hb) best = hb;
     if (best) best.point = o.clone().addScaledVector(d, best.t);
     return best;
@@ -589,7 +589,8 @@ export class Level {
     return r.axis === 'x' ? new THREE.Vector3(-k, 1, 0).normalize() : new THREE.Vector3(0, 1, -k).normalize();
   }
 
-  raycastBoxes(o, d, maxT) {
+  /** opts.bullet: porous boxes (open frames: gurneys, chairs, railings) stop only that fraction of bullets */
+  raycastBoxes(o, d, maxT, opts = {}) {
     let best = null, bestT = maxT;
     // walk the 4m bucket grid along the ray
     const seen = new Set();
@@ -600,6 +601,7 @@ export class Level {
       const px = o.x + d.x * tt, pz = o.z + d.z * tt;
       for (const b of this.boxesNear(px, pz, 2.2)) {
         if (seen.has(b)) continue; seen.add(b);
+        if (opts.bullet && b.porous !== undefined && Math.random() >= b.porous) continue;
         const r = rayBox(o, d, b.min, b.max);
         if (r && r.t >= 0 && r.t < bestT) { bestT = r.t; best = { t: r.t, normal: r.n, kind: b.kind, world: true, box: b }; }
       }
