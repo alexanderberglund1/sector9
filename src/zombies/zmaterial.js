@@ -98,6 +98,8 @@ const Z_FUNCS = /* glsl */`
 varying vec3 vRest; varying float vPart; varying float vAO;
 uniform vec4 zHits[${MAX_HITS}];
 uniform int zHitN;
+uniform float zHuman; // 1 = a living survivor: healthy skin and eyes, no decay
+uniform float zGlove, zCamo, zHood; uniform vec3 zGear;
 ${Z_COMMON}
 float zHeight; float zRoughV; float zWetV; float zMetalV;
 vec3 zombieSurface(){
@@ -105,6 +107,20 @@ vec3 zombieSurface(){
   vec3 sp = r + zSeed * 3.17;
   float ax = abs(r.x);
   zHeight = 0.; zWetV = 0.; zMetalV = 0.;
+  // ----- soldier kit: hard gear (scuffed polymer and cordura), lens glass, mask rubber
+  if (vPart > 5.5) {
+    if (vPart < 6.5) {
+      float wear = fbm3(sp * 9. + 3.), fib = n3(sp * 240.);
+      vec3 col = zGear * (0.78 + 0.32 * wear) * (0.9 + 0.12 * fib);
+      col = mix(col, col * vec3(0.7, 0.66, 0.6), smoothstep(0.55, 0.8, fbm3(sp * 3. + 40.)) * 0.5); // grime
+      zRoughV = 0.68 - wear * 0.12; zHeight = fib * 0.04 + wear * 0.08;
+      return col * mix(0.5, 1., vAO);
+    }
+    if (vPart < 7.5) { zRoughV = 0.03; zWetV = 1.; return vec3(0.012, 0.016, 0.02); }
+    float rb = n3(sp * 70.);
+    zRoughV = 0.45 + rb * 0.15; zHeight = rb * 0.2;
+    return vec3(0.028, 0.028, 0.026) * (0.8 + 0.4 * rb) * mix(0.45, 1., vAO);
+  }
   // ----- eyes: milky, clouded corneas with burst vessels, always wet
   if (vPart > 0.5 && vPart < 1.5) {
     vec3 c = vec3(sign(r.x)*0.032, 1.692, 0.094);
@@ -121,6 +137,15 @@ vec3 zombieSurface(){
     col = mix(col, col * 0.55, limbal);
     col = mix(col, vec3(0.42, 0.43, 0.4), pupil); // cataract instead of a black pupil
     col = mix(col, vec3(0.6, 0.62, 0.58), iris * 0.35); // corneal clouding
+    if (zHuman > 0.5) {
+      // living eye: off-white sclera with faint vessels, a fibrous iris, a black pupil, darker limbal ring
+      vec3 hIris = mix(vec3(0.16, 0.09, 0.04), vec3(0.2, 0.26, 0.3), step(0.6, fract(zSeed * 0.37)));
+      hIris *= 0.65 + 0.7 * n3(vec3(atan(d.y, d.x) * 14., d.z * 60., zSeed));
+      vec3 scl = mix(vec3(0.78, 0.74, 0.68), vec3(0.62, 0.3, 0.26), vein * 0.25) * (0.9 + 0.1 * n3(d * 30.));
+      col = mix(scl, hIris, iris);
+      col = mix(col, col * 0.35, limbal);
+      col = mix(col, vec3(0.012), smoothstep(0.958, 0.968, d.z));
+    }
     zRoughV = 0.04; zWetV = 1.;
     return col * 0.42 * mix(0.35, 1., vAO);
   }
@@ -131,6 +156,7 @@ vec3 zombieSurface(){
     float gum = step(1.615, r.y) * smoothstep(1.628, 1.632, r.y) + (1. - step(1.615, r.y)) * smoothstep(1.606, 1.6, r.y);
     vec3 col = mix(vec3(0.4, 0.33, 0.2), vec3(0.14, 0.08, 0.04), smoothstep(0.5, 0.8, rot));
     col = mix(col, vec3(0.2, 0.05, 0.04), gum * 0.7);
+    col = mix(col, mix(vec3(0.62, 0.58, 0.5), vec3(0.48, 0.2, 0.18), gum), zHuman);
     return col * mix(1., 0.55, step(r.y, 1.615));
   }
   // ----- hair: greasy, matted clumps
@@ -138,7 +164,7 @@ vec3 zombieSurface(){
     float strand = n3(vec3(vRest.x * 900., vRest.y * 60., vRest.z * 900.));
     vec3 base = mix(vec3(0.035, 0.028, 0.022), vec3(0.09, 0.065, 0.04), step(0.6, fract(zSeed * 0.61)));
     base = mix(base, vec3(0.16, 0.15, 0.14), step(0.8, fract(zSeed * 0.23)) * 0.6); // greying
-    zRoughV = 0.4; zWetV = 0.35;
+    zRoughV = mix(0.4, 0.5, zHuman); zWetV = 0.35 * (1. - zHuman);
     zHeight = strand * 0.3;
     return base * (0.55 + 0.9 * strand) * mix(0.6, 1., vAO);
   }
@@ -156,33 +182,37 @@ vec3 zombieSurface(){
   float wrinkW = smoothstep(1.71, 1.73, r.y) * smoothstep(1.77, 1.75, r.y) * step(0.06, r.z)
                + smoothstep(0.012, 0.0, abs(length(r.xy - vec2(sign(r.x) * 0.032, 1.692)) - 0.026)) * step(0.045, ax) * step(0.06, r.z) * 0.7;
   // sallow-green and grey-blue patches, darker at the extremities
-  skin = mix(skin, skin * vec3(0.9, 1.0, 0.72), smoothstep(0.45, 0.75, fbm3(sp * 2.2 + 60.)) * 0.6);
-  skin = mix(skin, skin * vec3(0.72, 0.78, 0.92), smoothstep(0.5, 0.8, fbm3(sp * 1.6 + 80.)) * 0.5);
+  float dk = 1. - zHuman; // decay amount
+  skin = mix(skin, skin * vec3(0.9, 1.0, 0.72), smoothstep(0.45, 0.75, fbm3(sp * 2.2 + 60.)) * 0.6 * dk);
+  skin = mix(skin, skin * vec3(0.72, 0.78, 0.92), smoothstep(0.5, 0.8, fbm3(sp * 1.6 + 80.)) * 0.5 * dk);
+  // living skin: warm flush on cheeks, nose, ears and knuckles
+  float flush = (smoothstep(0.03, 0.0, length(vec2(ax - 0.048, r.y - 1.655))) * step(0.05, r.z) + smoothstep(0.016, 0.0, length(vec2(r.x, r.y - 1.665))) * step(0.09, r.z) + c.hand * 0.4) * zHuman;
+  skin = mix(skin, skin * vec3(1.18, 0.9, 0.86), clamp(flush, 0., 1.) * 0.45);
   float extremity = max(c.hand, c.foot) + (vPart > 2.5 ? 1. : 0.);
   float tipN = vPart > 4.5 ? 1. : 0.; // fingertips: necrotic, with grimy broken nails
-  skin = mix(skin, skin * vec3(0.7, 0.58, 0.64), clamp(extremity, 0., 1.) * 0.35);
-  skin = mix(skin, vec3(0.07, 0.055, 0.05) * (0.6 + 0.8 * n3(sp * 400.)), tipN * 0.3);
+  skin = mix(skin, skin * vec3(0.7, 0.58, 0.64), clamp(extremity, 0., 1.) * 0.35 * dk);
+  skin = mix(skin, mix(vec3(0.07, 0.055, 0.05) * (0.6 + 0.8 * n3(sp * 400.)), skin * vec3(1.1, 0.95, 0.92), zHuman), tipN * 0.3);
   float veinN = 1. - abs(n3(sp * 26.) * 2. - 1.);
-  float veins = smoothstep(0.88, 0.97, veinN) * smoothstep(0.55, 0.8, n3(sp * 4.)) * (0.4 + 0.6 * zRot);
+  float veins = smoothstep(0.88, 0.97, veinN) * smoothstep(0.55, 0.8, n3(sp * 4.)) * (0.4 + 0.6 * zRot) * mix(1., 0.15, zHuman);
   skin = mix(skin, skin * vec3(0.62, 0.6, 0.82), veins * 0.45);
-  float bruise = smoothstep(0.58, 0.75, fbm3(sp * 3.5 + 5.));
+  float bruise = smoothstep(0.58, 0.75, fbm3(sp * 3.5 + 5.)) * dk;
   skin = mix(skin, vec3(0.26, 0.11, 0.19), bruise * 0.55);
-  float rot = smoothstep(0.6 - zRot * 0.12, 0.8, fbm3(sp * 5. + 9.));
+  float rot = smoothstep(0.6 - zRot * 0.12, 0.8, fbm3(sp * 5. + 9.)) * dk;
   skin = mix(skin, vec3(0.06, 0.07, 0.03), rot * 0.8);
   float grime = fbm3(sp * 2. + 40.);
-  skin *= 0.7 + 0.5 * grime;
+  skin *= mix(0.7 + 0.5 * grime, 0.9 + 0.18 * grime, zHuman);
   // face: sunken dark sockets, raw lid margins, bluish lips, dark gums inside the mouth
   vec2 ec = vec2(sign(r.x) * 0.032, 1.692);
   float eyeD = length((r.xy - ec) * vec2(1., 1.25));
   float eyeSock = smoothstep(0.036, 0.016, eyeD) * step(0.07, r.z);
-  skin *= 1. - eyeSock * 0.45;
+  skin *= 1. - eyeSock * mix(0.45, 0.12, zHuman);
   float lids = smoothstep(0.024, 0.016, eyeD) * step(0.085, r.z);
-  skin = mix(skin, skin * vec3(0.66, 0.56, 0.58), lids * 0.6); // bruised, purplish lids
+  skin = mix(skin, skin * mix(vec3(0.66, 0.56, 0.58), vec3(0.9, 0.84, 0.82), zHuman), lids * 0.6); // bruised, purplish lids
   float lidRim = smoothstep(0.0165, 0.0142, eyeD) * smoothstep(0.012, 0.0138, eyeD) * step(0.085, r.z);
-  skin = mix(skin, vec3(0.17, 0.07, 0.06), lidRim * 0.55);
+  skin = mix(skin, vec3(0.17, 0.07, 0.06), lidRim * mix(0.55, 0.3, zHuman));
   float lipD = length((r.xy - vec2(0., 1.62 - 0.006 * zAge)) * vec2(1., 1.7));
   float lips = smoothstep(0.034, 0.026, lipD) * step(0.088, r.z);
-  skin = mix(skin, vec3(0.22, 0.13, 0.17), lips * 0.7);
+  skin = mix(skin, mix(vec3(0.22, 0.13, 0.17), skin * vec3(1.08, 0.7, 0.68), zHuman), lips * 0.7);
   float mouthIn = smoothstep(0.034, 0.02, lipD) * (1. - step(0.1, r.z)) * step(0.06, r.z);
   skin = mix(skin, vec3(0.13, 0.015, 0.02), mouthIn * 0.9);
   float nostril = smoothstep(0.009, 0.004, length(vec2(ax - 0.0075, r.y - 1.6555))) * step(0.1, r.z);
@@ -193,9 +223,9 @@ vec3 zombieSurface(){
   skin = mix(skin, skin * vec3(0.35, 0.33, 0.3), clamp(scalp, 0., 1.) * hairN * 0.75); // stubble and thinning patches
   // procedural wounds with an inflamed rim
   float wN = fbm3(sp * 4.2 + 13.);
-  float wound = smoothstep(0.73 - zGore * 0.06, 0.76 - zGore * 0.06, wN) * (1. - c.hand);
-  float woundCore = smoothstep(0.79 - zGore * 0.06, 0.84, wN);
-  float woundRim = smoothstep(0.68 - zGore * 0.06, 0.73 - zGore * 0.06, wN) * (1. - wound) * (1. - c.hand);
+  float wound = smoothstep(0.73 - zGore * 0.06, 0.76 - zGore * 0.06, wN) * (1. - c.hand) * dk;
+  float woundCore = smoothstep(0.79 - zGore * 0.06, 0.84, wN) * dk;
+  float woundRim = smoothstep(0.68 - zGore * 0.06, 0.73 - zGore * 0.06, wN) * (1. - wound) * (1. - c.hand) * dk;
   skin = mix(skin, vec3(0.36, 0.14, 0.1), woundRim * 0.55);
   // mouth blood running down chin/neck/chest
   // runs from the mouth split into rivulets that end at different heights
@@ -204,7 +234,7 @@ vec3 zombieSurface(){
   float riv = abs(fract(rx * 26. + zSeed) - 0.5) * 2. / (0.35 + 0.9 * cw) + step(cw, 0.35) * 9.; // some cells carry no run
   float rivEnd = 1.45 - (0.08 + zBlood * 0.25) * h31(vec3(cell, zSeed, 1.));
   float drool = step(0.0, r.z) * smoothstep(0.06, 0.025, ax) * smoothstep(1.63, 1.6, r.y)
-              * max(smoothstep(1.56, 1.6, r.y), smoothstep(0.55, 0.2, riv) * smoothstep(rivEnd - 0.01, rivEnd + 0.02, r.y));
+              * max(smoothstep(1.56, 1.6, r.y), smoothstep(0.55, 0.2, riv) * smoothstep(rivEnd - 0.01, rivEnd + 0.02, r.y)) * dk;
   // dynamic hits
   float hitHole = 0., hitBlood = 0.;
   for (int i = 0; i < ${MAX_HITS}; i++){
@@ -224,6 +254,13 @@ vec3 zombieSurface(){
   float creaseL = (1. - abs(n3(vec3(r.x * 40., r.y * 150., r.z * 40.) + zSeed) * 2. - 1.)) * smoothstep(0.35, 0.75, n3(sp * 18.)) * crease * weaveK;
   vec3 shirtC = zShirt * (0.82 + 0.28 * weave) * (0.75 + 0.35 * fbm3(sp * 6.));
   vec3 pantsC = zPants * (0.82 + 0.28 * weave) * (0.75 + 0.35 * fbm3(sp * 5. + 3.));
+  if (zCamo > 0.5) {
+    // woodland-style camouflage: two blotch layers over the base tone, same pattern on both garments
+    vec3 cp = r * vec3(4.5, 2.6, 4.5) + zSeed;
+    float b1 = smoothstep(0.52, 0.56, fbm3(cp + 11.)), b2 = smoothstep(0.58, 0.62, fbm3(cp * 1.4 + 29.));
+    vec3 camo = mix(mix(zShirt, zShirt * vec3(0.55, 0.52, 0.42), b1), vec3(0.05, 0.047, 0.04), b2 * 0.85);
+    shirtC = camo * (0.85 + 0.22 * weave); pantsC = mix(camo, camo * vec3(1.05, 0.98, 0.9), 0.3) * (0.85 + 0.22 * weave);
+  }
   if (zCloth > 5.5) pantsC = shirtC;
   // seams: shoulders, flanks, outer trouser legs
   float seam = smoothstep(0.004, 0.0015, abs(abs(r.z) - 0.0)) * step(0.1, ax) * (c.torso + c.leg) * step(r.y, 1.42)
@@ -254,7 +291,7 @@ vec3 zombieSurface(){
     coatC *= 1. - pocket * 0.3;
     coatC = mix(coatC, vec3(0.75, 0.72, 0.6), tag * 0.5);
   }
-  float dirt = smoothstep(0.4, 0.8, fbm3(sp * 3. + 21.)) * 0.6 + smoothstep(0.5, 0.1, r.y) * 0.4;
+  float dirt = (smoothstep(0.4, 0.8, fbm3(sp * 3. + 21.)) * 0.6 + smoothstep(0.5, 0.1, r.y) * 0.4) * mix(1., 0.4, zHuman);
   vec3 clothC = c.shirt > 0.5 ? shirtC : pantsC;
   float cloth = max(c.shirt, c.pants);
   clothC *= 1. - seam * 0.3 - creaseL * 0.05;
@@ -262,6 +299,11 @@ vec3 zombieSurface(){
   coatC = mix(coatC, coatC * vec3(0.5, 0.42, 0.32), dirt * 0.9);
   vec3 col = mix(skin, clothC, cloth);
   col = mix(col, coatC, c.coat);
+  float glove = c.hand * zGlove;   // tactical gloves
+  col = mix(col, zGear * 0.45 * (0.8 + 0.3 * weave) * mix(0.5, 1., vAO), glove);
+  // CBRN hood / balaclava: knit fabric over the whole head and neck (the mask covers the face)
+  float hood = zHood * smoothstep(1.44, 1.47, r.y);
+  col = mix(col, vec3(0.032, 0.033, 0.03) * (0.75 + 0.5 * weave) * mix(0.5, 1., vAO), hood);
   // belt with a buckle, shoes with soles and laces
   vec3 beltC = vec3(0.045, 0.035, 0.03) * (0.8 + 0.4 * n3(sp * 200.));
   float buckle = c.belt * step(ax, 0.022) * step(0.05, r.z);
@@ -277,7 +319,7 @@ vec3 zombieSurface(){
   col *= 1. - fray * 0.4;
   // blood: soaks into cloth, runs from the mouth; fresh is dark and glossy, old is crusted brown
   float anyCloth = max(cloth, c.coat);
-  float soak = smoothstep(0.66 - zBlood * 0.12, 0.8, fbm3(sp * 2.5 + 31.)) + drool * 0.8;
+  float soak = (smoothstep(0.66 - zBlood * 0.12, 0.8, fbm3(sp * 2.5 + 31.)) + drool * 0.8) * dk;
   float bloodAll = clamp(max(max(soak * (anyCloth > 0.5 ? 1. : 0.6), drool), hitBlood), 0., 1.);
   float fresh = clamp(max(smoothstep(0.45, 0.8, n3(sp * 11.)), max(hitBlood, drool)), 0., 1.);
   vec3 bloodFresh = vec3(0.095, 0.004, 0.003), bloodDry = vec3(0.045, 0.02, 0.012);
@@ -295,7 +337,7 @@ vec3 zombieSurface(){
   zWetV = max(max(wound, wetBlood), hitHole);
   zWetV = max(zWetV, max(mouthIn, lidRim) * 0.8);
   float rough = mix(0.58 - rot * 0.2 - faceZ * 0.12 + pores * 0.12, 0.9, anyCloth);
-  rough = mix(rough, 0.62, c.shoe); rough = mix(rough, 0.85, sole);
+  rough = mix(rough, 0.62, c.shoe); rough = mix(rough, 0.85, sole); rough = mix(rough, 0.75, glove); rough = mix(rough, 0.9, hood);
   rough = mix(rough, 0.55, lips * 0.5);
   rough = mix(rough, 0.38, tipN * 0.5);
   rough = mix(rough, 0.8, bloodAll * (1. - fresh)); // dried blood is matte
@@ -315,7 +357,7 @@ export function createZombieMaterial() {
     zSeed: { value: 0 }, zSleeve: { value: 1.2 }, zPantsLo: { value: 0.1 }, zTear: { value: 0.5 }, zBlood: { value: 0.5 },
     zCloth: { value: 0 }, zH: { value: 1 }, zGore: { value: 0.3 }, zRot: { value: 0.3 }, zFat: { value: 0 }, zBare: { value: 0 }, zAge: { value: 0 },
     zSkin: { value: new THREE.Color(0.55, 0.52, 0.42) }, zShirt: { value: new THREE.Color(0.3, 0.3, 0.32) }, zPants: { value: new THREE.Color(0.12, 0.14, 0.2) },
-    zCoat: { value: new THREE.Color(0.6, 0.6, 0.57) }, zShoe: { value: new THREE.Color(0.06, 0.05, 0.045) },
+    zCoat: { value: new THREE.Color(0.6, 0.6, 0.57) }, zShoe: { value: new THREE.Color(0.06, 0.05, 0.045) }, zHuman: { value: 0 }, zGlove: { value: 0 }, zCamo: { value: 0 }, zHood: { value: 0 }, zGear: { value: new THREE.Color(0.2, 0.2, 0.15) },
     zHits: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector4(0, -10, 0, 0.03)) }, zHitN: { value: 0 },
   };
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0 });
@@ -400,5 +442,24 @@ export function randomizeLook(mat, variant, rnd = Math.random) {
   }
   if (variant === 'boss') { u.zCloth.value = OUTFIT.PANTS; u.zSkin.value.setRGB(0.26, 0.17, 0.15); u.zRot.value = 1; u.zGore.value = 1; u.zBlood.value = 1; u.zPants.value.setRGB(0.15, 0.15, 0.15); u.zBare.value = 1; u.zFat.value = 0.004; }
   if (variant === 'crawler') { u.zTear.value = 0.95; u.zBlood.value = 1; u.zGore.value = 0.9; }
+  u.zHuman.value = 0; u.zGlove.value = 0; u.zCamo.value = 0; u.zHood.value = 0;
   u.zHitN.value = 0;
+}
+
+/** a living survivor's look. o: { skin, shirt, pants, shoe, coat, gear, cloth (OUTFIT), sleeve, seed, camo, gloves } */
+export function survivorLook(mat, o = {}) {
+  const u = mat.userData.local;
+  u.zSeed.value = o.seed ?? 7;
+  u.zSkin.value.setRGB(...(o.skin || [0.42, 0.3, 0.24]));
+  u.zShirt.value.setRGB(...(o.shirt || [0.2, 0.22, 0.18]));
+  u.zPants.value.setRGB(...(o.pants || [0.12, 0.12, 0.1]));
+  u.zShoe.value.setRGB(...(o.shoe || [0.04, 0.035, 0.03]));
+  u.zCoat.value.setRGB(...(o.coat || [0.6, 0.6, 0.57]));
+  u.zCloth.value = o.cloth ?? OUTFIT.CIVIL;
+  u.zSleeve.value = o.sleeve ?? 0.97; u.zPantsLo.value = 0.1;
+  u.zTear.value = -1.6; u.zBlood.value = 0; u.zGore.value = 0; u.zRot.value = 0;
+  u.zFat.value = o.fat ?? 0.001; u.zBare.value = 0; u.zAge.value = o.age ?? 0.3;
+  u.zGear.value.setRGB(...(o.gear || [0.2, 0.2, 0.15]));
+  u.zCamo.value = o.camo ? 1 : 0; u.zGlove.value = o.gloves ? 1 : 0; u.zHood.value = o.hood ? 1 : 0;
+  u.zHuman.value = 1; u.zHitN.value = 0;
 }

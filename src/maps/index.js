@@ -3,6 +3,7 @@
 // Maps are loaded lazily so a chapter only downloads its own code.
 export const MAPS = {
   sector9: () => import('./sector9/index.js'),
+  marrow: () => import('./marrow/index.js'),
 };
 
 export async function loadMap(id) {

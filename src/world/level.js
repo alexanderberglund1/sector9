@@ -4,6 +4,7 @@ import { GeoBuilder } from './geobuilder.js';
 
 export const SOLID = 0, AIR = 1, DOOR = 2, WINDOW = 3;
 export const DOOR_H = 2.6, SILL = 1.0, HEAD = 2.2;
+export const SKY_TOP = 40;   // ray ceiling of open-sky zones
 
 // Map-dependent dimensions/zones. Live bindings: set by the Level constructor so nav/gi
 // (which import them) always see the active map. Only one map is loaded at a time.
@@ -18,6 +19,11 @@ export class Level {
     this.blocked = new Uint8Array(W * D);  // nav blocked by props
     this.sealed = new Uint8Array(W * D);   // closed doors/shutters: solid for nav, sight and sound
     this.navVersion = 0;                   // bumps whenever walkability changes at runtime
+    // outdoor maps: solid cells can have a height (building blocks, border walls) with open sky
+    // above, and floors can be resurfaced per cell (road, sidewalk, lawn)
+    this.solidH = new Float32Array(W * D);
+    this.blockOf = new Int16Array(W * D).fill(-1);
+    this.groundOf = new Int16Array(W * D).fill(-1);
     this.boxes = [];                        // prop colliders {min:Vector3, max:Vector3, mat, kind}
     this.boxGrid = new Map();
     this._layout();
@@ -57,7 +63,44 @@ export class Level {
     carve(DOORS, DOOR);
     carve(WINDOWS, WINDOW);
     this.doors = DOORS; this.windows = WINDOWS;
+    this._outdoor();
   }
+
+  /** building blocks, border walls and ground surfacing (outdoor maps; no-op indoors) */
+  _outdoor() {
+    const m = this.map, blocks = m.blocks || [];
+    this.blocks = blocks;
+    blocks.forEach((b, bi) => {
+      for (let z = b.z0; z < b.z1; z++) for (let x = b.x0; x < b.x1; x++) {
+        if (!this.inside(x, z)) continue;
+        const i = this.idx(x, z), zi = this.zone[i];
+        this.blockOf[i] = bi;
+        // the footprint is solid, except interior rooms (roofed zones) and carved doors/windows
+        if (this.cells[i] === AIR && (zi < 0 || ZONES[zi].sky)) this.cells[i] = SOLID;
+        if (this.cells[i] !== AIR) this.solidH[i] = b.h;
+      }
+    });
+    // border walls: unclaimed solid cells touching open sky get the map's border height
+    const bh = m.borderH ?? 3.2;
+    for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+      const i = this.idx(x, z);
+      if (this.cells[i] !== SOLID || this.blockOf[i] >= 0) continue;
+      let sky = false;
+      for (let dz = -1; dz <= 1 && !sky; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const nz = this.zoneOf(x + dx, z + dz);
+        if (nz >= 0 && ZONES[nz].sky && this.cell(x + dx, z + dz) !== SOLID) { sky = true; break; }
+      }
+      if (sky) this.solidH[i] = bh;
+    }
+    (m.ground || []).forEach(([x0, z0, x1, z1, key], gi) => {
+      for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) if (this.inside(x, z)) this.groundOf[this.idx(x, z)] = gi;
+    });
+  }
+
+  /** does any 4-neighbour lie under open sky (door and window cells in an outer wall) */
+  isSkyAdj(x, z) { return this.isSky(x + 1, z) || this.isSky(x - 1, z) || this.isSky(x, z + 1) || this.isSky(x, z - 1); }
+  /** is the cell under open sky */
+  isSky(x, z) { const zi = this.zoneOf(x, z); return zi >= 0 && !!ZONES[zi].sky && this.cell(x, z) !== SOLID; }
 
   /** open vertical interval at a cell [lo, hi]; null if solid */
   interval(x, z) {
@@ -65,7 +108,8 @@ export class Level {
     if (c === AIR) return [0, ZONES[this.zone[this.idx(x, z)]].h];
     if (c === DOOR) return [0, DOOR_H];
     if (c === WINDOW) return [SILL, HEAD];
-    return null;
+    const sh = this.solidH[this.idx(x, z)];
+    return sh > 0 ? [sh, SKY_TOP] : null;   // open air above a roof or border wall
   }
 
   // ------------------------------------------------------------------ geometry
@@ -75,6 +119,13 @@ export class Level {
     const V = (x, y, z) => new THREE.Vector3(x, y, z);
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     const wallMat = (zi) => mats.walls[ZONES[zi]?.wall || 'corridor'];
+    const blocks = this.blocks, map = this.map;
+    const tileOf = (m, d) => m.userData.tile ?? d;
+    // outdoor: facade / roof of a solid cell, wall top seen from a neighbouring zone
+    const facadeOf = (i) => { const b = this.blockOf[i]; return mats.facade?.[b >= 0 ? blocks[b].wall : map.borderWall] || mats.walls.corridor; };
+    const roofOf = (i) => { const b = this.blockOf[i]; return mats[b >= 0 ? blocks[b].roof || 'roofTar' : map.borderTop || 'roofTar'] || mats.ceiling; };
+    const sideTop = (i, nz) => (ZONES[nz].sky ? this.solidH[i] || ZONES[nz].h : ZONES[nz].h);
+    const floorOf = (i, zn) => { const g = this.groundOf[i]; return mats[g >= 0 ? map.ground[g][4] : zn.floor]; };
 
     // vertical face on the boundary between cell (x,z) and neighbor in dir (dx,dz), facing the neighbor
     const face = (x, z, dx, dz, y0, y1, mat, tile = 2.4) => {
@@ -94,30 +145,48 @@ export class Level {
       const c = this.cell(x, z);
       const zi = this.zone[this.idx(x, z)];
       if (c === SOLID) {
+        const i = this.idx(x, z), H = this.solidH[i];
         for (const [dx, dz] of dirs) {
           const nc = this.cell(x + dx, z + dz), nz = this.zoneOf(x + dx, z + dz);
-          if (nc === AIR) face(x, z, dx, dz, 0, ZONES[nz].h, wallMat(nz));
-          else if (nc === DOOR) face(x, z, dx, dz, 0, DOOR_H, mats.darkSteel, 1);
+          if (nc === AIR) {
+            const m = ZONES[nz].sky ? facadeOf(i) : wallMat(nz);
+            face(x, z, dx, dz, 0, sideTop(i, nz), m, tileOf(m, 2.4));
+          } else if (nc === DOOR) face(x, z, dx, dz, 0, DOOR_H, mats.darkSteel, 1);
           else if (nc === WINDOW) face(x, z, dx, dz, SILL, HEAD, mats.painted.gray, 1);
+          else if (H > 0 && this.inside(x + dx, z + dz)) {
+            // a lower solid neighbour (block next to border, step in a roofline): close the gap
+            const nh = this.solidH[this.idx(x + dx, z + dz)];
+            if (nh < H) { const m = facadeOf(i); face(x, z, dx, dz, nh, H, m, tileOf(m, 2.4)); }
+          }
         }
+        if (H > 0) { const m = roofOf(i); hface(x, z, H, true, m, tileOf(m, 4)); }
       } else if (c === DOOR || c === WINDOW) {
         let top = 0;
         for (const [dx, dz] of dirs) if (this.cell(x + dx, z + dz) === AIR) top = Math.max(top, ZONES[this.zoneOf(x + dx, z + dz)].h);
         const lo = c === DOOR ? DOOR_H : HEAD;
+        const i = this.idx(x, z), H = this.solidH[i] || (this.blockOf[i] >= 0 ? blocks[this.blockOf[i]].h : 0);
         for (const [dx, dz] of dirs) {
           const nc = this.cell(x + dx, z + dz), nz = this.zoneOf(x + dx, z + dz);
           if (nc === AIR) {
-            face(x, z, dx, dz, lo, ZONES[nz].h, wallMat(nz));
-            if (c === WINDOW) face(x, z, dx, dz, 0, SILL, wallMat(nz));
+            const sky = ZONES[nz].sky, m = sky ? facadeOf(i) : wallMat(nz), t = tileOf(m, 2.4);
+            face(x, z, dx, dz, lo, sky ? H || map.borderH || 3.2 : ZONES[nz].h, m, t);
+            if (c === WINDOW) face(x, z, dx, dz, 0, SILL, m, t);
           }
         }
         hface(x, z, lo, false, c === DOOR ? mats.darkSteel : mats.painted.gray, 1);
         if (c === WINDOW) hface(x, z, SILL, true, mats.painted.gray, 1);
-        if (c === DOOR) hface(x, z, 0, true, mats[ZONES[zi].floor], 4);
+        if (c === DOOR) { const m = floorOf(i, ZONES[zi]); hface(x, z, 0, true, m, tileOf(m, 4)); }
+        if (H > 0 && this.isSkyAdj(x, z)) { const m = roofOf(i); hface(x, z, H, true, m, tileOf(m, 4)); }
       } else if (c === AIR) {
-        const zn = ZONES[zi];
-        hface(x, z, 0, true, mats[zn.floor], zn.floor === 'floorTile' ? 1.2 : zn.floor === 'floorDiamond' ? 1.0 : 4);
-        hface(x, z, zn.h, false, mats.ceiling, 4);
+        const zn = ZONES[zi], i = this.idx(x, z);
+        const fm = floorOf(i, zn);
+        hface(x, z, 0, true, fm, tileOf(fm, zn.floor === 'floorTile' ? 1.2 : zn.floor === 'floorDiamond' ? 1.0 : 4));
+        if (!zn.sky) {
+          hface(x, z, zn.h, false, mats.ceiling, 4);
+          // an interior under a building block: the roof sits on top of it
+          const b = this.blockOf[i];
+          if (b >= 0) { const m = roofOf(i); hface(x, z, blocks[b].h, true, m, tileOf(m, 4)); }
+        }
       }
     }
     return gb;
@@ -126,6 +195,7 @@ export class Level {
   // ------------------------------------------------------------------ colliders
   addBox(min, max, opts = {}) {
     const b = { min: min.clone(), max: max.clone(), kind: opts.kind || 'metal', nav: opts.nav !== false, solid: opts.solid !== false, id: this.boxes.length };
+    if (opts.ground) this.hasGround = true;   // walkable surface props: zombies follow their height
     this.boxes.push(b);
     const x0 = Math.floor(min.x / 4), x1 = Math.floor(max.x / 4), z0 = Math.floor(min.z / 4), z1 = Math.floor(max.z / 4);
     for (let gz = z0; gz <= z1; gz++) for (let gx = x0; gx <= x1; gx++) {

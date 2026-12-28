@@ -77,27 +77,14 @@ export class GIVolume {
     let s = `v${GI_VERSION}|${this.nx}x${this.ny}x${this.nz}|`;
     for (const f of fixtures) if (f.bake && !f.off) s += (f.bakeOnly ? 'u' : '') + `${f.type}${f.pos.x.toFixed(1)},${f.pos.y.toFixed(1)},${f.pos.z.toFixed(1)},${f.intensity},${f.color.getHex()};`;
     s += this.level.boxes.length;
+    const A = this.level.map.outdoor && this.level.map.atmosphere;   // outdoor: sky and moon are baked too
+    if (A) s += '|sky1' + JSON.stringify([A.sky, A.moonColor, A.moonIntensity]);
     let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return 'gi_' + (h >>> 0).toString(16);
   }
 
-  // ------------------------------------------------------------------ baking
-  async bake(renderer, scene, lights, mats, onProgress) {
-    const key = this.hashKey(lights.fixtures);
-    let cached = await idbGet(key).catch(() => null);
-    if (!cached) {
-      // pre-baked lighting shipped with the build (public/gi/<key>.json)
-      try {
-        const r = await fetch(`./gi/${key}.json`);
-        if (r.ok) { const arr = await r.json(); if (arr.length === this.count * 13) cached = new Float32Array(arr); }
-      } catch { /* not shipped */ }
-    }
-    if (cached && cached.length === this.count * 13) {
-      this._upload(cached);
-      onProgress && onProgress(1, 'Lighting cache loaded');
-      return;
-    }
-    // ---- probe list
+  /** probe list and the bake light set of each probe cluster (shared by the bake and power tinting) */
+  _clusters(lights) {
     const probes = [];
     const p = new THREE.Vector3();
     for (let iz = 0; iz < this.nz; iz++) for (let iy = 0; iy < this.ny; iy++) for (let ix = 0; ix < this.nx; ix++) {
@@ -128,15 +115,138 @@ export class GIVolume {
       c.ups = c.lights.map((f) => f.companion).filter(Boolean);
     }
 
+    return { probes, clusters };
+  }
+
+  // ------------------------------------------------------------------ zone power
+  // The bake stores light from every fixture summed together. When a zone loses power the
+  // probes are re-tinted on the CPU: each probe's colour is scaled by how much of its bake
+  // light came from fixtures that are still powered (weights from the same cluster light sets
+  // the bake used: inverse square, range and cone, softened because bounce light spreads).
+  _prepPower(lights) {
+    const { probes, clusters } = this._clusters(lights);
+    const K = BAKE_LIGHTS * 2, n = this.count;
+    const fi = new Map(lights.fixtures.map((f, i) => [f, i]));
+    this._pIdx = new Int32Array(n * K).fill(-1);
+    this._pW = new Float32Array(n * K * 3);
+    this._pZone = new Int16Array(n).fill(-1);
+    const v = new THREE.Vector3();
+    for (const pr of probes) {
+      const c = clusters.get(pr.cl), set = [...c.lights, ...c.ups];
+      this._pZone[pr.idx] = pr.zone;
+      set.forEach((f, k) => {
+        v.subVectors(pr.pos, f.pos);
+        const d = Math.max(v.length(), 1e-3), R = f.range * 1.6;
+        if (d > R) return;
+        const fall = (1 - (d / R) ** 4) ** 2 / Math.max(d * d, 0.3);
+        const cosT = v.dot(f.dir) / d, co = Math.cos(f.angle), ci = Math.cos(f.angle * (1 - f.penumbra));
+        const cone = 0.25 + 0.75 * THREE.MathUtils.smoothstep(cosT, co, Math.max(ci, co + 1e-3));
+        const w = f.intensity * fall * cone, o = (pr.idx * K + k);
+        this._pIdx[o] = fi.get(f);
+        this._pW[o * 3] = w * f.color.r; this._pW[o * 3 + 1] = w * f.color.g; this._pW[o * 3 + 2] = w * f.color.b;
+      });
+    }
+    this._K = K;
+    // standby fittings are not in the bake: their bounce light is added on the fly. The scale
+    // comes from the bake itself: the median ratio of baked irradiance to summed light weight
+    const ratios = [];
+    for (const pr of probes) {
+      let sw = 0;
+      for (let k = 0; k < K; k++) { const o = pr.idx * K + k; if (this._pIdx[o] >= 0) sw += this._pW[o * 3] * 0.2126 + this._pW[o * 3 + 1] * 0.7152 + this._pW[o * 3 + 2] * 0.0722; }
+      const b = this._base, o = pr.idx * 13, bl = b[o] * 0.2126 + b[o + 1] * 0.7152 + b[o + 2] * 0.0722;
+      if (sw > 1e-4 && bl > 1e-5) ratios.push(bl / sw);
+    }
+    ratios.sort((a, b) => a - b);
+    this._kAdd = ratios.length ? ratios[ratios.length >> 1] : 0;
+    const S = lights.fixtures.filter((f) => f.standby);
+    const SK = 4;
+    this._sIdx = new Int32Array(n * SK).fill(-1); this._sW = new Float32Array(n * SK * 3); this._SK = SK;
+    for (const pr of probes) {
+      const cand = [];
+      for (const f of S) {
+        v.subVectors(pr.pos, f.pos);
+        const d = Math.max(v.length(), 1e-3), R = f.range * 1.6;
+        if (d > R) continue;
+        if (f.zone !== pr.zone && !(d < 14 && this.level.los(pr.pos.x, pr.pos.z, f.pos.x, f.pos.z, 1.5))) continue;
+        const fall = (1 - (d / R) ** 4) ** 2 / Math.max(d * d, 0.3);
+        const cosT = v.dot(f.dir) / d, co = Math.cos(f.angle), ci = Math.cos(f.angle * (1 - f.penumbra));
+        const w = f.intensity * fall * (0.25 + 0.75 * THREE.MathUtils.smoothstep(cosT, co, Math.max(ci, co + 1e-3)));
+        cand.push([w, f]);
+      }
+      cand.sort((a, b) => b[0] - a[0]);
+      cand.slice(0, SK).forEach(([w, f], k) => {
+        const o = pr.idx * SK + k;
+        this._sIdx[o] = fi.get(f);
+        this._sW[o * 3] = w * f.color.r; this._sW[o * 3 + 1] = w * f.color.g; this._sW[o * 3 + 2] = w * f.color.b;
+      });
+    }
+  }
+
+  /** re-tint the volume from each fixture's current circuit power (f.power, set by Lights.update) */
+  applyPower(lights) {
+    if (!this._base) return;
+    if (!this._pIdx) this._prepPower(lights);
+    const n = this.count, K = this._K, SK = this._SK, F = lights.fixtures, base = this._base;
+    const zoneMains = new Map();
+    for (const f of F) if (!f.battery && !zoneMains.has(f.zone)) zoneMains.set(f.zone, f.power ?? 1);
+    const toH = THREE.DataUtils.toHalfFloat, t0 = SHARED.giT0.value.image.data;
+    for (let i = 0; i < n; i++) {
+      const o = i * 13, vld = base[o + 12];
+      if (!vld) continue;
+      let sr = 0, sg = 0, sb = 0, pr = 0, pg = 0, pb = 0;
+      for (let k = 0; k < K; k++) {
+        const j = this._pIdx[i * K + k]; if (j < 0) continue;
+        const w = (i * K + k) * 3, pw = F[j].power ?? 1;
+        sr += this._pW[w]; sg += this._pW[w + 1]; sb += this._pW[w + 2];
+        pr += this._pW[w] * pw; pg += this._pW[w + 1] * pw; pb += this._pW[w + 2] * pw;
+      }
+      const zf = zoneMains.get(this._pZone[i]) ?? 1;
+      const tr = sr > 1e-6 ? pr / sr : zf, tg = sg > 1e-6 ? pg / sg : zf, tb = sb > 1e-6 ? pb / sb : zf;
+      let ar = 0, ag = 0, ab = 0;
+      for (let k = 0; k < SK; k++) {
+        const j = this._sIdx[i * SK + k]; if (j < 0) break;
+        const pw = F[j].power || 0; if (pw <= 0) continue;
+        const w = (i * SK + k) * 3;
+        ar += this._sW[w] * pw; ag += this._sW[w + 1] * pw; ab += this._sW[w + 2] * pw;
+      }
+      const ka = this._kAdd;
+      t0[i * 4] = toH((base[o] * tr + ar * ka) * vld); t0[i * 4 + 1] = toH((base[o + 1] * tg + ag * ka) * vld); t0[i * 4 + 2] = toH((base[o + 2] * tb + ab * ka) * vld);
+    }
+    SHARED.giT0.value.needsUpdate = true;
+  }
+
+  // ------------------------------------------------------------------ baking
+  async bake(renderer, scene, lights, mats, onProgress) {
+    const key = this.hashKey(lights.fixtures);
+    let cached = await idbGet(key).catch(() => null);
+    if (!cached) {
+      // pre-baked lighting shipped with the build (public/gi/<key>.json)
+      try {
+        const r = await fetch(`./gi/${key}.json`);
+        if (r.ok) { const arr = await r.json(); if (arr.length === this.count * 13) cached = new Float32Array(arr); }
+      } catch { /* not shipped */ }
+    }
+    if (cached && cached.length === this.count * 13) {
+      this._upload(cached);
+      onProgress && onProgress(1, 'Lighting cache loaded');
+      return;
+    }
+    const { probes, clusters } = this._clusters(lights);
+
     // ---- bake rig. Every other shadow caster (dynamic pool, flashlight) is switched off for the
     // bake: their shadow maps would push the world shaders past 16 texture units, the programs
     // would fail to link and the probes would capture black
-    const otherCasters = [];
-    scene.traverse((o) => { if (o.isLight && o.castShadow) { otherCasters.push(o); o.castShadow = false; } });
+    const otherCasters = [], kept = [];
+    scene.traverse((o) => {
+      if (!o.isLight || !o.castShadow) return;
+      // the moon stays (shadowed sky light is most of an outdoor bake), fitted to the whole map
+      if (o.userData.bakeKeep) { kept.push(o); o.userData.bakeFit?.(true); return; }
+      otherCasters.push(o); o.castShadow = false;
+    });
     const rig = [];
     for (let i = 0; i < BAKE_LIGHTS; i++) {
       const l = new THREE.SpotLight(0xffffff, 0, 10, 1, 0.8, 2);
-      l.castShadow = true; l.shadow.mapSize.set(512, 512); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.03; l.shadow.radius = 3;
+      l.castShadow = i < BAKE_LIGHTS - kept.length;   // stay within 16 texture units l.shadow.mapSize.set(512, 512); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.03; l.shadow.radius = 3;
       l.shadow.camera.near = 0.1; shadowSeesProxies(l);
       scene.add(l); scene.add(l.target); rig.push(l);
     }
@@ -145,7 +255,7 @@ export class GIVolume {
       const l = new THREE.SpotLight(0xffffff, 0, 10, 1, 0.8, 2);
       l.castShadow = false; scene.add(l); scene.add(l.target); rigUp.push(l);
     }
-    const lampMats = ['lampWhite', 'lampSodium', 'lampRed', 'lampCold', 'lampGreen'].map((k) => mats[k]);
+    const lampMats = [...['lampWhite', 'lampSodium', 'lampRed', 'lampCold', 'lampGreen'].map((k) => mats[k]), ...lights.lampMats];
     const lampSave = lampMats.map((m) => m.emissiveIntensity);
     lampMats.forEach((m) => (m.emissiveIntensity *= 0.35));
     lights.setPoolEnabled(false);
@@ -164,7 +274,8 @@ export class GIVolume {
     for (let bounce = 0; bounce < 2; bounce++) {
       // the second capture sees the first bounce; scaling it stands in for the bounces we do not
       // bake (enclosed rooms keep most of their light: sum of r^n ~ 1/(1 - r) for wall albedo r)
-      SHARED.giStrength.value = bounce === 0 ? 0 : GI_MULTI_BOUNCE;
+      // outdoors most light escapes to the sky, so the second capture is not scaled up
+      SHARED.giStrength.value = bounce === 0 ? 0 : (this.level.map.outdoor ? 1.0 : GI_MULTI_BOUNCE);
       let curCl = null;
       for (let start = 0; start < probes.length; start += PER_ATLAS) {
         const batch = probes.slice(start, start + PER_ATLAS);
@@ -222,6 +333,7 @@ export class GIVolume {
     SHARED.giAmbient.value.copy(prevAmb);
     lights.setPoolEnabled(true);
     otherCasters.forEach((o) => { o.castShadow = true; });
+    kept.forEach((o) => o.userData.bakeFit?.(false));
     idbSet(key, result).catch(() => {});
   }
 
@@ -255,7 +367,11 @@ export class GIVolume {
     out[o + 12] = 1;
   }
 
+  /** the packed L0 texture (debug/tests) */
+  get texture0() { return SHARED.giT0.value; }
+
   _upload(res) {
+    this._base = res;
     // pack: T0 = L0 irradiance rgb (premultiplied by validity) + validity,
     //       T1 = luminance-normalized L1 direction vector (premultiplied)
     const n = this.count;

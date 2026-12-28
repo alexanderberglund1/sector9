@@ -1,7 +1,22 @@
 // Runs a campaign chapter: steps, objectives, scripted hordes, interactables, radio.
 import * as THREE from 'three';
 import { SPEAKERS } from './chapters.js';
+import { settings } from '../core/settings.js';
+
+// placeholder voices: the system's English text-to-speech voices, cast by speaker
+const FEMALE = /zira|female|samantha|susan|hazel|karen|moira|tessa|victoria|fiona|serena|libby|aria|jenny|sonia|catherine|natasha|clara|emma|ava|allison/i;
+const MALE = /david|male|mark|george|daniel|alex|fred|guy|ryan|thomas|james|christopher|eric|brian|oliver/i;
+function castVoice(v) {
+  const S = window.speechSynthesis; if (!S) return null;
+  const all = S.getVoices().filter((x) => /^en/i.test(x.lang));
+  if (!all.length) return null;
+  const re = v.sex === 'f' ? FEMALE : MALE;
+  const m = all.filter((x) => re.test(x.name) && !(v.sex === 'm' && FEMALE.test(x.name)));
+  const list = m.length ? m : all;
+  return list[(v.pick || 0) % list.length];
+}
 import { Shutter, buildPickup, disposeGroup, ownMat } from './props.js';
+import { Survivor } from './survivor.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const INTERACT_R = 1.7;
@@ -12,11 +27,26 @@ export class Radio {
   /** queue lines; tag 'brief' lines can be dropped by drop() once their step is over */
   say(lines, tag = null) { for (const l of lines) this.queue.push({ l, tag }); }
   drop(tag) { this.queue = this.queue.filter((q) => q.tag !== tag); }
-  clear() { this.queue = []; this.cur = null; this._render(); }
-  skip() { if (this.cur) this.t = 0; }
+  clear() { this.queue = []; this.cur = null; this._render(); this.hush(); }
+  skip() { if (this.cur) { this.t = 0; this.hush(); } }
+  /** stop any voice that is speaking */
+  hush() { clearTimeout(this._spkT); this._utt = null; try { window.speechSynthesis?.cancel(); } catch { /* */ } this.speaking = false; }
+  pauseVoice(on) { try { const S = window.speechSynthesis; if (S) on ? S.pause() : S.resume(); } catch { /* */ } }
   get busy() { return !!this.cur || this.queue.length > 0; }
+  _speak(who, text) {
+    const S = window.speechSynthesis, sp = SPEAKERS[who];
+    if (!settings.voices || !S || !sp?.voice) return;
+    const u = new SpeechSynthesisUtterance(text);
+    const v = castVoice(sp.voice); if (v) u.voice = v;
+    u.pitch = sp.voice.pitch ?? 1; u.rate = sp.voice.rate ?? 1; u.volume = Math.min(1, (settings.volume ?? 0.8) * 1.1);
+    u.onend = u.onerror = () => { if (this._utt === u) this.speaking = false; };
+    this._utt = u; this.speaking = true;
+    S.cancel();
+    clearTimeout(this._spkT); this._spkT = setTimeout(() => { if (this._utt === u) S.speak(u); }, 300);   // after the key-up squelch
+  }
   update(dt) {
-    if (this.cur) { this.t -= dt; if (this.t <= 0) { this.cur = null; this._render(); this.gap = 0.35; } return; }
+    // a line stays up for its reading time, and for as long as its voice is still talking
+    if (this.cur) { this.t -= dt; if (this.t <= 0 && !(this.speaking && this.t > -12)) { this.cur = null; this._render(); this.gap = 0.35; } return; }
     if (this.gap > 0) { this.gap -= dt; return; }
     if (!this.queue.length) return;
     const [who, text] = this.queue.shift().l;
@@ -24,6 +54,7 @@ export class Radio {
     this.t = 2.2 + text.length * 0.052;
     this.audio.play('radio', null, { vol: 0.5, rateVar: 0.05 });
     this._render();
+    this._speak(who, text);
   }
   _render() {
     const el = this.el;
@@ -52,6 +83,28 @@ export class Mission {
     for (let j = 0; j < stepIndex; j++) for (const id of [...(chapter.steps[j].open || []), ...(chapter.steps[j].openStart || [])]) openedBefore.add(id);
     this.doors = {};
     for (const [id, d] of Object.entries(chapter.doors || {})) if (!openedBefore.has(id)) this.doors[id] = new Shutter(game.world, id, d.cells);
+    // survivors this chapter escorts: built now, behind the chapter title, not mid-fight
+    this.npcs = {};
+    for (const [id, n] of Object.entries(chapter.npcs || {})) {
+      const npc = new Survivor(n.variant || 'soldier', n.look, { name: n.name, hp: n.hp, walk: n.walk, jog: n.jog, lead: n.lead, wounded: n.wounded, gunMat: game.world.mats.darkSteel });
+      npc.id = id; npc.def_ = n; this.npcs[id] = npc;
+    }
+    // authoring check: escort paths must be straight walkable segments (the survivor does not path-find)
+    for (const st of chapter.steps) if (st.type === 'escort' && st.path) {
+      const pts = [st.npcAt || st.path[0], ...st.path];
+      for (let k = 1; k < pts.length; k++) if (!game.level.walkLine(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1])) console.warn(`[mission] escort path blocked: ${st.obj} segment ${k - 1}->${k}`, pts[k - 1], pts[k]);
+    }
+    this.npc = null; this._barkT = 0;
+    // zone power: the chapter's opening state plus every change scripted before the resume point
+    const L = game.world.lights;
+    L.resetPower();
+    this._power(chapter.power, true);
+    for (let j = 0; j < stepIndex; j++) {
+      const st = chapter.steps[j];
+      this._power(st.power, true);
+      for (const p of st.points || []) this._power(p.power, true);
+      this._power(st.powerDone, true);
+    }
     // optional pickups (caches, intel)
     this.pickups = [];
     for (const p of chapter.pickups || []) {
@@ -75,7 +128,20 @@ export class Mission {
     else if (s.type === 'survive') prog = `${Math.ceil(Math.max(0, this.timer))}s`;
     else if (s.type === 'kill') prog = this.targets.length > 1 ? `${this.targets.filter((z) => z.dead).length}/${this.targets.length}` : '';
     else if (s.type === 'clear') prog = String(this.g.zombies.alive);
-    return { text: s.obj, prog, complete: this.complete };
+    let sub = '', warn = false;
+    if (s.npc && this.npc && !this.npc.dead) {
+      const hp = Math.max(0, Math.round(this.npc.hp / this.npc.maxHp * 100));
+      sub = `${this.npc.name} · ${hp}%${this.npc.waiting ? ' · WAITING FOR YOU' : ''}`; warn = hp < 35;
+    }
+    if (s.type === 'hold') {
+      prog = `${Math.min(100, Math.floor(this.holdT / s.time * 100))}%`;
+      if (!this.complete) {
+        if (this._holdState === 'out') { sub = s.drain ? 'RETURN TO THE AREA — PROGRESS IS DRAINING' : 'RETURN TO THE AREA'; warn = true; }
+        else if (this._holdState === 'contested') { sub = 'CONTESTED — CLEAR THE AREA'; warn = true; }
+        else sub = s.sub || 'STAY INSIDE THE AREA';
+      }
+    }
+    return { text: s.obj, prog, sub, warn, complete: this.complete };
   }
 
   _zoneCenter(key) {
@@ -102,6 +168,17 @@ export class Mission {
       }
       this.waypointLabel = p.label;
       return this._wp.set(p.at[0], p.at[1] + 0.12, p.at[2]);
+    }
+    if (s.type === 'escort' && this.npc && !this.npc.dead) {
+      const n = this.npc, far = Math.hypot(P.x - n.pos.x, P.z - n.pos.z) > 9;
+      if (far || !s.to) { this.waypointLabel = n.name; return this._wp.set(n.pos.x, 2.05, n.pos.z); }
+      this.waypointLabel = s.label || 'DESTINATION';
+      return this._wp.set(s.to[0], 1.2, s.to[1]);
+    }
+    if (s.type === 'hold') {
+      if (Math.hypot(P.x - s.at[0], P.z - s.at[1]) < s.r) return null;   // the floor ring is the marker once inside
+      this.waypointLabel = s.label || 'HOLD AREA';
+      return this._wp.set(s.at[0], 1.2, s.at[1]);
     }
     if (s.type === 'kill') {
       const z = this.targets.find((t) => !t.dead);
@@ -152,6 +229,11 @@ export class Mission {
     if (!s) { this.done = true; this.g.onChapterComplete(); return; }
     this.complete = false; this.pauseT = 0;
     this.spawned = 0; this.spawnCd = 1.2; this.timer = s.time || 0;
+    this.holdT = 0; this._holdState = '';
+    if (s.type === 'hold') this._ring = this._holdRing(s);
+    if (s.npc) this._bringNpc(s);
+    if (s.npcLeave) this._dismissNpc();
+    this._power(s.power);
     this.used = 0; this.targets = [];
     if (s.points) for (const p of s.points) {
       p.used = false; p.prog = 0;
@@ -169,6 +251,78 @@ export class Mission {
     this.g.onObjective(s);
   }
 
+  /** put the step's survivor in the world (or keep the one already walking with you) */
+  _bringNpc(s) {
+    const n = this.npcs[s.npc]; if (!n) return;
+    const g = this.g;
+    if (this.npc !== n || !n.active || n.dead) {
+      if (this.npc && this.npc !== n) this._dismissNpc();
+      const at = s.npcAt || n.def_.at || [g.player.pos.x + 1.5, g.player.pos.z];
+      n.spawn(at[0], at[1], { yaw: n.def_.yaw ?? 0 });
+      g.scene.add(n.mesh);
+      n.onHurt = (npc, amt) => {
+        const b = npc.def_.barks || {};
+        g.audio.play('grunt', { x: npc.pos.x, y: 1.5, z: npc.pos.z }, { vol: 0.8, rate: npc.def_.variant === 'survivorM' ? 0.95 : 1.35 });
+        if (this._barkT <= 0) {
+          const low = npc.hp < npc.maxHp * 0.35;
+          const line = low ? b.low : b.hurt;
+          if (line) { g.radio.say([pick2(line)]); this._barkT = low ? 9 : 7; }
+        }
+      };
+      n.onDeath = (npc) => g.onMissionFail(`${npc.name} IS DEAD`, npc.def_.deathLine);
+    }
+    this.npc = n; g.escort = n;
+    n.mode = s.path ? 'path' : s.hold ? 'hold' : 'follow';
+    n.path = s.path || null; n.pathI = 0; n.arrived = false;
+    if (s.npcHp) n.hp = Math.min(n.maxHp, n.hp + n.maxHp * s.npcHp);
+  }
+
+  _dismissNpc() {
+    const n = this.npc; if (!n) return;
+    n.active = false; n.mesh.removeFromParent();
+    this.npc = null; this.g.escort = null;
+  }
+
+  /** zone power changes: { zoneKey: 'normal' | 'dark' | 'red' | 'flicker' | 'off' } */
+  _power(map, instant = false) {
+    if (!map) return;
+    for (const [zone, mode] of Object.entries(map)) this.g.world.lights.setZonePower(zone, mode, { instant });
+  }
+
+  /** hold-area floor marker: a dashed ring whose arc fills with progress */
+  _holdRing(s) {
+    const mat = ownMat(new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4,
+      uniforms: { uProg: { value: 0 }, uCol: { value: new THREE.Color(5, 2.2, 0.35) }, uWarn: { value: 0 }, uTime: { value: 0 }, uR: { value: s.r } },
+      vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `varying vec2 vP; uniform float uProg, uWarn, uTime, uR; uniform vec3 uCol;
+        void main(){
+          float d = length(vP), a = atan(vP.x, vP.y) / 6.2831853 + 0.5;
+          float edge = 1.0 - smoothstep(0.0, 0.07, abs(d - uR + 0.08));
+          float inner = 1.0 - smoothstep(0.0, 0.035, abs(d - uR + 0.3));
+          float dash = step(0.45, fract(a * uR * 9.0 - uTime * 0.25));
+          float filled = step(a, uProg);
+          float fill = smoothstep(uR, 0.0, d) * 0.05;
+          float pulse = 0.65 + 0.35 * sin(uTime * (uWarn > 0.5 ? 9.0 : 3.0));
+          vec3 c = mix(uCol, vec3(6.0, 0.45, 0.25), uWarn);
+          float k = edge * mix(0.22 * dash, 1.0, filled) * pulse + inner * 0.35 * filled + fill * pulse;
+          gl_FragColor = vec4(c * k, 1.0);
+        }`,
+    }));
+    const m = new THREE.Mesh(new THREE.CircleGeometry(s.r + 0.05, 96), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(s.at[0], (s.y ?? 0) + 0.025, s.at[1]);
+    m.renderOrder = 4;
+    this.g.scene.add(m);
+    return m;
+  }
+
+  _animRing(m, s, st, t) {
+    const u = m.material.uniforms;
+    u.uProg.value = Math.min(1, this.holdT / s.time); u.uTime.value = t;
+    u.uWarn.value += ((st === 'hold' ? 0 : 1) - u.uWarn.value) * 0.15;
+  }
+
   _mods(s) {
     const m = s.horde?.mods || {}, d = this.diff;
     return { hpMul: (m.hpMul || 1) * d.hpMul, speedMul: (m.speedMul || 1) * d.speedMul, dmgMul: (m.dmgMul || 1) * d.dmgMul };
@@ -180,6 +334,8 @@ export class Mission {
     this.pauseT = Math.min(s.pause || 0.5, 1.5);
     if (s.done) this.g.radio.say(s.done);
     this._openDoors(s.open);
+    this._power(s.powerDone);
+    if (this._ring) { disposeGroup(this._ring); this._ring = null; }
     this.g.onObjectiveDone(s);
   }
 
@@ -219,6 +375,30 @@ export class Mission {
       case 'kill': if (this.targets.every((z) => z.dead)) this._finish(); break;
       case 'clear': if (g.zombies.alive === 0 && this.spawned >= (s.horde?.total ?? 0)) this._finish(); break;
       case 'talk': if (!g.radio.busy) this._finish(); break;
+      case 'escort': {
+        const n = this.npc; if (!n) { this._finish(); break; }
+        if (n.dead) break;   // the failure is raised by the death callback
+        const there = s.path ? n.arrived : Math.hypot(n.pos.x - s.to[0], n.pos.z - s.to[1]) < (s.r || 2.5);
+        if (there) { this._finish(); break; }
+        this._barkT -= dt;
+        const b = n.def_.barks || {};
+        if (this._barkT <= 0 && n.waiting && b.wait) { g.radio.say([pick2(b.wait)]); this._barkT = 14; }
+        break;
+      }
+      case 'hold': {
+        const inside = Math.hypot(P.x - s.at[0], P.z - s.at[1]) < s.r;
+        const contested = inside && s.contest && g.zombies.active.some((z) => !z.dead && !z.decor && Math.hypot(z.pos.x - s.at[0], z.pos.z - s.at[1]) < s.r);
+        if (inside && !contested) this.holdT += dt;
+        else if (!inside && s.drain) this.holdT = Math.max(0, this.holdT - dt * s.drain);
+        const st = inside ? (contested ? 'contested' : 'hold') : 'out';
+        if (st !== this._holdState) {
+          if (this._holdState && st === 'out') g.audio.play('dry', null, { vol: 0.6, rate: 0.6 });
+          this._holdState = st;
+        }
+        if (this._ring) this._animRing(this._ring, s, st, g.time);
+        if (this.holdT >= s.time) this._finish();
+        break;
+      }
     }
   }
 
@@ -236,12 +416,13 @@ export class Mission {
     const takes = ['keycard', 'drive', 'note'].includes(u.kind);
     if (m) {
       if (takes) disposeGroup(m.model.group);
-      else if (m.model.accent) m.model.accent.material.color.setRGB(...(u.fail ? [6, 0.3, 0.1] : [0.4, 6, 0.8]));
+      else if (m.model.accent) m.model.accent.material.color.setRGB(...(u.fail ? [3.2, 0.16, 0.05] : [0.22, 3.2, 0.45]));
     }
     g.audio.play(u.fail ? 'dry' : takes ? 'pin' : 'buy', null, { vol: 0.7, rate: u.fail ? 0.5 : 1 });
     if (u.kind === 'console' || !u.kind) g.audio.play('machine', { x: u.at[0], y: u.at[1], z: u.at[2] }, { vol: 0.6, ref: 3 });
     g.message('', u.msg || `${u.label} — ${takes ? 'ACQUIRED' : 'ONLINE'}`, 1.8);
     if (u.radio) g.radio.say(u.radio);
+    this._power(u.power);
   }
 
   /** hold progress 0..1 for the HUD bar (0 when not holding) */
@@ -279,7 +460,7 @@ export class Mission {
 
   /** amber status strip on existing consoles (generators, breakers) */
   _consoleStrip(at, face = [1, 0]) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.02), ownMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.2, 0.3) })));
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.02), ownMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.4, 0.2) })));
     m.position.set(at[0] + face[0] * 0.01, at[1] + 0.12, at[2] + face[1] * 0.01);
     m.rotation.y = Math.atan2(face[0], face[1]);
     return m;
@@ -297,6 +478,11 @@ export class Mission {
   }
 
   dispose() {
+    this.g.world.lights.resetPower();
+    this._dismissNpc();
+    for (const n of Object.values(this.npcs)) { n.mesh.removeFromParent(); n.material.dispose(); }
+    this.npcs = {};
+    if (this._ring) { disposeGroup(this._ring); this._ring = null; }
     for (const m of this.markers) { if (m.glow) disposeGroup(m.glow); disposeGroup(m.model.group); }
     this.markers = [];
     this._fixtures.forEach(disposeGroup); this._fixtures = [];
@@ -307,6 +493,8 @@ export class Mission {
   }
 }
 Mission.prototype._wp = new THREE.Vector3();
+
+const pick2 = (a) => a[Math.floor(Math.random() * a.length)];
 
 function pick(mix) {
   let s = 0; for (const v of Object.values(mix)) s += v;

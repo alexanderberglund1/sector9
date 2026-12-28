@@ -7,6 +7,10 @@ import { GIVolume } from '../render/gi.js';
 import { Level } from './level.js';
 import { PropKit } from './props.js';
 import { Lights } from './lights.js';
+import { NightSky } from '../render/sky.js';
+import { shadowSeesProxies } from '../render/lightpatch.js';
+
+const _r = new THREE.Vector3(), _u = new THREE.Vector3(), _up = new THREE.Vector3();
 
 export class World {
   constructor(pipeline, q, map) {
@@ -27,11 +31,17 @@ export class World {
     this.matLib = new MaterialLib(this.texgen);
     this.mats = this.matLib.build();
     this.mats.signMaker = (t, o) => this.matLib.sign(t, o);
+    if (this.map.outdoor) { await step(0.07, 'Synthesizing town materials'); this.matLib.buildOutdoor(); this._outdoor(); }
     await step(0.12, 'Constructing facility');
     this.level = new Level(this.map);
     const gb = this.level.buildGeometry(this.mats, this.staticGroup);
     this.kit = new PropKit(this.level, gb, this.mats, this.scene);
     this.lights = new Lights(this.scene, this.level, this.mats, this.q);
+    // fragment texture units: the worst world material samples 8 textures (albedo, normal, ORM,
+    // two GI volumes, noise, planar reflection + one three adds); the flashlight takes its shadow
+    // and cookie, the moon its shadow. Whatever is left can go to pool shadows. Past the limit the
+    // program fails to link and the surface disappears.
+    this.lights.shadowBudget = Math.max(0, r.capabilities.maxTextures - 8 - 2 - (this.moon ? 1 : 0));
     this.map.dress(this.kit, this.lights, this.scene);
     this.level.finalizeNav();
     this.meshes = gb.build(this.staticGroup);
@@ -45,9 +55,64 @@ export class World {
     await step(0.95, 'Finalizing');
   }
 
+  /**
+   * Outdoor maps: night sky dome, a shadowed moon that follows the camera, and the map's
+   * atmosphere (fog density and colour). The GI bake keeps the moon and fits its shadow to the
+   * whole map, so moonlight and sky light bounce into every outdoor probe.
+   */
+  _outdoor() {
+    const A = this.map.atmosphere || {};
+    this.sky = new NightSky(A.sky || {});
+    this.scene.add(this.sky.mesh);
+    const moon = this.moon = new THREE.DirectionalLight(A.moonColor ?? 0xa8bbe6, A.moonIntensity ?? 0.1);
+    moon.castShadow = true;
+    const S = this.q.texSize >= 2048 ? 4096 : 2048;
+    moon.shadow.mapSize.set(S, S);
+    moon.shadow.bias = -0.0003; moon.shadow.normalBias = 0.035; moon.shadow.radius = 2;
+    this.moonR = A.moonShadowR ?? 34;
+    const c = moon.shadow.camera; c.near = 1; c.far = 260;
+    shadowSeesProxies(moon);
+    moon.userData.bakeKeep = true;
+    // fit the shadow to the whole map for the GI bake, then back to the camera window
+    moon.userData.bakeFit = (on) => {
+      const r = on ? Math.hypot(this.map.W, this.map.D) * 0.55 : this.moonR;
+      c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.updateProjectionMatrix();
+      if (on) this._placeMoon(this.map.W / 2, 0, this.map.D / 2, false);
+      moon.shadow.needsUpdate = true;
+    };
+    moon.userData.bakeFit(false);
+    this.scene.add(moon); this.scene.add(moon.target);
+    if (A.fog) {
+      const p = this.pipeline.params;
+      if (A.fog.density != null) p.density = A.fog.density;
+      if (A.fog.color) p.ambFog.setRGB(...A.fog.color);
+    }
+    if (A.exposure) Object.assign(this.pipeline.params, A.exposure);
+  }
+
+  /** centre the moon's shadow window on a point, snapped to shadow texels in light space (no shimmer) */
+  _placeMoon(x, y, z, snap = true) {
+    const moon = this.moon, d = this.sky.moonDir, c = moon.shadow.camera;
+    if (snap) {
+      const texel = (c.right - c.left) / moon.shadow.mapSize.x;
+      // light-space axes
+      _r.crossVectors(_up.set(0, 1, 0), d).normalize(); _u.crossVectors(d, _r);
+      const a = _r.x * x + _r.y * y + _r.z * z, b = _u.x * x + _u.y * y + _u.z * z, e = d.x * x + d.y * y + d.z * z;
+      const sa = Math.round(a / texel) * texel, sb = Math.round(b / texel) * texel;
+      x = _r.x * sa + _u.x * sb + d.x * e; y = _r.y * sa + _u.y * sb + d.y * e; z = _r.z * sa + _u.z * sb + d.z * e;
+    }
+    moon.target.position.set(x, y, z); moon.target.updateMatrixWorld();
+    moon.position.set(x, y, z).addScaledVector(d, 120); moon.updateMatrixWorld();
+  }
+
   update(dt, time, camPos) {
     SHARED.uTime.value = time;
+    if (this.moon) {
+      // window centred a little ahead of the camera
+      this._placeMoon(camPos.x, 0, camPos.z);
+    }
     this.lights.update(dt, camPos);
+    if (this.lights.powerChanging) this.gi.applyPower(this.lights);   // indirect light follows the zone circuits
     for (const d of this.kit.dynamic) d.update(dt, time);
   }
 

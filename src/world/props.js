@@ -1,5 +1,6 @@
 // Prop kit: primitives + assemblies merged into static chunk meshes, with colliders.
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 const UBOX = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 const UCYL = (seg) => new THREE.CylinderGeometry(1, 1, 1, seg, 1).translate(0, 0.5, 0);
@@ -412,6 +413,83 @@ export class PropKit {
       else if (k < 0.84) this.box(x, 0, z, 0.25, 0.25, 0.25, M.cardboard, { rot: { x: 0, y: r() * 6.28, z: r() < 0.3 ? 1.57 : 0 }, col: false, tile: 0.6 });
       else if (k < 0.92) this.cyl(x, 0, z, 0.035, 0.12, r() < 0.5 ? M.steel : M.plasticWhite, { col: false, seg: 8, rz: r() < 0.6 ? 1.57 : 0 });
       else this.box(x, 0, z, 0.4 + r() * 0.4, 0.015, 0.3 + r() * 0.3, M.glass, { rot, col: false, cast: false });
+    }
+  }
+
+  // ------------------------------------------------------------ street furniture (outdoor maps)
+  /**
+   * Cobra-head street light: concrete footing, tapered galvanised pole with a handhole, an
+   * up-swept arm and a die-cast head with a glowing refractor bowl. yaw points the arm.
+   * Returns the light position and aim for lights.add('street', ...).
+   */
+  streetLight(x, z, yaw, lensMat, o = {}) {
+    const M = this.M, H = o.h ?? 7.4, reach = o.reach ?? 1.9;
+    const ax = Math.cos(yaw), az = Math.sin(yaw);
+    const at = (d, y) => new THREE.Vector3(x + ax * d, y, z + az * d);
+    // footing, base plate, anchor nuts
+    this.cyl(x, 0, z, 0.27, 0.22, M.sidewalk || M.floorConcrete, { seg: 18, col: false, tile: 1.5 });
+    this.box(x, 0.22, z, 0.3, 0.025, 0.3, M.galvanized, { rot: yaw, col: false });
+    for (const [u, v] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const c = Math.cos(yaw), sn = Math.sin(yaw);
+      this.cyl(x + (u * c - v * sn) * 0.11, 0.245, z + (u * sn + v * c) * 0.11, 0.016, 0.035, M.galvanized, { seg: 6, col: false, cast: false });
+    }
+    // tapered pole with a handhole cover
+    _m.compose(_p.set(x, 0.245 + H / 2, z), _q.identity(), _s.set(1, 1, 1));
+    this.gb.add(new THREE.CylinderGeometry(0.062, 0.1, H, 18, 1), _m, M.galvanized, 1.5, { cast: true });
+    this.level.addBox(new THREE.Vector3(x - 0.1, 0, z - 0.1), new THREE.Vector3(x + 0.1, H, z + 0.1), { kind: 'metal' });
+    this.box(x - ax * 0.095, 0.62, z - az * 0.095, 0.012, 0.22, 0.08, M.galvanized, { rot: yaw + Math.PI / 2, col: false, cast: false });
+    // arm: clamp, up-swept bend, straight run
+    const top = H + 0.245;
+    this.cyl(x, top - 0.55, z, 0.085, 0.16, M.galvanized, { seg: 14, col: false });
+    const a0 = at(0.05, top - 0.47), a1 = at(0.75, top - 0.12), a2 = at(reach, top - 0.02);
+    this.tube(a0, a1, 0.042, M.galvanized); this.tube(a1, a2, 0.04, M.galvanized);
+    // head: housing along the arm with a slight upward tilt, refractor bowl underneath
+    const hx = reach + 0.32, tilt = 0.08;
+    const head = new RoundedBoxGeometry(0.8, 0.16, 0.36, 3, 0.06);
+    _q.setFromEuler(_e.set(0, -yaw, tilt, 'YXZ'));
+    _m.compose(at(hx, top + 0.01), _q, _s.set(1, 1, 1));
+    this.gb.add(head, _m, M.polePaint || M.darkSteel, 1, { cast: true });
+    const bowl = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+    _m.compose(at(hx + 0.04, top - 0.06), _q, _s.set(0.3, 0.075, 0.15));
+    this.gb.add(bowl, _m, lensMat, 1, { cast: false });
+    const pos = at(hx + 0.04, top - 0.17);
+    const dir = new THREE.Vector3(ax * 0.12, -1, az * 0.12).normalize();
+    return { pos, dir };
+  }
+
+  /**
+   * Raised sidewalk slab (0.15 m) with a cast kerb on the road edges and a concrete gutter pan
+   * in front of it. edges: any of 'n','s','e','w' (n = -z side). Walkable: player and zombies
+   * step up onto it.
+   */
+  sidewalk(x0, z0, x1, z1, edges = '', o = {}) {
+    const M = this.M, h = o.h ?? 0.15, mat = o.mat || M.sidewalk;
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    this.box(cx, 0, cz, x1 - x0, h, z1 - z0, mat, { col: false, tile: 3, uvo: 0 });
+    this.level.addBox(new THREE.Vector3(x0, 0, z0), new THREE.Vector3(x1, h, z1), { kind: 'concrete', ground: true });
+    const kw = 0.16, gw = 0.32;
+    for (const e of edges) {
+      const alongX = e === 'n' || e === 's';
+      const sg = e === 'n' || e === 'w' ? -1 : 1;
+      const L = alongX ? x1 - x0 : z1 - z0;
+      const ex = alongX ? cx : (sg > 0 ? x1 : x0), ez = alongX ? (sg > 0 ? z1 : z0) : cz;
+      // kerb stone: a hair proud of the slab with a rounded-looking chamfer strip
+      const kx = alongX ? ex : ex - sg * kw / 2, kz = alongX ? ez - sg * kw / 2 : ez;
+      this.box(kx, 0, kz, alongX ? L : kw, h + 0.008, alongX ? kw : L, M.sidewalk, { col: false, tile: 1.5 });
+      // gutter pan on the road side
+      const gx = alongX ? ex : ex + sg * gw / 2, gz = alongX ? ez + sg * gw / 2 : ez;
+      this.box(gx, 0, gz, alongX ? L : gw, 0.012, alongX ? gw : L, M.sidewalk, { col: false, tile: 1.5, cast: false });
+    }
+  }
+
+  /** painted road line from a to b ([x,z]); dash/gap in metres (dash 0 = solid) */
+  roadLine(a, b, o = {}) {
+    const M = this.M, w = o.w ?? 0.12, mat = o.mat || M.roadPaintWhite, dash = o.dash ?? 0, gap = o.gap ?? 0;
+    const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz), ux = dx / L, uz = dz / L, yaw = Math.atan2(-uz, ux);
+    const seg = dash > 0 ? dash : L, step = dash > 0 ? dash + gap : L;
+    for (let t = 0; t + seg <= L + 1e-3; t += step) {
+      const m = t + seg / 2;
+      this.box(a[0] + ux * m, 0.0, a[1] + uz * m, seg, 0.006, w, mat, { rot: yaw, col: false, cast: false, tile: mat.userData.tile ?? 1.5, uvo: 0 });
     }
   }
 

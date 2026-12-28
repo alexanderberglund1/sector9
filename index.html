@@ -68,7 +68,7 @@
       <div class="weapon-slots" id="weapon-slots"></div>
     </div>
 
-    <div id="objective" class="hidden"><div class="ob-label">OBJECTIVE</div><div class="ob-row"><span id="ob-text"></span><span id="ob-prog"></span></div></div>
+    <div id="objective" class="hidden"><div class="ob-label">OBJECTIVE</div><div class="ob-row"><span id="ob-text"></span><span id="ob-prog"></span></div><div id="ob-sub"></div></div>
     <div id="waypoint" class="hidden"><i></i><span id="wp-dist"></span></div>
     <div id="radio"></div>
     <div id="intel"><div id="in-kicker"></div><h3 id="in-title"></h3><div id="in-body"></div><div class="in-foot">[F] CLOSE</div></div>
@@ -132,7 +132,8 @@
 
   <div id="campaign" class="panel hidden">
     <div class="panel-inner wide">
-      <div class="panel-head"><h2>CAMPAIGN — CONTAINMENT BREACH</h2><div class="cls-note">Your class, XP and talents carry over. Checkpoints save automatically.</div></div>
+      <div class="panel-head"><h2>CAMPAIGN — CONTAINMENT BREACH</h2><div class="cls-note">Class XP and talents are shared by all slots. Your loadout carries into the next chapter.</div></div>
+      <div id="ch-slots"></div>
       <div id="ch-list"></div>
       <div id="ch-detail"></div>
       <div class="ch-diff" id="ch-diff"></div>
@@ -173,6 +174,8 @@
         <input type="range" id="set-bri" min="0.6" max="1.6" step="0.02" />
         <label>Show FPS</label>
         <input type="checkbox" id="set-fps" />
+        <label>Radio Voices <span class="set-sub">(placeholder text-to-speech)</span></label>
+        <input type="checkbox" id="set-voices" />
       </div>
       <div class="set-note">Quality changes rebuild shaders and may re-bake lighting.</div>
       <div class="save-box">

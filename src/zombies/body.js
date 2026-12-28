@@ -2,6 +2,7 @@
 // smooth unions/subtractions) polygonized with surface nets at several LODs and
 // automatically skinned to a humanoid skeleton.
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 // ------------------------------------------------------------------ skeleton
 // rest positions (world, character faces +Z, feet at y=0). Rest rotations are identity.
@@ -76,6 +77,8 @@ export const VARIANTS = {
   brute:    { height: 1.0, girth: 1.45, arm: 1.12, leg: 0.95, gaunt: 0.0, belly: 0.9, mouth: 0.5, legsMissing: false, hair: 0.0, growths: 3, female: 0, seed: 37 },
   crawler:  { height: 1.0, girth: 0.9, arm: 1.04, leg: 1.0, gaunt: 0.8, belly: 0.0, mouth: 1.0, legsMissing: true, hair: 0.4, growths: 0, female: 0, seed: 41 },
   screamer: { height: 1.02, girth: 0.78, arm: 1.08, leg: 1.02, gaunt: 0.9, belly: -0.2, mouth: 1.6, legsMissing: false, hair: 1.0, growths: 0, female: 1, seed: 53 },
+  // the living (escort NPCs): a quarantine-line soldier in CBRN kit: helmet, gas mask, plate carrier
+  soldier:  { height: 1.01, girth: 1.04, arm: 1.0, leg: 1.0, gaunt: 0.0, belly: 0.0, mouth: 0, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 83, human: 1, gear: 'soldier' },
   boss:     { height: 1.0, girth: 1.7, arm: 1.3, leg: 0.95, gaunt: 0.0, belly: 0.6, mouth: 1.2, legsMissing: false, hair: 0.0, growths: 9, female: 0, seed: 67, barefoot: 1 },
 };
 
@@ -140,7 +143,7 @@ function buildPrims(V) {
     P.push(sphere([s * 0.05, 1.672, 0.07], 0.024, 'head', 'add', 0.02)); // cheekbones
     P.push(ellip([s * 0.083, 1.68, 0.0], [0.011, 0.03, 0.019], 'head', 'add', 0.008)); // ears
     P.push(sphere([s * 0.032, 1.692, 0.1], 0.021, 'head', 'sub', 0.012)); // eye sockets
-    P.push(sphere([s * 0.045, 1.645, 0.09], 0.02, 'head', 'sub', 0.025)); // sunken cheeks
+    if (!V.human) P.push(sphere([s * 0.045, 1.645, 0.09], 0.02, 'head', 'sub', 0.025)); // sunken cheeks
   }
   // lips and nostrils come after the sockets are carved (eyelids are explicit geometry)
   for (const s of [1, -1]) {
@@ -150,7 +153,8 @@ function buildPrims(V) {
   P.push(sphere([0, 1.636 - 0.002 * mo, 0.106], 0.006, 'head', 'post', 0.006)); // philtrum / cupid's bow
   P.push(roundCone([-0.019, 1.6035 - 0.022 * mo, 0.097], [0.019, 1.6035 - 0.022 * mo, 0.097], 0.0062, 0.0062, 'jaw', 'post', 0.008)); // lower lip
   // mouth cavity (open)
-  P.push(ellip([0, 1.622 - 0.008 * mo, 0.1], [0.026 + 0.004 * mo, 0.008 + 0.012 * mo, 0.04], 'jaw', 'sub', 0.008));
+  if (!V.human) P.push(ellip([0, 1.622 - 0.008 * mo, 0.1], [0.026 + 0.004 * mo, 0.008 + 0.012 * mo, 0.04], 'jaw', 'sub', 0.008));
+  else P.push(roundCone([-0.019, 1.619, 0.104], [0.019, 1.619, 0.104], 0.0018, 0.0018, 'jaw', 'sub', 0.003)); // closed mouth: just the lip line
   if (V.mouth > 1.3) P.push(ellip([0, 1.6, 0.09], [0.034, 0.03, 0.05], 'jaw', 'sub', 0.01)); // screamer: unhinged jaw
   // arms (A-pose)
   const A = V.arm;
@@ -489,6 +493,7 @@ function details(V, out, lod) {
     const td = dir.clone().multiplyScalar(0.55).add(new THREE.Vector3(0, 0, 0.75)).addScaledVector(inw, 0.35).normalize();
     seg3(tb, td, inw, 0.062, 0.0108 * sg, [0.1, 0.35, 0.3], side, 5);
   }
+  if (V.gear) gear(V, out, lod);
   if (lod > 1) return;
   // eyes
   for (const s of [1, -1]) {
@@ -511,9 +516,13 @@ function details(V, out, lod) {
         addPart(p, 0, 'head', out);
       }
     };
-    lid(1.3, -0.19, er * 1.09, true);  // upper: edge just above the pupil at the front
-    lid(1.05, 0.2, er * 1.07, false);  // lower: sagging below the iris
+    if (V.human) { lid(1.02, -0.12, er * 1.09, true); lid(0.9, 0.12, er * 1.07, false); }   // alert, open eyes
+    else {
+      lid(1.3, -0.19, er * 1.09, true);  // upper: edge just above the pupil at the front
+      lid(1.05, 0.2, er * 1.07, false);  // lower: sagging below the iris
+    }
   }
+  if (V.human) return; // closed mouth: no teeth to show
   // teeth (upper on head, lower on jaw): rounded crowns of uneven size and tilt, some missing,
   // canines longer
   const mo = V.mouth;
@@ -536,6 +545,64 @@ function details(V, out, lod) {
       lo.translate(tx * 0.95, (1.612 - 0.017 * mo) * H, tz - 0.002); addPart(lo, 2, 'jaw', out);
     }
   }
+}
+
+/**
+ * Soldier kit as explicit geometry. Parts: 6 hard gear (helmet, plates, pouches, filter),
+ * 7 lens glass, 8 black rubber (the mask). Rigid on head / chest / spine / shins.
+ */
+function gear(V, out, lod) {
+  const H = V.height, g = V.girth, hi = lod === 0 ? 1 : lod === 1 ? 0.75 : 0.45;
+  const n = (k) => Math.max(5, Math.round(k * hi));
+  const at = (geo, x, y, z) => { geo.translate(x, y * H, z); return geo; };
+  const rbox = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, lod === 0 ? 3 : 2, r).toNonIndexed();
+  // helmet: a high-cut shell over the cranium with a rolled rim and side rails
+  const shell = new THREE.SphereGeometry(0.117, n(28), n(16), 0, Math.PI * 2, 0, Math.PI * 0.53);
+  shell.scale(1.0, 0.9, 1.1); shell.rotateX(-0.12);
+  addPart(at(shell, 0, 1.718, -0.008), 6, 'head', out);
+  const rim = new THREE.TorusGeometry(0.117, 0.0065, 6, n(30)); rim.rotateX(Math.PI / 2); rim.scale(1.0, 1, 1.1);
+  rim.translate(0, -Math.cos(Math.PI * 0.53) * 0.117 * 0.9, 0); rim.rotateX(-0.12);
+  addPart(at(rim, 0, 1.718, -0.008), 6, 'head', out);
+  for (const s of [1, -1]) addPart(at(rbox(0.012, 0.022, 0.09, 0.004), s * 0.113, 1.712, -0.005), 6, 'head', out); // accessory rails
+  addPart(at(rbox(0.045, 0.03, 0.012, 0.004).rotateX(-0.5), 0, 1.79, 0.103), 6, 'head', out);                    // NVG shroud
+  if (lod <= 2) {
+    // gas mask: rubber face piece over nose and mouth, two lenses, a side filter and the voicemitter
+    // sphere phi runs from -x through +z (front): centre the patch on the face
+    const face = new THREE.SphereGeometry(0.093, n(24), n(14), Math.PI * 0.08, Math.PI * 0.84, Math.PI * 0.3, Math.PI * 0.52);
+    face.scale(0.98, 1.12, 1.0);
+    addPart(at(face, 0, 1.66, 0.04), 8, 'head', out);
+    for (const s of [1, -1]) {
+      const lens = new THREE.CylinderGeometry(0.0205, 0.0205, 0.006, n(18)); lens.rotateX(Math.PI / 2); lens.rotateY(s * 0.32);
+      addPart(at(lens, s * 0.034, 1.693, 0.12 - 0.006), 7, 'head', out);
+      const lr = new THREE.TorusGeometry(0.0215, 0.003, 5, n(18)); lr.rotateY(s * 0.32);
+      addPart(at(lr, s * 0.034, 1.693, 0.121 - 0.006), 8, 'head', out);
+    }
+    const vm = new THREE.CylinderGeometry(0.016, 0.019, 0.022, n(14)); vm.rotateX(Math.PI / 2 - 0.35);
+    addPart(at(vm, 0, 1.618, 0.128), 8, 'head', out);
+    const fil = new THREE.CylinderGeometry(0.03, 0.03, 0.04, n(18)); fil.rotateX(Math.PI / 2); fil.rotateY(0.75); fil.rotateZ(0.2);
+    addPart(at(fil, 0.058, 1.612, 0.112), 6, 'head', out);
+    const fr2 = new THREE.CylinderGeometry(0.031, 0.031, 0.006, n(18)); fr2.rotateX(Math.PI / 2); fr2.rotateY(0.75); fr2.rotateZ(0.2);
+    addPart(at(fr2, 0.07, 1.616, 0.126), 8, 'head', out);
+    // head harness: straps from the mask to the back of the head
+    for (const s of [1, -1]) for (const [y, a] of [[1.7, -0.15], [1.63, 0.25]]) {
+      const st = new THREE.TorusGeometry(0.092, 0.005, 4, n(16), Math.PI * 0.55); st.rotateY(s > 0 ? -Math.PI * 0.05 : Math.PI * 1.05 - Math.PI * 0.55 + Math.PI * 0.05); st.rotateX(Math.PI / 2 + a);
+      addPart(at(st, 0, y, -0.005), 8, 'head', out);
+    }
+  }
+  // plate carrier: front and back plates, cummerbund, magazine pouches, shoulder straps
+  const pw = 0.27 * Math.max(1, g * 0.95);
+  addPart(at(rbox(pw, 0.29, 0.042, 0.012), 0, 1.3, 0.122 * g), 6, 'chest', out);
+  addPart(at(rbox(pw, 0.31, 0.04, 0.012), 0, 1.3, -0.118 * g), 6, 'chest', out);
+  const cb = new THREE.CylinderGeometry(0.175 * g, 0.17 * g, 0.12, n(24), 1, true); cb.scale(1, 1, 0.74);
+  addPart(at(cb, 0, 1.17, 0.0), 6, 'spine', out);
+  for (let i = 0; i < 3; i++) addPart(at(rbox(0.07, 0.085, 0.034, 0.008), (i - 1) * 0.075, 1.205, 0.152 * g), 6, 'spine', out);
+  addPart(at(rbox(0.11, 0.05, 0.03, 0.008), -0.06, 1.385, 0.147 * g), 6, 'chest', out);   // admin pouch
+  for (const s of [1, -1]) {
+    addPart(at(rbox(0.05, 0.02, 0.26 * g, 0.006), s * 0.1, 1.455, 0.0), 6, 'chest', out);   // shoulder straps
+    if (lod <= 1) addPart(at(rbox(0.07, 0.06, 0.04, 0.01), s * 0.112, 0.525, 0.055), 6, s > 0 ? 'shinL' : 'shinR', out); // knee pads
+  }
+  // radio on the left hip
+  addPart(at(rbox(0.05, 0.09, 0.03, 0.006), 0.16 * g, 1.0, -0.02), 6, 'hips', out);
 }
 
 const LOD_H = [0.0088, 0.0125, 0.024, 0.05], DETAIL = [0, 0, 1, 2];

@@ -106,10 +106,23 @@ export class Zombie {
     const d = this.def;
     this.stateT += dt;
     if (this.dead) { this._updateDeath(dt, ctx); return; }
-    const P = ctx.player.pos;
+    // target: the player, or an escorted survivor when it is the closer, reachable meal
+    this.distToPlayer = Math.hypot(ctx.player.pos.x - this.pos.x, ctx.player.pos.z - this.pos.z);
+    let T = ctx.player;
+    const E = ctx.escort;
+    if (E && !E.dead && E.active && !d.boss) {
+      this.tgtT = (this.tgtT ?? 0) - dt;
+      if (this.tgtT <= 0) {
+        this.tgtT = 0.35 + Math.random() * 0.3;
+        const de = Math.hypot(E.pos.x - this.pos.x, E.pos.z - this.pos.z);
+        this.onEscort = de < (this.onEscort ? 6 : 4.5) && de < this.distToPlayer * (this.onEscort ? 1.1 : 0.85) && ctx.level.walkLine(this.pos.x, this.pos.z, E.pos.x, E.pos.z);
+      }
+      if (this.onEscort) T = E;
+    } else this.onEscort = false;
+    this.target = T;
+    const P = T.pos;
     const dx = P.x - this.pos.x, dz = P.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
-    this.distToPlayer = dist;
 
     // perception (staggered)
     this.losT -= dt;
@@ -198,13 +211,16 @@ export class Zombie {
 
     // ---------------- attack
     const reach = d.reach * this.scale;
-    const dy = Math.abs(ctx.player.pos.y - this.pos.y);
+    const dy = Math.abs(P.y - this.pos.y);
     if (this.atk >= 0) {
       const prev = this.atk;
       this.atk += dt / (d.atkTime / this.atkMul);
       if (prev < 0.5 && this.atk >= 0.5) {
         const facing = Math.abs(angDiff(this.yaw, Math.atan2(dx, dz))) < 1.1;
-        if (dist < reach * 1.3 + 0.2 && dy < 1.9 && facing) ctx.player.damage(d.dmg * this.dmgMul, this.pos, d.mass > 3 ? 5 : 1.5);
+        if (dist < reach * 1.3 + 0.2 && dy < 1.9 && facing) {
+          if (T === ctx.player) ctx.player.damage(d.dmg * this.dmgMul, this.pos, d.mass > 3 ? 5 : 1.5);
+          else T.hurt(d.dmg * this.dmgMul, this.pos, this);
+        }
         ctx.onAttackSwing && ctx.onAttackSwing(this, dist < reach * 1.3);
       }
       if (this.atk >= 1) { this.atk = -1; this.atkCd = 0.25 + Math.random() * 0.5; }
@@ -261,6 +277,11 @@ export class Zombie {
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
     this.hitWall = ctx.level.collide(this.pos, this.radius, 1.6, 0.25);
     if (this.hitWall) { this.vel.x = (this.pos.x - ox) / Math.max(dt, 1e-4); this.vel.z = (this.pos.z - oz) / Math.max(dt, 1e-4); }
+    // walkable ground props (kerbs, sidewalks, steps): follow their top, eased so a kerb is a step not a pop
+    if (ctx.level.hasGround) {
+      const g = ctx.level.groundAt(this.pos.x, this.pos.z, this.radius, this.pos.y + 0.001, 0.32);
+      this.pos.y += (g - this.pos.y) * Math.min(1, dt * (g > this.pos.y ? 16 : 11));
+    }
   }
 
   // ================================================================== damage
@@ -410,7 +431,7 @@ export class Zombie {
       A('footL', -(B.thighL.rotation.x + B.shinL.rotation.x) * 0.7 + (this.limpSide > 0 ? 0.25 : 0), 0, 0);
       A('footR', -(B.thighR.rotation.x + B.shinR.rotation.x) * 0.7 + (this.limpSide < 0 ? 0.25 : 0), 0, 0);
       // arms
-      const reachD = this.distToPlayer ?? 99;
+      const reachD = this.target && this.target !== ctx.player ? Math.hypot(this.target.pos.x - this.pos.x, this.target.pos.z - this.pos.z) : this.distToPlayer ?? 99;
       const reach = (gait === 'walk' || gait === 'heavy') ? clamp((6 - reachD) / 4, 0, 1) * (this.type === 'screamer' ? 0.4 : 1) : 0;
       for (const [L, sg] of [['L', 1], ['R', -1]]) {
         const sw = (sg > 0 ? s : -s) * armSw * mv;

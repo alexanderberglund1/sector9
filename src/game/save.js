@@ -39,19 +39,64 @@ export const saveRun = (snap) => write(K_RUN, { ...snap, v: SAVE_VERSION, savedA
 export const clearRun = () => remove(K_RUN);
 
 // ------------------------------------------------------------------ campaign
-// { done: {chapterId: {time, kills, diff}}, difficulty, checkpoint: {chapter, step, diff, snap, savedAt} | null }
-export const campaign = { done: {}, difficulty: 'standard', checkpoint: null, intel: {} };
+// Three independent save slots. Each holds
+// { done: {chapterId: {time, kills, diff, best}}, difficulty, intel: {id: true},
+//   checkpoint: {chapter, step, taken, diff, snap, savedAt} | null,
+//   carry: {chapterId: {from, owned, ammo, cur, nades, armor, cash}},   loadout handed to the next chapter
+//   created, updated, playTime }
+// Class XP and talents are shared by all slots (perks.js).
+export const SLOTS = 3;
+const K_SLOT = 'sector9.campaign.slot';
+const slotKey = (i) => `${K_CAMPAIGN}.s${i}`;
+const blank = () => ({ done: {}, difficulty: 'standard', checkpoint: null, intel: {}, carry: {}, created: 0, updated: 0, playTime: 0 });
+const norm = (c) => ({ ...blank(), ...(c || {}), done: c?.done || {}, intel: c?.intel || {}, carry: c?.carry || {} });
+const isEmpty = (c) => !c || (!Object.keys(c.done || {}).length && !c.checkpoint && !Object.keys(c.intel || {}).length);
+
+export const campaign = blank();
+export let campaignSlot = 1;
+
+/** the pre-slot save becomes slot 1 */
+function migrate() {
+  const old = read(K_CAMPAIGN);
+  if (!old) return;
+  if (!read(slotKey(1))) write(slotKey(1), { ...norm(old), created: old.checkpoint?.savedAt || Date.now(), updated: old.checkpoint?.savedAt || Date.now() });
+  remove(K_CAMPAIGN);
+}
+
 export function loadCampaign() {
-  const c = read(K_CAMPAIGN);
-  campaign.done = c?.done || {}; campaign.difficulty = c?.difficulty || 'standard'; campaign.checkpoint = c?.checkpoint || null; campaign.intel = c?.intel || {};
+  migrate();
+  const s = +read(K_SLOT);
+  campaignSlot = s >= 1 && s <= SLOTS ? s : 1;
+  for (const k of Object.keys(campaign)) delete campaign[k];
+  Object.assign(campaign, norm(read(slotKey(campaignSlot))));
   return campaign;
 }
-export const saveCampaign = () => write(K_CAMPAIGN, campaign);
+export function saveCampaign() {
+  if (!campaign.created) campaign.created = Date.now();
+  campaign.updated = Date.now();
+  return write(slotKey(campaignSlot), campaign);
+}
+export function selectSlot(i) {
+  if (!(i >= 1 && i <= SLOTS)) return;
+  write(K_SLOT, i); loadCampaign();
+}
+export function deleteSlot(i) {
+  remove(slotKey(i));
+  if (i === campaignSlot) loadCampaign();
+}
+/** per-slot summary for the slot picker: null for an empty slot */
+export function slotInfo(i) {
+  const c = i === campaignSlot ? campaign : read(slotKey(i));
+  if (isEmpty(c)) return null;
+  return { done: Object.keys(c.done || {}), checkpoint: c.checkpoint, difficulty: c.difficulty, updated: c.updated || 0, intel: Object.keys(c.intel || {}).length, playTime: c.playTime || 0 };
+}
 
 // ------------------------------------------------------------------ portable save code
 export function exportCode() {
   saveClasses();
-  const data = { v: SAVE_VERSION, profile, classes: classProgress, run: loadRun(), campaign, settings: { ...settings } };
+  const slots = {};
+  for (let i = 1; i <= SLOTS; i++) { const c = i === campaignSlot ? campaign : read(slotKey(i)); if (!isEmpty(c)) slots[i] = c; }
+  const data = { v: SAVE_VERSION, profile, classes: classProgress, run: loadRun(), slots, slot: campaignSlot, settings: { ...settings } };
   const json = JSON.stringify(data);
   return 'S9-' + btoa(unescape(encodeURIComponent(json)));
 }
@@ -68,7 +113,12 @@ export function importCode(code) {
   write(K_PROFILE, data.profile);
   write(K_CLASSES, data.classes);
   if (data.run) write(K_RUN, data.run); else remove(K_RUN);
-  if (data.campaign) write(K_CAMPAIGN, data.campaign);
+  if (data.slots && typeof data.slots === 'object') {
+    for (let i = 1; i <= SLOTS; i++) { if (data.slots[i]) write(slotKey(i), norm(data.slots[i])); else remove(slotKey(i)); }
+    if (data.slot) write(K_SLOT, data.slot);
+  } else if (data.campaign) {   // codes from before save slots: the campaign goes into slot 1
+    write(slotKey(1), norm(data.campaign)); write(K_SLOT, 1);
+  }
   if (data.settings) { Object.assign(settings, data.settings); saveSettings(); }
   loadProfile(); loadClasses(); loadCampaign();
   return null;

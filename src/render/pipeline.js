@@ -94,6 +94,9 @@ uniform float lCos[${MAX_VOL_LIGHTS}], lRange[${MAX_VOL_LIGHTS}];
 uniform int lCount;
 // point flashes (muzzle / explosion)
 uniform vec3 pPos[2], pColor[2]; uniform float pRange[2];
+// moon (outdoor maps): directional, shadowed -> shafts between buildings
+uniform vec3 mDir, mColor; uniform float mOn;
+uniform sampler2DShadow mShadow; uniform mat4 mShadowMat;
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float hg(float c, float g){ float g2 = g*g; return (1.-g2) / (12.566 * pow(1. + g2 - 2.*g*c, 1.5)); }
 float phase(float c){ return mix(hg(c, 0.55), 0.0796, 0.55); }
@@ -138,6 +141,12 @@ void main(){
         float att = smoothstep(lCos[j], lCos[j] + 0.25, ca) / (ld*ld + 0.6) * pow(1. - ld/lRange[j], 2.);
         L += lColor[j] * att * phase(dot(ln, -rd));
       }
+    }
+    if (mOn > 0.5) {
+      vec4 sc = mShadowMat * vec4(p, 1.); sc.xyz /= sc.w;
+      float vis = 1.;
+      if (sc.x > 0. && sc.x < 1. && sc.y > 0. && sc.y < 1. && sc.z < 1.) vis = texture(mShadow, vec3(sc.xy, sc.z - 0.0008));
+      L += mColor * vis * phase(dot(mDir, rd));
     }
     for (int j = 0; j < 2; j++){
       vec3 lv = p - pPos[j]; float ld2 = dot(lv, lv);
@@ -317,6 +326,7 @@ export class Pipeline {
       lPos: { value: arr(MAX_VOL_LIGHTS, () => new THREE.Vector3()) }, lDir: { value: arr(MAX_VOL_LIGHTS, () => new THREE.Vector3(0, -1, 0)) },
       lColor: { value: arr(MAX_VOL_LIGHTS, () => new THREE.Color()) }, lCos: { value: new Array(MAX_VOL_LIGHTS).fill(0.5) }, lRange: { value: new Array(MAX_VOL_LIGHTS).fill(1) }, lCount: { value: 0 },
       pPos: { value: arr(2, () => new THREE.Vector3()) }, pColor: { value: arr(2, () => new THREE.Color()) }, pRange: { value: [0, 0] },
+      mDir: { value: new THREE.Vector3(0, 1, 0) }, mColor: { value: new THREE.Color() }, mOn: { value: 0 }, mShadow: { value: null }, mShadowMat: { value: new THREE.Matrix4() },
     });
     this.combineMat = fsMat(COMBINE_FS, { tScene: { value: null }, tAO: { value: null }, tVol: { value: null }, uAO: { value: 0.8 }, uVol: { value: 1 } });
     this.downMat = fsMat(DOWN_FS, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uKaris: { value: 0 } });
@@ -456,6 +466,12 @@ export class Pipeline {
         const p = pts[i];
         if (p && p.intensity > 0) { u.pPos.value[i].copy(p.pos); u.pColor.value[i].copy(p.color).multiplyScalar(p.intensity * 0.5); u.pRange.value[i] = p.range; }
         else u.pRange.value[i] = 0;
+      }
+      const mn = vol.moon, msm = mn && mn.light.shadow.map?.depthTexture;
+      u.mOn.value = msm ? 1 : 0;
+      if (msm) {
+        u.mDir.value.copy(mn.dir); u.mColor.value.copy(mn.light.color).multiplyScalar(mn.light.intensity * (mn.vol ?? 1));
+        u.mShadow.value = msm; u.mShadowMat.value.copy(mn.light.shadow.matrix);
       }
       this._pass(this.volMat, this.volRT);
     }

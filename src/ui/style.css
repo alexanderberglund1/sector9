@@ -129,6 +129,7 @@ button.primary:hover { background: rgba(190,40,24,.55); }
 .set-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; align-items: center; font-size: 15px; color: #b5bdb2; }
 .set-grid select, .set-grid input[type=range] { pointer-events: auto; width: 100%; background: #111; color: #ddd; border: 1px solid #333; padding: 4px; font-family: inherit; accent-color: #c0392b; }
 .set-grid span { color: #f2c14e; font-family: 'Share Tech Mono', monospace; }
+.set-sub { font-size: 11px; color: #6c746b; letter-spacing: 0; }
 .set-note { font-size: 12px; color: #6c746b; text-align: center; }
 #go-sub { text-align: center; color: #a5ada3; letter-spacing: 3px; }
 #go-stats { display: grid; grid-template-columns: 1fr auto; gap: 6px 20px; font-size: 16px; margin: 10px 0; }
@@ -207,6 +208,11 @@ button.primary:hover { background: rgba(190,40,24,.55); }
 #objective .ob-label { font-size: 11px; letter-spacing: 4px; color: #ffb040; font-weight: 700; }
 #objective .ob-row { display: flex; gap: 12px; align-items: baseline; font-size: 17px; letter-spacing: 1.5px; color: #f0ece2; text-shadow: 0 2px 6px #000; margin-top: 2px; }
 #objective #ob-prog { font-family: 'Share Tech Mono', monospace; color: #ffcf7a; }
+#objective #ob-sub { font-size: 12px; letter-spacing: 2px; color: #b9c0b4; margin-top: 3px; min-height: 0; }
+#objective #ob-sub:empty { display: none; }
+#objective.warn { border-left-color: #ff5a40; }
+#objective.warn #ob-sub { color: #ff8a70; animation: obwarn 1s steps(2) infinite; }
+@keyframes obwarn { 50% { opacity: .55; } }
 #objective.done { border-left-color: #5dff8a; }
 #objective.done .ob-label { color: #5dff8a; }
 #objective.flash { animation: obflash .8s ease-out; }
@@ -223,6 +229,22 @@ button.primary:hover { background: rgba(190,40,24,.55); }
 #hold-bar { position: absolute; left: 50%; top: calc(62% + 30px); transform: translateX(-50%); width: 220px; height: 5px; background: rgba(0,0,0,.5); opacity: 0; }
 #hold-bar.on { opacity: 1; }
 #hold-bar i { display: block; height: 100%; width: 0; background: #ffb040; box-shadow: 0 0 8px #ffb040; }
+#campaign .panel-inner { max-height: 96vh; overflow-y: auto; pointer-events: auto; padding-top: 26px; padding-bottom: 26px; }
+#campaign .panel-head { gap: 24px; margin-bottom: 14px; }
+#campaign .panel-head h2 { font-size: 24px; letter-spacing: 6px; white-space: nowrap; }
+#ch-slots { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin-bottom: 14px; pointer-events: auto; }
+.ch-slot { position: relative; padding: 9px 12px 10px; border: 1px solid rgba(255,255,255,.1); background: rgba(0,0,0,.25); cursor: pointer; min-height: 62px; }
+.ch-slot:hover { background: rgba(255,255,255,.05); }
+.ch-slot.sel { border-color: rgba(127,214,255,.7); box-shadow: inset 3px 0 0 #7fd6ff; background: rgba(127,214,255,.06); cursor: default; }
+.ch-slot .cs-head { font-family: 'Share Tech Mono', monospace; font-size: 11px; letter-spacing: 3px; color: #7fd6ff; }
+.ch-slot.empty .cs-head { color: #6d766c; }
+.ch-slot .cs-line { font-size: 13px; font-weight: 700; letter-spacing: 1.5px; color: #ece6dc; margin: 3px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-slot.empty .cs-line { color: #8a9389; font-weight: 400; }
+.ch-slot .cs-sub { font-size: 11px; color: #7d867b; letter-spacing: 1px; }
+.ch-slot .cs-del { position: absolute; right: 8px; top: 7px; width: auto; margin: 0; padding: 2px 8px; font-size: 10px; letter-spacing: 1.5px; color: #8a9389; border-color: rgba(255,255,255,.12); background: transparent; }
+.ch-slot .cs-del:hover { color: #ff8a7a; border-color: rgba(255,120,100,.5); }
+.ch-slot .cs-del.confirm { color: #ffd0c8; background: rgba(180,40,30,.55); border-color: #ff6a55; }
+#ch-detail .ch-carry { margin-top: 8px; font-size: 13px; color: #9fc9d8; }
 #ch-list { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; pointer-events: auto; }
 .ch-card { padding: 10px 12px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.03); cursor: pointer; }
 .ch-card:hover { background: rgba(255,255,255,.07); }
@@ -236,7 +258,7 @@ button.primary:hover { background: rgba(190,40,24,.55); }
 #ch-detail .ch-loc { font-size: 12px; letter-spacing: 2px; color: #7d867b; margin-bottom: 6px; }
 #ch-detail .ch-brief { font-size: 15px; line-height: 1.6; color: #c9cfc5; max-width: 760px; }
 #ch-detail .ch-cp { margin-top: 8px; font-size: 13px; color: #ffcf7a; }
-.ch-diff { display: flex; gap: 8px; margin-top: 12px; pointer-events: auto; align-items: center; font-size: 12px; color: #7d867b; letter-spacing: 2px; }
+.ch-diff { display: flex; gap: 8px; margin-top: 16px; pointer-events: auto; align-items: center; font-size: 12px; color: #7d867b; letter-spacing: 2px; }
 .ch-diff button { width: auto; padding: 6px 12px; margin: 0; font-size: 12px; }
 .ch-diff button.sel { border-color: #ffb040; color: #ffcf7a; }
 .ch-buttons { display: flex; gap: 10px; margin-top: 14px; pointer-events: auto; }

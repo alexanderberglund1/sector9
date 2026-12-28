@@ -245,6 +245,255 @@ float splat(vec2 p, float seed, float spread){
   float drop = (1. - smoothstep(.05, .09, v.x)) * step(.62, v.z) * smoothstep(.48, .2, r);
   return max(m, drop);
 }
+// ---------------------------------------------------------------- outdoor surfaces
+// gradient noise with separate x/y periods (stretched patterns that still tile)
+float gn2(vec2 p, vec2 per){
+  vec2 i = floor(p), f = fract(p); vec2 u = f*f*f*(f*(f*6.-15.)+10.);
+  vec2 ga = hash2(mod(i,per))*2.-1., gb = hash2(mod(i+vec2(1,0),per))*2.-1.;
+  vec2 gc = hash2(mod(i+vec2(0,1),per))*2.-1., gd = hash2(mod(i+vec2(1,1),per))*2.-1.;
+  return 0.5 + 0.75*mix(mix(dot(ga,f), dot(gb,f-vec2(1,0)), u.x), mix(dot(gc,f-vec2(0,1)), dot(gd,f-vec2(1,1)), u.x), u.y);
+}
+float fbm2(vec2 uv, vec2 freq, int oct){
+  float s = 0., a = .5, n = 0.;
+  for (int k = 0; k < 6; k++){ if (k >= oct) break; s += a*gn2(uv*freq, freq); n += a; freq *= 2.; a *= .5; }
+  return s/n;
+}
+
+// road asphalt, 6 m per repeat: oxidised binder, exposed aggregate in the wheel paths,
+// long and alligator cracks, tar sealant snakes, cut-in patch repairs and oil drips
+Surf asphalt(vec2 uv){
+  Surf s;
+  float big = fbm(uv, 2., 5, .55), mid = fbm(uv+.13, 9., 4, .5), fine = fbm(uv+.41, 96., 3, .5);
+  vec3 ag = voronoi(uv, 300.);
+  float stone = smoothstep(.46, .2, ag.x);
+  float expose = smoothstep(.3, .72, fbm(uv+.7, 4., 5, .55));
+  vec3 ag2 = voronoi(uv+.37, 640.);
+  float grit = smoothstep(.36, .12, ag2.x) * step(.5, ag2.z);
+  vec2 w = warp(uv, 3., .05);
+  float alli = smoothstep(.62, .72, fbm(uv+.29, 2., 4, .5));
+  float crackA = (1. - smoothstep(0., .0011, voronoiEdge(warp(uv+.5, 12., .015), 18.))) * alli;
+  float eL = voronoiEdge(w, 3.);
+  float longM = smoothstep(.58, .66, fbm(uv+.83, 3., 4, .5));
+  float crackL = (1. - smoothstep(0., .0009, eL)) * longM;
+  float crack = max(crackA, crackL);
+  float seal = (1. - smoothstep(.0022, .0045, eL)) * smoothstep(.56, .64, fbm(uv+.19, 2., 3, .5)) * (1. - crackA);
+  // cut-in patch repairs on a 3 x 2 grid of cells (about one in four cells)
+  vec2 pc = uv*vec2(3.,2.); vec2 pi = floor(pc), pf = fract(pc);
+  float ph = hash(mod(pi, vec2(3.,2.)) + 4.2);
+  vec2 pr = vec2(.12 + .22*hash(mod(pi,vec2(3.,2.))+1.1), .12 + .2*hash(mod(pi,vec2(3.,2.))+2.3));
+  vec2 po = vec2(hash(mod(pi,vec2(3.,2.))+6.1), hash(mod(pi,vec2(3.,2.))+7.9))*.3 - .15;
+  vec2 pd = abs(pf - .5 - po) - pr;
+  float pdist = max(pd.x, pd.y);
+  float isP = step(.84, ph);
+  float patchM = isP * (1. - smoothstep(-.003, 0., pdist));
+  float patchEdge = isP * (1. - smoothstep(0., .005, abs(pdist)));
+  float oil = smoothstep(.64, .82, fbm(uv+.91, 5., 6, .6));
+  vec3 binder = vec3(.062,.062,.064) * (.8 + .55*big) * (.92 + .16*mid);
+  binder = mix(binder, vec3(.105,.103,.1), smoothstep(.45, .8, big)*.6);      // oxidised, sun-greyed
+  vec3 stoneC = mix(vec3(.17,.165,.16), vec3(.27,.26,.245), ag.z) * (.85 + .3*fine);
+  float showS = stone*expose*.9 + grit*.55*(.4 + .6*expose);
+  vec3 c = mix(binder, stoneC, clamp(showS, 0., 1.));
+  vec3 fresh = vec3(.042,.042,.044) * (.9 + .2*fine);
+  vec3 fStone = mix(fresh, stoneC*.6, stone*.25);
+  c = mix(c, mix(c, fStone, .55), patchM);
+  c = mix(c, vec3(.025,.025,.026), max(seal, patchEdge*.8));
+  c *= 1. - .55*crack;
+  c = mix(c, c*vec3(.55,.52,.5), oil*.75);
+  s.albedo = c; s.mask = 0.;
+  s.height = .5 + .07*stone*expose + .025*(fine-.5) + .03*grit + .02*(mid-.5) - .4*crack + .05*seal + .015*patchM - .04*patchEdge;
+  s.rough = clamp(.9 - .12*stone*expose - .4*seal - .25*oil - .06*patchM + .05*(fine-.5), .3, 1.);
+  s.metal = 0.; s.ao = 1. - .65*crack - .15*(1.-stone)*expose;
+  return s;
+}
+
+// poured concrete sidewalk, 3 m per repeat = 2 x 2 slabs of 1.5 m: tooled joints with a
+// smooth edger margin, cross-brushed broom finish, cracked slabs, gum and leaf stains
+Surf sidewalk(vec2 uv){
+  Surf s;
+  vec2 t = uv*2.; vec2 ti = floor(t), tf = fract(t);
+  float ed = min(min(tf.x, 1.-tf.x), min(tf.y, 1.-tf.y));
+  float joint = 1. - smoothstep(.0025, .0055, ed);
+  float margin = smoothstep(.0055, .009, ed) * (1. - smoothstep(.024, .03, ed));
+  float id = hash(mod(ti, 2.) + 3.7), id2 = hash(mod(ti, 2.) + 8.3);
+  float broom = fbm2(uv, vec2(3., 220.), 3);
+  float base = fbm(uv, 3., 6, .55), fine = fbm(uv+.2, 80., 3, .5);
+  vec3 agg = voronoi(uv, 420.);
+  float speck = smoothstep(.25, 0., agg.x) * step(.7, agg.z);
+  float crack = step(.84, id2) * (1. - smoothstep(0., .0011, voronoiEdge(warp(uv + id, 6., .06), 2.))) * (1. - margin);
+  float gum = 0.;
+  vec3 gv = voronoi(uv+.61, 36.);
+  gum = (1. - smoothstep(.05, .09, gv.x)) * step(.93, gv.z);
+  float stain = smoothstep(.56, .8, fbm(uv+.37, 4., 6, .6));
+  float leaf = (1. - smoothstep(.0, .12, voronoi(uv+.17, 22.).x)) * step(.85, voronoi(uv+.17, 22.).z) * smoothstep(.5, .7, fbm(uv+.4, 6., 3, .5));
+  vec3 c = vec3(.37,.36,.34) * (.82 + .3*base) * (.93 + .14*fine) * (.9 + .12*id);
+  c *= mix(.94 + .12*broom, 1.03, margin);
+  c = mix(c, vec3(.56,.55,.52), speck*.5);
+  c = mix(c, c*vec3(.55,.52,.47), stain*.7);
+  c = mix(c, vec3(.13,.12,.11), gum*.85);
+  c = mix(c, c*vec3(.62,.5,.38), leaf*.7);
+  c = mix(c, vec3(.09,.1,.07), joint*.85);
+  c *= 1. - .6*crack;
+  s.albedo = c; s.mask = 0.;
+  s.height = .55 + .05*(broom-.5)*(1.-margin) + .03*(base-.5) + .02*speck - .45*joint - .3*crack + .02*gum;
+  s.rough = clamp(.88 - .12*margin - .2*stain*.5 + .05*(fine-.5) - .3*gum, .3, 1.);
+  s.metal = 0.; s.ao = 1. - .7*joint - .5*crack;
+  return s;
+}
+
+// face brick in running bond, 2.25 m per repeat (10 x 30 courses of 225 x 75 mm with 10 mm
+// recessed mortar): per-brick colour and firing variation, chipped arrises, soot and bloom
+Surf brick(vec2 uv){
+  Surf s;
+  vec2 b = uv*vec2(10., 30.); float row = floor(b.y); b.x += mod(row, 2.)*.5;
+  vec2 bi = floor(b), bf = fract(b);
+  vec2 bk = mod(bi, vec2(10., 30.));
+  float id = hash(bk + 1.3), id2 = hash(bk + 5.9), id3 = hash(bk + 9.4);
+  float chipN = fbm(uv+id*.3, 120., 3, .5);
+  float mx = min(bf.x, 1.-bf.x) * 2.25/10., my = min(bf.y, 1.-bf.y) * 2.25/30.;   // metres to the joint
+  float md = min(mx, my) + (chipN - .5)*.004;
+  float mortar = 1. - smoothstep(.0045, .0058, md);
+  float arris = smoothstep(.0045, .012, md);
+  float pores = fbm(uv, 160., 3, .5);
+  vec3 pv = voronoi(uv+.2, 700.);
+  float pit = smoothstep(.2, 0., pv.x) * step(.75, pv.z);
+  vec3 c0 = mix(vec3(.30,.12,.075), vec3(.44,.2,.12), id);
+  c0 = mix(c0, vec3(.4,.27,.18), step(.86, id2)*.8);       // buff/pale bricks
+  c0 = mix(c0, vec3(.17,.085,.06), step(.9, id3));         // dark flashed headers
+  float burn = fbm(uv*vec2(1.,1.)+id2, 30., 3, .5);
+  vec3 c = c0 * (.78 + .42*pores) * (.9 + .2*burn);
+  c = mix(c, c*1.2 + .03, smoothstep(.0058, .009, md) * (1.-arris) * .5);   // lighter worn edges
+  vec3 mc = vec3(.40,.385,.355) * (.8 + .3*fbm(uv+.5, 200., 2, .5));
+  c = mix(c, mc, mortar);
+  float soot = smoothstep(.5, .8, fbm(uv+.33, 3., 5, .6));
+  c = mix(c, c*vec3(.45,.43,.42), soot*.6);
+  float bloom = smoothstep(.66, .82, fbm(uv+.77, 5., 5, .6));
+  c = mix(c, vec3(.55,.53,.5), bloom*.35*(1.-mortar*.5));
+  c *= 1. - .5*pit;
+  s.albedo = c; s.mask = 1. - mortar;
+  s.height = .3 + .5*(1.-mortar)*(.7 + .3*arris) + .05*(pores-.5)*(1.-mortar) - .15*pit;
+  s.rough = mix(.86 - .05*id, .95, mortar);
+  s.metal = 0.; s.ao = 1. - .5*mortar - .25*pit;
+  return s;
+}
+
+// painted wood lap siding, 2.4 m per repeat (16 boards, 150 mm exposure): each board thickens
+// to a shadowed butt edge, staggered butt joints, weathered grey wood showing where paint peels.
+// mask = paint (tinted per house)
+Surf siding(vec2 uv){
+  Surf s;
+  float by = uv.y*16.; float row = floor(by), f = fract(by);
+  float rid = hash(vec2(mod(row, 16.), 2.1));
+  float jx = fract(uv.x*1. + rid);                             // one butt joint per board per repeat
+  float joint = 1. - smoothstep(.0008, .0018, min(jx, 1.-jx));
+  float grain = fbm2(vec2(uv.x + rid, uv.y), vec2(4., 160.), 4);
+  float peelN = fbm(warp(uv, 6., .03), 6., 6, .6) + (rid-.5)*.08;
+  float peel = smoothstep(.735, .745, peelN);
+  float peelEdge = smoothstep(.715, .735, peelN) - peel;
+  float chalk = fbm(uv+.4, 24., 3, .5);
+  float lip = smoothstep(0., .07, f);                          // butt edge (bottom of each board)
+  float under = 1. - smoothstep(.86, 1., f);                    // in the shadow of the board above
+  vec3 wood = mix(vec3(.12,.12,.115), vec3(.19,.185,.17), grain) * (.85 + .2*rid);   // weathered grey wood
+  vec3 paint = vec3(.86,.85,.82) * (.95 + .05*chalk) * (.94 + .06*grain);
+  s.mask = 1. - peel;
+  vec3 c = mix(wood, paint, s.mask) * (1. - .2*peelEdge);
+  float dirt = smoothstep(.75, 1., f) * .25 + smoothstep(.5, .85, fbm(uv+.2, 4., 5, .6))*.25;
+  c *= 1. - dirt;
+  c *= 1. - .6*joint;
+  s.albedo = c;
+  s.height = .2 + .55*(1. - f)*lip + .012*grain + .03*grain*peel + .02*s.mask + .02*peelEdge - .3*joint;
+  s.rough = mix(.9, .66 + .2*chalk, s.mask);
+  s.metal = 0.; s.ao = mix(.55, 1., under*lip) * (1. - .5*joint);
+  return s;
+}
+
+// three-tab asphalt shingles, 2.1 m per repeat (15 courses of 140 mm, tabs of 350 mm):
+// granule colour per tab, darker slots, algae streaks and moss in the keyways
+Surf shingles(vec2 uv){
+  Surf s;
+  float by = uv.y*15.; float row = floor(by), f = fract(by);
+  float tx = uv.x*6. + mod(row, 2.)*.5 + step(.5, fract(row*.3333))*.25;
+  float ti = floor(tx), tf = fract(tx);
+  float id = hash(vec2(mod(ti, 6.), mod(row, 15.)) + 2.2);
+  float slot = (1. - smoothstep(.012, .022, min(tf, 1.-tf))) * smoothstep(.55, .5, f);
+  float gr = fbm(uv+id, 300., 2, .5);
+  vec3 gv = voronoi(uv, 900.);
+  vec3 c = mix(vec3(.11,.105,.1), vec3(.2,.18,.16), id) * (.75 + .5*gr);
+  c = mix(c, vec3(.3,.28,.25), smoothstep(.3, .05, gv.x)*step(.8, gv.z)*.6);
+  float lip = smoothstep(0., .06, f);
+  float algae = smoothstep(.55, .8, fbm2(uv, vec2(18., 2.), 4)) * smoothstep(.4, .7, fbm(uv+.3, 3., 4, .5));
+  c = mix(c, vec3(.04,.045,.035), algae*.6);
+  float moss = smoothstep(.62, .75, fbm(uv+.9, 8., 5, .6)) * (slot + smoothstep(.8, 1., f));
+  c = mix(c, vec3(.1,.14,.05), clamp(moss, 0., 1.)*.8);
+  c = mix(c, vec3(.03,.03,.03), slot*.9);
+  float under = 1. - smoothstep(.88, 1., f);
+  s.albedo = c; s.mask = 0.;
+  s.height = .25 + .5*(1.-f)*lip - .3*slot + .04*gr;
+  s.rough = .93 - .05*gr; s.metal = 0.; s.ao = mix(.5, 1., under*lip) * (1. - .5*slot);
+  return s;
+}
+
+// grass blades seen from above: one tapered stroke per cell at a random angle (3x3 neighbourhood
+// so strokes cross cell borders). x = coverage, y = tip-ness (0 root .. 1 tip), z = blade id
+vec3 blades(vec2 uv, float per, float seed){
+  vec2 p = uv*per; vec2 i = floor(p), f = fract(p);
+  vec3 m = vec3(0.);
+  for (int j=-1;j<=1;j++) for (int k=-1;k<=1;k++){
+    vec2 g = vec2(float(k), float(j)); vec2 c = mod(i+g, per);
+    vec2 o = hash2(c + seed); float a = hash(c + seed + 3.3)*6.2832;
+    vec2 d = f - g - o; float ca = cos(a), sa = sin(a);
+    vec2 r = vec2(ca*d.x + sa*d.y, -sa*d.x + ca*d.y);
+    float len = .8 + .7*hash(c + seed + 7.1);
+    float t = clamp(r.x/len + .5, 0., 1.);                       // 0 root .. 1 tip
+    float w = .085*(1. - t*.85);
+    float b = (1. - smoothstep(w*.6, w, abs(r.y))) * step(abs(r.x), len*.5);
+    float v = b * (.55 + .45*hash(c + seed + 1.9));
+    if (v > m.x) m = vec3(v, t, hash(c + seed + 5.5));
+  }
+  return m;
+}
+// lawn at the end of autumn, 4 m per repeat: layered blades over dark thatch, straw patches,
+// bare mud and fallen leaves
+Surf lawn(vec2 uv){
+  Surf s;
+  vec3 b1 = blades(uv, 150., 1.), b2 = blades(uv, 230., 7.), b3 = blades(uv+.5, 330., 13.);
+  vec3 top = b1.x > .2 ? b1 : (b2.x > .2 ? b2 : b3);
+  float cov = max(b1.x, max(b2.x*.9, b3.x*.8));
+  float layer = b1.x > .2 ? 1. : (b2.x > .2 ? .7 : (b3.x > .2 ? .45 : 0.));
+  float health = fbm(uv+.2, 3., 6, .55);
+  float bare = smoothstep(.64, .76, fbm(uv+.6, 4., 6, .6));
+  vec3 lv = voronoi(uv+.3, 50.);
+  float leaves = (1. - smoothstep(.05, .14, lv.x)) * step(.8, lv.z) * (1. - bare*.5);
+  vec3 green = mix(vec3(.055,.085,.028), vec3(.11,.15,.05), top.z);
+  vec3 straw = mix(vec3(.18,.16,.09), vec3(.27,.23,.13), top.z);
+  vec3 blade = mix(straw, green, smoothstep(.3, .62, health + (top.z - .5)*.3));
+  blade *= .7 + .45*top.y;                                      // tips catch more light
+  vec3 thatch = vec3(.05,.045,.03) * (.8 + .4*fbm(uv+.1, 90., 3, .5));
+  vec3 c = mix(thatch, blade, cov * (.6 + .4*layer));
+  vec3 mud = vec3(.085,.065,.045) * (.8 + .4*fbm(uv+.1, 60., 3, .5));
+  c = mix(c, mud, bare*(.75 - .4*cov*layer));
+  c = mix(c, mix(vec3(.26,.12,.04), vec3(.2,.14,.07), lv.z), leaves*.9);
+  s.albedo = c; s.mask = 0.;
+  s.height = .3 + .45*cov*layer*(1. - bare*.6) + .06*leaves;
+  s.rough = mix(.88, .7, bare*.4); s.metal = 0.; s.ao = mix(.45, 1., cov*layer) * (1. - .15*bare);
+  return s;
+}
+
+// flat tar-and-gravel roof, 3 m per repeat
+Surf gravelRoof(vec2 uv){
+  Surf s;
+  vec3 v = voronoi(uv, 160.), v2 = voronoi(uv+.5, 330.);
+  float st = smoothstep(.45, .15, v.x), st2 = smoothstep(.4, .12, v2.x);
+  float tar = smoothstep(.6, .75, fbm(uv, 5., 5, .6));
+  vec3 c = mix(vec3(.05,.05,.05), mix(vec3(.25,.24,.22), vec3(.38,.36,.33), v.z), st*(1.-tar*.8));
+  c = mix(c, mix(vec3(.2,.19,.18), vec3(.32,.3,.27), v2.z), st2*(1.-st)*(1.-tar)*.8);
+  float puddleDirt = smoothstep(.55, .8, fbm(uv+.3, 3., 5, .6));
+  c *= 1. - .4*puddleDirt;
+  s.albedo = c; s.mask = 0.;
+  s.height = .3 + .5*st + .25*st2*(1.-st) - .1*tar;
+  s.rough = mix(.92, .5, tar*.6); s.metal = 0.; s.ao = mix(.6, 1., max(st, st2));
+  return s;
+}
+
 Surf decalCell(vec2 uv){
   Surf s; s.metal = 0.; s.ao = 1.;
   vec2 cell = floor(uv*4.); vec2 lp = fract(uv*4.)*2. - 1.;
@@ -312,6 +561,13 @@ Surf pick(vec2 uv){
   if (uMat == 6) return woodPlanks(uv);
   if (uMat == 7) return ceilingSlab(uv);
   if (uMat == 8) return paintedMetal(uv, 24.);
+  if (uMat == 10) return asphalt(uv);
+  if (uMat == 11) return sidewalk(uv);
+  if (uMat == 12) return brick(uv);
+  if (uMat == 13) return siding(uv);
+  if (uMat == 14) return shingles(uv);
+  if (uMat == 15) return lawn(uv);
+  if (uMat == 16) return gravelRoof(uv);
   return decalCell(uv);
 }
 void main(){
@@ -349,9 +605,10 @@ const VERT = /* glsl */`varying vec2 vUv; void main(){ vUv = uv; gl_Position = v
 export const MAT_IDS = {
   concreteFloor: 0, blockWall: 1, tiles: 2, paintedMetal: 3, rustyMetal: 4,
   diamondPlate: 5, wood: 6, ceiling: 7, corrugated: 8, decals: 9,
+  asphalt: 10, sidewalk: 11, brick: 12, siding: 13, shingles: 14, lawn: 15, gravelRoof: 16,
 };
 
-const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6 };
+const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8 };
 
 export class TexGen {
   constructor(renderer, size, aniso) {

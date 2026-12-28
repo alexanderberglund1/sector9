@@ -213,6 +213,39 @@ function loopNoise(dur, fn) {
   return normalize(d.subarray(0, d.length - x), 0.6);
 }
 
+// zone power cut: a breaker drops, arcs crackle in time with the lamp stutter, the mains hum winds down
+function powerDown() {
+  const d = mk(1.8), lp = biquad('lp', 180, 0.8), bp = biquad('bp', 2400, 2.5), hp = biquad('hp', 1200);
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    const clunk = lp(n) * Math.exp(-t / 0.05) * 2.2 + Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t / 0.09) * 1.2;
+    let arc = 0;
+    for (const a of [0.07, 0.17, 0.23]) if (t > a && t < a + 0.05) arc += bp(n) * Math.exp(-(t - a) / 0.012) * 1.4 + hp(n) * Math.exp(-(t - a) / 0.004);
+    const f = 100 * (0.25 + 0.75 * Math.exp(-t / 0.5));
+    ph += 2 * Math.PI * f / SR;
+    const hum = (Math.sin(ph) * 0.5 + Math.sin(ph * 2) * 0.25 + Math.sin(ph * 3) * 0.12) * Math.exp(-t / 0.45) * 0.5;
+    d[i] = Math.tanh(clunk + arc + hum);
+  }
+  return fadeEdges(normalize(d, 0.9), 0.0005, 0.2);
+}
+// power back: the breaker closes, ballasts tick as the tubes strike, and the hum swells in
+function powerUp() {
+  const d = mk(2.0), lp = biquad('lp', 200, 0.8), bp = biquad('bp', 3200, 3);
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1;
+    const clunk = lp(n) * Math.exp(-t / 0.045) * 2 + Math.sin(2 * Math.PI * 85 * t) * Math.exp(-t / 0.08);
+    let tick = 0;
+    for (const a of [0.24, 0.3, 0.45, 0.66, 0.71]) if (t > a && t < a + 0.03) tick += bp(n) * Math.exp(-(t - a) / 0.004) * 1.2;
+    const f = 100 * (1 - 0.18 * Math.exp(-Math.max(0, t - 0.65) / 0.25));
+    ph += 2 * Math.PI * f / SR;
+    const env = t < 0.65 ? 0 : Math.min(1, (t - 0.65) / 0.5) * Math.exp(-Math.max(0, t - 1.3) / 0.35);
+    const hum = (Math.sin(ph) * 0.5 + Math.sin(ph * 2) * 0.28 + Math.sin(ph * 3) * 0.14) * env * 0.45;
+    d[i] = Math.tanh(clunk + tick + hum);
+  }
+  return fadeEdges(normalize(d, 0.85), 0.0005, 0.2);
+}
 function ventilation() {
   const lp = biquad('lp', 220, 0.6), lp2 = biquad('lp', 900, 0.5), pk = biquad('peak', 120, 4, 9);
   return loopNoise(9, (t, n) => pk(lp(n) * (0.8 + 0.2 * Math.sin(t * 0.7 * 6.28)) + lp2(n) * 0.08) + Math.sin(t * 2 * Math.PI * 59) * 0.03);
@@ -341,6 +374,7 @@ export class Audio {
     B.bounce = v(2, () => metalRing([rnd(700, 900), rnd(1800, 2300)], 0.2, { decay: 0.05, vol: 0.5 }));
     B.metalDistant = v(4, () => distantMetal());
     B.buy = [click({ f: 1800, decay: 0.03, dur: 0.2, vol: 0.4, second: 0.08 })];
+    B.powerDown = [powerDown()]; B.powerUp = [powerUp()];
     B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.drips = [drips()];
     // low warning drone for wave start (not music: a facility alarm tone)
     B.alarm = [loopNoise(2.4, (t) => (Math.sin(2 * Math.PI * 440 * t) * 0.5 + Math.sin(2 * Math.PI * 554 * t) * 0.3) * (Math.sin(t * Math.PI / 1.2) > 0 ? 1 : 0.0) * Math.min(1, (t % 1.2) * 20) * Math.min(1, (1.2 - t % 1.2) * 10))];
@@ -394,7 +428,10 @@ export class Audio {
     if (!this.ready) return null;
     const list = this.buffers[name]; if (!list) return null;
     const ctx = this.ctx;
-    if (this.voices.length > 56) { const v = this.voices.shift(); try { v.src.stop(); } catch { /* */ } }
+    if (this.voices.length > 56) {   // steal the oldest one-shot; the ambience loops are never stolen
+      const i = this.voices.findIndex((q) => !q.ambient);
+      if (i >= 0) { const v = this.voices.splice(i, 1)[0]; try { v.src.stop(); } catch { /* */ } }
+    }
     const src = ctx.createBufferSource();
     src.buffer = list[(Math.random() * list.length) | 0];
     src.playbackRate.value = (o.rate || 1) * (1 + (Math.random() * 2 - 1) * (o.rateVar ?? 0.06));
@@ -431,13 +468,24 @@ export class Audio {
     return voice;
   }
 
+  /** electrical ambience (mains hum, machinery) follows zone power: level(x, z) -> 0..1 */
+  powerAmbience(level) {
+    if (!this.ready || !this.ambient) return;
+    const t = this.ctx.currentTime;
+    for (const a of this.ambient) if (a.elec) a.v.gain.gain.setTargetAtTime(a.vol * level(a.x, a.z), t, 0.12);
+  }
+
   moveVoice(v, pos) { if (v && v.panner && v.panner.positionX) { const t = this.ctx.currentTime; v.panner.positionX.setTargetAtTime(pos.x, t, 0.03); v.panner.positionY.setTargetAtTime(pos.y, t, 0.03); v.panner.positionZ.setTargetAtTime(pos.z, t, 0.03); } }
 
   _startAmbience() {
     // global ventilation bed
     this.play('vent', null, { loop: true, vol: 0.16, verb: 0.2, rateVar: 0 });
     // positional machinery / hum / drips
-    const L = (name, x, y, z, vol, ref = 3) => this.play(name, { x, y, z }, { loop: true, vol, ref, occlude: false, rateVar: 0.02, rolloff: 1.3 });
+    this.ambient = [];
+    const L = (name, x, y, z, vol, ref = 3) => {
+      const v = this.play(name, { x, y, z }, { loop: true, vol, ref, occlude: false, rateVar: 0.02, rolloff: 1.3 });
+      if (v) { v.ambient = true; this.ambient.push({ v, x, z, vol, elec: name === 'hum' || name === 'machine' }); }
+    };
     L('machine', 8, 1.5, 42, 0.5, 4); L('machine', 12, 1.2, 50, 0.35, 3);
     L('hum', 30, 3, 27.5, 0.08, 2); L('hum', 50, 3, 40, 0.08, 2); L('hum', 22, 2.8, 34, 0.07, 2);
     L('drips', 64, 1, 12, 0.5, 3); L('drips', 10, 1, 10, 0.35, 3); L('drips', 63, 1, 44, 0.3, 3);

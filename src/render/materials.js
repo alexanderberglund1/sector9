@@ -413,6 +413,44 @@ export class MaterialLib {
     return M;
   }
 
+  /**
+   * Outdoor set (town maps only, so indoor maps don't pay for the textures). userData.tile is the
+   * metres per texture repeat the level builder uses for these surfaces.
+   */
+  buildOutdoor() {
+    const M = this.mats;
+    const T = (m, tile) => { m.userData.tile = tile; return m; };
+    M.asphalt = T(this._std('asphalt', {}, { antiTile: true, grime: 'floor', planar: true, wet: 1.7 }), 6);   // after rain: wet > 1 = more standing water
+    M.asphaltDry = T(this._std('asphalt', {}, { antiTile: true, grime: 'floor', planar: true, wet: 0 }), 6);
+    M.sidewalk = T(this._std('sidewalk', {}, { antiTile: true, grime: 'floor', wet: 0.25 }), 3);
+    M.lawn = T(this._std('lawn', {}, { antiTile: true }), 4);
+    M.roofTar = T(this._std('gravelRoof', {}, { antiTile: true }), 3);
+    M.shingles = T(this._std('shingles', {}, {}), 2.1);
+    M.facade = {};
+    // tinted variants share one texture set per surface (VRAM): the tint and world-space grime vary them
+    const F = (k, tex, tile, tint, seed = 1) => { M.facade[k] = T(this._std(tex, {}, tint ? { grime: 'wall', tint } : { grime: 'wall' }, seed), tile); };
+    F('brick', 'brick', 2.25);
+    F('brickDark', 'brick', 2.25, 0x6a5a52, 2);
+    F('brickPainted', 'brick', 2.25, 0xb8b2a2, 2);
+    F('sidingWhite', 'siding', 2.4, 0xd9d5ca);
+    F('sidingBlue', 'siding', 2.4, 0x62788c);
+    F('sidingGreen', 'siding', 2.4, 0x6e7c60);
+    F('sidingYellow', 'siding', 2.4, 0xc7b47e);
+    F('sidingRed', 'siding', 2.4, 0x8a4436);
+    F('block', 'blockWall', 2.4, null);
+    const simple = (params, patch = {}) => patchMaterial(new THREE.MeshStandardMaterial(params), patch);
+    // road paint takes the asphalt's normal and ORM maps (world-aligned with the road): the
+    // aggregate texture shows through the thin paint film
+    const at = this.tg.get('asphalt', 1);
+    const paint = (color) => T(patchMaterial(new THREE.MeshStandardMaterial({ color, normalMap: at.normalMap, roughnessMap: at.ormMap, roughness: 0.72, metalness: 0 }), { orm: true, grime: 'floor', wet: 1.7 }), 6);
+    M.roadPaintWhite = paint(0xa9a597);
+    M.roadPaintYellow = paint(0x8f6e1c);
+    M.galvanized = simple({ color: 0x6c7173, roughness: 0.68, metalness: 0.85 }, { grime: 'metal' });
+    M.polePaint = simple({ color: 0x5a5e58, roughness: 0.55, metalness: 0.6 }, { grime: 'metal' });
+    M.lensSodium = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffa04a, emissiveIntensity: 22 });
+    return M;
+  }
+
   _hazardMat() {
     const c = document.createElement('canvas'); c.width = 256; c.height = 64;
     const g = c.getContext('2d');

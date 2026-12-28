@@ -31,6 +31,7 @@ const DEFAULTS = {
   volume: 0.8,
   brightness: 1.0,
   showFps: false,
+  voices: false,    // placeholder radio voices (browser text-to-speech) until recorded VO exists
   mode: 'standard',
 };
 

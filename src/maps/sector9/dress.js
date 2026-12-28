@@ -10,6 +10,7 @@ export function dressLevel(kit, lights, scene) {
   // ---------------------------------------------------------------- fixture helper
   const lamp = (type, x, y, z, o = {}) => {
     const sep = o.flicker || o.off || o.rotating || type === 'spark';
+    const LM = (key) => lights.lampMat(x, z, type, key, !!o.standby);   // this zone's circuit: tubes go dark with their zone's power
     const saved = kit.gb; let group = null;
     if (sep) kit.gb = new GeoBuilder(1000);
     const zn = L.zoneData(x, z); const ceil = zn ? zn.h : 4;
@@ -18,17 +19,17 @@ export function dressLevel(kit, lights, scene) {
       const rot = o.rot || 0, c = Math.cos(rot), s = Math.sin(rot);
       kit.box(x, y, z, 1.35, 0.09, 0.32, M.painted.white, { rot, col: false });
       for (const off of [-0.07, 0.07]) {
-        const mat = o.off ? M.lampOff : (type === 'cold' ? M.lampCold : M.lampWhite);
+        const mat = o.off ? M.lampOff : (type === 'cold' ? LM('lampCold') : LM('lampWhite'));
         kit.tube(V(x - 0.62 * c + off * s, y - 0.025, z + 0.62 * s + off * c), V(x + 0.62 * c + off * s, y - 0.025, z - 0.62 * s + off * c), 0.022, mat, { seg: 8, cast: false });
       }
       if (ceil - y > 0.25) for (const k of [-0.5, 0.5]) kit.box(x + k * c, y + 0.09, z - k * s, 0.012, ceil - y - 0.09, 0.012, M.darkSteel, { col: false, cast: false });
     } else if (type === 'sodium') {
       kit.cyl(x, y + 0.25, z, 0.16, 0.28, M.painted.gray, { col: false });
       kit.cyl(x, y, z, 0.36, 0.26, M.steel, { col: false, seg: 18 });
-      kit.cyl(x, y - 0.01, z, 0.3, 0.02, o.off ? M.lampOff : M.lampSodium, { col: false, cast: false, seg: 18 });
+      kit.cyl(x, y - 0.01, z, 0.3, 0.02, o.off ? M.lampOff : LM('lampSodium'), { col: false, cast: false, seg: 18 });
       kit.box(x, y + 0.5, z, 0.02, ceil - y - 0.5, 0.02, M.darkSteel, { col: false });
     } else if (type === 'cage') {
-      kit.cyl(x, y, z, 0.07, 0.12, o.off ? M.lampOff : M.lampWhite, { col: false, cast: false, seg: 10 });
+      kit.cyl(x, y, z, 0.07, 0.12, o.off ? M.lampOff : LM('lampWhite'), { col: false, cast: false, seg: 10 });
       for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; kit.box(x + Math.cos(a) * 0.1, y - 0.02, z + Math.sin(a) * 0.1, 0.012, 0.2, 0.012, M.darkSteel, { col: false, cast: false }); }
       kit.cyl(x, y + 0.14, z, 0.16, 0.05, M.painted.green, { col: false, seg: 14 });
       if (!o.noRod && ceil - y > 0.3) kit.box(x, y + 0.19, z, 0.015, ceil - y - 0.19, 0.015, M.darkSteel, { col: false });
@@ -36,7 +37,7 @@ export function dressLevel(kit, lights, scene) {
       // wall-mounted: dir points away from wall
       const rot = Math.atan2(dir.x, dir.z);
       kit.box(x - dir.x * 0.05, y - 0.08, z - dir.z * 0.05, 0.32, 0.16, 0.1, M.darkSteel, { rot, col: false });
-      kit.box(x, y - 0.06, z, 0.26, 0.11, 0.06, o.off ? M.lampOff : M.lampRed, { rot, col: false, cast: false });
+      kit.box(x, y - 0.06, z, 0.26, 0.11, 0.06, o.off ? M.lampOff : LM('lampRed'), { rot, col: false, cast: false });
       lightPos = V(x + dir.x * 0.15, y - 0.1, z + dir.z * 0.15);
       dir = V(dir.x, -0.9, dir.z);
     } else if (type === 'flood') {
@@ -44,18 +45,18 @@ export function dressLevel(kit, lights, scene) {
       const rot = Math.atan2(dir.x, dir.z);
       const px = -dir.z, pz = dir.x; // along the wall
       kit.box(x - dir.x * 0.06, y, z - dir.z * 0.06, 0.34, 0.14, 0.09, M.painted.white, { rot, col: false });
-      kit.box(x - dir.x * 0.012, y - 0.02, z - dir.z * 0.012, 0.05, 0.03, 0.01, M.lampRed, { rot, col: false, cast: false }); // charge LED
+      kit.box(x - dir.x * 0.012, y - 0.02, z - dir.z * 0.012, 0.05, 0.03, 0.01, LM('lampRed'), { rot, col: false, cast: false }); // charge LED
       for (const k of [-1, 1]) {
         const hx = x + px * k * 0.11 + dir.x * 0.03, hz = z + pz * k * 0.11 + dir.z * 0.03;
         kit.box(hx, y + 0.1, hz, 0.012, 0.07, 0.012, M.darkSteel, { col: false, cast: false });
         kit.box(hx + dir.x * 0.02, y + 0.15, hz + dir.z * 0.02, 0.085, 0.065, 0.085, M.painted.white, { rot, col: false });
-        kit.box(hx + dir.x * 0.064, y + 0.14, hz + dir.z * 0.064, 0.06, 0.045, 0.008, o.off ? M.lampOff : M.lampWhite, { rot, col: false, cast: false });
+        kit.box(hx + dir.x * 0.064, y + 0.14, hz + dir.z * 0.064, 0.06, 0.045, 0.008, o.off ? M.lampOff : LM('lampWhite'), { rot, col: false, cast: false });
       }
       lightPos = V(x + dir.x * 0.2, y + 0.1, z + dir.z * 0.2);
       dir = V(dir.x, -1.15, dir.z);
     } else if (type === 'beacon') {
       kit.cyl(x, y - 0.12, z, 0.1, 0.08, M.darkSteel, { col: false });
-      kit.cyl(x, y - 0.04, z, 0.08, 0.16, M.lampSodium, { col: false, cast: false, seg: 12 });
+      kit.cyl(x, y - 0.04, z, 0.08, 0.16, LM('lampSodium'), { col: false, cast: false, seg: 12 });
       lightPos = V(x, y + 0.02, z);
     } else if (type === 'tank') {
       lightPos = V(x, y, z);
@@ -258,6 +259,11 @@ export function dressLevel(kit, lights, scene) {
   lamp('beacon', 2.2, 4.6, 31.0, { rotating: true });
   lamp('emergency', 16.88, 2.8, 46.5, { dir: V(-1, 0, 0), pulse: true });
   lamp('flood', 16.88, 2.7, 32.5, { dir: V(-1, 0, 0) }); lamp('flood', 1.12, 2.7, 52.5, { dir: V(1, 0, 0) });
+  // standby emergency fittings: dark on mains, they take over when the hall's power fails
+  lamp('emergency', 16.88, 3.0, 40, { dir: V(-1, 0, 0), standby: true, intensity: 60, range: 13 });
+  lamp('emergency', 8.5, 3.0, 54.88, { dir: V(0, 0, -1), standby: true, intensity: 60, range: 13 });
+  lamp('emergency', 1.12, 3.0, 36.5, { dir: V(1, 0, 0), standby: true, intensity: 60, range: 13 });
+  lamp('emergency', 4.5, 3.0, 30.12, { dir: V(0, 0, 1), standby: true, intensity: 60, range: 13 });
   // work lights slung under the catwalk: the deck shades the east aisle from the high cages
   [[33.5, 0], [39, 2], [44.5, 0], [50.5, 1]].forEach(([z, f]) => lamp('cage', 12.5, 3.42, z, { flicker: f, intensity: 26, range: 8, noRod: true }));
 

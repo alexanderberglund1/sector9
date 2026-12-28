@@ -2,7 +2,7 @@
 //
 // A chapter is a list of steps run in order by Mission (mission.js). Step fields:
 //   obj        objective text shown in the HUD
-//   type       'reach' | 'interact' | 'survive' | 'kill' | 'clear' | 'talk'
+//   type       'reach' | 'interact' | 'survive' | 'kill' | 'clear' | 'talk' | 'hold' | 'escort'
 //   zone/at/r  reach: a zone key, or a point [x, z] with radius r
 //   points     interact: [{ at: [x, y, z], label, kind, face, zone, msg }] — all must be used; hold = seconds of holding F
 //              kind = model (keycard/fuse/drive/note/panel/console); zone = search point (waypoint shows the room only)
@@ -16,11 +16,24 @@
 //   checkpoint save a checkpoint when the step starts (retry resumes here)
 //   safe       supply terminal (B) usable during this step once no zombies are alive
 //   pause      seconds to wait after completion before the next step starts
+//   power      zone power when the step starts: { zoneKey: 'normal' | 'dark' | 'red' | 'flicker' | 'off' }
+//              (powerDone: when it completes; on a point: when it is used; chapter.power: at the start)
+//              mains fixtures die, battery units (emergency, flood, beacon) stay, standby fittings
+//              come on; 'red' also strobes the emergency lights. Restored on checkpoint resume.
+//   hold       { type: 'hold', at: [x, z], r, time, contest, drain, label, sub } — stay inside the
+//              circle for `time` seconds; contest: zombies inside pause it; drain: progress lost per
+//              second spent outside
+//   escort     { type: 'escort', npc: id, npcAt: [x, z], path: [[x, z], ...] | to: [x, z], r } — the
+//              survivor (chapter.npcs[id]: { name, variant, hp, look, barks: { hurt, low, wait } })
+//              leads along the path while you stay within its lead distance, or follows you to `to`.
+//              Zombies go for it when it is the closer target; its death fails the mission.
+//              npc on any other step keeps it with you (following); npcLeave sends it away
 
+// voice: placeholder text-to-speech casting (sex, pick = which matching system voice, pitch, rate)
 export const SPEAKERS = {
-  VALE: { name: 'DR. INES VALE', color: '#7fd6ff' },
-  OKOYE: { name: 'CPT. MARA OKOYE', color: '#ffc46b' },
-  PA: { name: 'FACILITY P.A.', color: '#c8c8c0' },
+  VALE: { name: 'DR. INES VALE', color: '#7fd6ff', voice: { sex: 'f', pick: 0, pitch: 1.05, rate: 1.04 } },
+  OKOYE: { name: 'CPT. MARA OKOYE', color: '#ffc46b', voice: { sex: 'f', pick: 1, pitch: 0.82, rate: 0.98 } },
+  PA: { name: 'FACILITY P.A.', color: '#c8c8c0', voice: { sex: 'm', pick: 0, pitch: 0.7, rate: 0.9 } },
 };
 
 const GEN_A = [8.45, 1.05, 36.5], GEN_B = [8.45, 1.05, 47.0], BREAKER = [16.45, 1.25, 50.1];
@@ -90,10 +103,11 @@ const ch0 = {
     },
     {
       obj: 'RESTART GENERATOR B', type: 'interact', hold: 2.5, verb: 'RESTART',
-      points: [{ at: GEN_B, face: [1, 0], label: 'GENERATOR B', msg: 'GENERATOR B — FUSES BLOWN', fail: true }],
+      points: [{ at: GEN_B, face: [1, 0], label: 'GENERATOR B', msg: 'GENERATOR B — FUSES BLOWN', fail: true, power: { generator: 'red' } }],
       horde: { mix: { walker: 3, crawler: 1 }, total: Infinity, rate: [3, 6], cap: 6, minD: 12 },
       done: [
-        ['VALE', 'B won\'t turn over? The surge must have cooked its fuses.'],
+        ['PA', 'Power fault, generator hall. Emergency lighting active.'],
+        ['VALE', 'B won\'t turn over? The surge must have cooked its fuses — and tripped the whole hall.'],
         ['VALE', 'Maintenance keeps spares — one fuse cabinet in the storage hall, one in the pump room. North side, back through the corridor.'],
       ],
     },
@@ -108,8 +122,8 @@ const ch0 = {
     },
     {
       obj: 'INSTALL THE FUSES IN GENERATOR B', type: 'interact', hold: 3, verb: 'INSTALL FUSES IN',
-      points: [{ at: GEN_B, face: [1, 0], label: 'GENERATOR B', msg: 'GENERATOR B — ONLINE' }],
-      radio: [['VALE', 'Good. Get them into Generator B and we can charge the blast doors.']],
+      points: [{ at: GEN_B, face: [1, 0], label: 'GENERATOR B', msg: 'GENERATOR B — ONLINE', power: { generator: 'normal' } }],
+      radio: [['VALE', 'Good. Get them into Generator B and we can charge the blast doors. Mind the dark in there.']],
       horde: { mix: { walker: 3, runner: 1 }, total: 8, rate: [3, 6], cap: 6, minD: 12 },
     },
     {

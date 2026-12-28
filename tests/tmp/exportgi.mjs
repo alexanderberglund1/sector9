@@ -12,6 +12,6 @@ const { key, data } = await page.evaluate(async () => {
 });
 if (!data) { console.log('no cache for', key); process.exit(1); }
 fs.mkdirSync('public/gi', { recursive: true });
-fs.writeFileSync(`public/gi/${key}.bin`, Buffer.from(new Float32Array(data).buffer));
+fs.writeFileSync(process.env.OUT || `public/gi/${key}.json`, JSON.stringify(data.map((v) => +v.toPrecision(5))));
 console.log('wrote', key, data.length);
 await ctx.close();
