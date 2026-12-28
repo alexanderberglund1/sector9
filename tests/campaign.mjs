@@ -26,7 +26,9 @@ const botStep = async (ms) => G(async (ms) => {
   while (performance.now() - t0 < ms) {
     await new Promise((r) => requestAnimationFrame(r));
     if (g.state !== 'playing' || !g.mission) break;
-    const m = g.mission, wp = m.waypoint;
+    const m = g.mission;
+    let wp = m.waypoint;
+    if (!wp && m.step?.type === 'interact' && !m.complete) { const np = m._nearestPoint(Infinity); if (np) wp = { x: np.at[0], z: np.at[2] }; }
     // shoot nearest visible zombie within 14 m
     let tz = null, bd = 14;
     for (const z of g.zombies.active) { if (z.dead || z.decor) continue; const d = z.pos.distanceTo(P.pos); if (d < bd && g.level.los(P.pos.x, P.pos.z, z.pos.x, z.pos.z, 1.2)) { bd = d; tz = z; } }
@@ -44,8 +46,8 @@ const botStep = async (ms) => G(async (ms) => {
       // move along the path: pick the neighbouring walkable cell that brings us closer (straight line if visible)
       let tx = wp.x, tz2 = wp.z;
       if (Math.hypot(wp.x - P.pos.x, wp.z - P.pos.z) > 1.2) {
-        if (!g._botFlow || g._botFlowKey !== Math.floor(wp.x) + ',' + Math.floor(wp.z)) {
-          g._botFlow = new g.flow.constructor(g.level); g._botFlow.update(wp.x, wp.z); g._botFlowKey = Math.floor(wp.x) + ',' + Math.floor(wp.z);
+        if (!g._botFlow || g._botFlowKey !== Math.floor(wp.x) + ',' + Math.floor(wp.z) + ',' + g.level.navVersion) {
+          g._botFlow = new g.flow.constructor(g.level); g._botFlow.update(wp.x, wp.z); g._botFlowKey = Math.floor(wp.x) + ',' + Math.floor(wp.z) + ',' + g.level.navVersion;
         }
         const o = { x: 0, z: 0 };
         if (g._botFlow.waypoint(P.pos.x, P.pos.z, o)) { tx = o.x; tz2 = o.z; }

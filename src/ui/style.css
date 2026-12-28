@@ -242,3 +242,9 @@ button.primary:hover { background: rgba(190,40,24,.55); }
 .ch-buttons { display: flex; gap: 10px; margin-top: 14px; pointer-events: auto; }
 .ch-buttons button { width: auto; flex: 1; margin: 0; }
 button:disabled { opacity: .35; pointer-events: none; }
+#intel { position: absolute; right: 36px; top: 50%; transform: translate(30px, -50%) rotate(1.2deg); width: 380px; padding: 18px 22px 14px; background: linear-gradient(#e9e4d6, #d8d1bf); color: #2a2620; box-shadow: 0 12px 40px rgba(0,0,0,.7); opacity: 0; transition: opacity .3s, transform .3s; pointer-events: none; }
+#intel.on { opacity: .96; transform: translate(0, -50%) rotate(1.2deg); }
+#intel #in-kicker { font-size: 11px; letter-spacing: 3px; color: #8a2017; font-weight: 700; }
+#intel h3 { margin: 6px 0 10px; font-size: 16px; letter-spacing: 2px; font-family: 'Share Tech Mono', monospace; border-bottom: 1px solid rgba(0,0,0,.2); padding-bottom: 6px; }
+#intel #in-body { font-family: 'Share Tech Mono', monospace; font-size: 13px; line-height: 1.55; white-space: pre-line; }
+#intel .in-foot { margin-top: 12px; font-size: 11px; letter-spacing: 2px; color: #6b6556; text-align: right; }

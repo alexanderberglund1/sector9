@@ -333,9 +333,22 @@ export class WeaponSystem {
     const n = d.pellets || 1;
     const spread = this.spreadNow;
     const hitZ = new Map();
+    // the shot's centre wanders with accuracy; pellets fan out around it in a fixed choke pattern
+    // (~70 cm pattern at 8 m from the hip, ~55 cm aimed; wide spray at 20 m)
+    const cr = Math.sqrt(Math.random()) * spread, cth = Math.random() * Math.PI * 2;
+    const ctr = n > 1 ? fwd.clone().addScaledVector(right, Math.cos(cth) * cr).addScaledVector(up, Math.sin(cth) * cr).normalize() : fwd;
+    const cone = n > 1 ? (d.pelletCone || 0.042) * (1 - this.ads * 0.25) : 0;
     for (let i = 0; i < n; i++) {
-      const r = Math.sqrt(Math.random()) * spread, th = Math.random() * Math.PI * 2;
-      const dir = fwd.clone().addScaledVector(right, Math.cos(th) * r).addScaledVector(up, Math.sin(th) * r).normalize();
+      let dir;
+      if (n > 1) {
+        // stratified ring pattern + jitter so pellets never stack in one hole
+        const ring = i === 0 ? 0 : i < 4 ? 0.45 : 1, th = (i / n) * Math.PI * 2 * 2.3 + Math.random() * 0.9;
+        const r = cone * (ring * (0.75 + Math.random() * 0.35) + Math.random() * 0.12);
+        dir = ctr.clone().addScaledVector(right, Math.cos(th) * r).addScaledVector(up, Math.sin(th) * r).normalize();
+      } else {
+        const r = Math.sqrt(Math.random()) * spread, th = Math.random() * Math.PI * 2;
+        dir = fwd.clone().addScaledVector(right, Math.cos(th) * r).addScaledVector(up, Math.sin(th) * r).normalize();
+      }
       this._ray(cam.position, dir, d, muzzleW, i === 0 || (n > 1 && i % 3 === 0), hitZ);
     }
     // aggregated reactions for multi-pellet

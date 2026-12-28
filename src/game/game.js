@@ -248,7 +248,7 @@ export class Game {
     let moved = false;
     for (const z of this.zombies.active) {
       if (z.dead || z.decor) continue;
-      if (P.pos.y > z.pos.y + (z.type === 'crawler' ? 0.6 : 1.6)) continue;   // standing on top / far above
+      if (z.type === 'crawler' ? (!P.onGround || P.pos.y > z.pos.y + 0.25) : P.pos.y > z.pos.y + 1.6) continue;   // jump clean over crawlers
       const dx = P.pos.x - z.pos.x, dz = P.pos.z - z.pos.z;
       const min = P.radius + (z.radius || 0.35) * 0.9;
       const d2 = dx * dx + dz * dz;
@@ -352,6 +352,7 @@ export class Game {
     for (const el of $('ch-list').querySelectorAll('.ch-card')) el.onclick = () => { this.chSel = el.dataset.id; this._renderCampaign(); };
     const c = chapterById(this.chSel), cp = campaign.checkpoint, hasCp = !!cp && cp.chapter === c.id;
     $('ch-detail').innerHTML = `<div class="ch-loc">${esc(c.location)}</div><div class="ch-brief">${esc(c.briefing)}</div>`
+      + (c.pickups?.some((q) => q.kind === 'intel') ? `<div class="ch-cp" style="color:#9aa39a">Intel found: ${c.pickups.filter((q) => q.kind === 'intel' && campaign.intel[q.id]).length}/${c.pickups.filter((q) => q.kind === 'intel').length}</div>` : '')
       + (hasCp ? `<div class="ch-cp">Checkpoint: ${esc(c.steps[cp.step]?.obj || '')} · ${DIFFICULTY[cp.diff]?.label || ''}</div>` : '')
       + (c.planned ? '<div class="ch-cp">This chapter is still being built.</div>' : '');
     $('ch-diff').innerHTML = 'DIFFICULTY ' + Object.entries(DIFFICULTY).map(([k, d]) => `<button data-d="${k}" class="${campaign.difficulty === k ? 'sel' : ''}" title="${esc(d.note)}">${d.label}</button>`).join('');
@@ -370,17 +371,42 @@ export class Game {
     this.campaignDiff = DIFFICULTY[this._cpDiff] || DIFFICULTY.standard;
     this.startRun('campaign', cp?.snap || null);
     if (!cp) { this.player.pos.fromArray(ch.start || this.map.playerStart); this.player.vel.set(0, 0, 0); }
-    this.mission = new Mission(this, ch, cp ? cp.step : 0);
+    this.mission = new Mission(this, ch, cp ? cp.step : 0, cp?.taken || []);
     this.mission.start();
     this._lastObj = null;
     if (cp) this.message('CHECKPOINT', ch.steps[cp.step]?.obj || '', 3);
     else this.message(`CHAPTER ${ch.num}`, ch.title, 4.5);
   }
 
-  saveCheckpoint(step) {
-    campaign.checkpoint = { chapter: this.chapter.id, step, diff: this._cpDiff, snap: this._snapshot(), savedAt: Date.now() };
+  saveCheckpoint(step, taken = []) {
+    campaign.checkpoint = { chapter: this.chapter.id, step, taken, diff: this._cpDiff, snap: this._snapshot(), savedAt: Date.now() };
     saveCampaign(); saveProgress();
     if (step > 0) this.message('', 'CHECKPOINT SAVED', 1.4);
+  }
+
+  intelFound(id) { return !!campaign.intel[id]; }
+
+  /** optional pickups: supply caches and intel documents */
+  onPickup(p) {
+    if (p.kind === 'cache') {
+      const W = this.weapons, P = this.player;
+      for (const k of Object.keys(W.ammo)) if (W.owned[k]) { const d = W.defs[k]; W.ammo[k].res = Math.min(d.maxReserve, W.ammo[k].res + Math.ceil(d.maxReserve * 0.5)); }
+      W.grenadesN = Math.min(this.mods.maxNades, W.grenadesN + 1);
+      P.armor = Math.min(this.mods.maxArmor, P.armor + 35);
+      this.stats.cash += 100;
+      this.audio.play('buy', null, { vol: 0.8 }); this.audio.play('magIn', null, { vol: 0.6 });
+      this.message('', 'SUPPLY CACHE — AMMO · ARMOR · GRENADE · +100 CREDITS', 2.2);
+    } else if (p.kind === 'intel') {
+      campaign.intel[p.id] = true; saveCampaign();
+      const all = (this.chapter.pickups || []).filter((q) => q.kind === 'intel');
+      const n = all.filter((q) => campaign.intel[q.id]).length;
+      $('in-kicker').textContent = `INTEL RECOVERED · ${n}/${all.length}`;
+      $('in-title').textContent = p.title || p.label;
+      $('in-body').textContent = p.text || '';
+      $('intel').classList.add('on');
+      this.audio.play('pin', null, { vol: 0.5, rate: 0.8 });
+      clearTimeout(this._intelT); this._intelT = setTimeout(() => $('intel').classList.remove('on'), 16000);
+    }
   }
 
   onObjective() {
@@ -420,8 +446,8 @@ export class Game {
       let x = _v.x, y = _v.y;
       if (behind) { x = -x; y = -y; }
       const out = behind || Math.abs(x) > 0.92 || Math.abs(y) > 0.88;
-      if (behind && Math.abs(y) < 0.3) y = -0.88;               // behind you: pin to the bottom edge
-      if (out) { const k = 1 / Math.max(Math.abs(x) / 0.92, Math.abs(y) / 0.88, 1e-3); x *= k; y *= k; }
+      if (behind) { x = x < 0 ? -0.94 : 0.94; y = clamp(y, -0.15, 0.4); }   // behind you: left/right screen edge, clear of the HUD
+      else if (out) { const k = 1 / Math.max(Math.abs(x) / 0.94, Math.abs(y) / 0.8, 1e-3); x *= k; y *= k; if (Math.abs(x) > 0.6) y = Math.max(y, -0.15); }
       wel.style.left = ((x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px';
       wel.style.top = ((-y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px';
       this._set('wp-dist', Math.round(Math.hypot(wp.x - P.x, wp.z - P.z)) + 'm');
@@ -445,7 +471,7 @@ export class Game {
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
     this.show('classes', false); this.show('campaign', false); this._refreshMenu();
     if (this.mission) { this.mission.dispose(); this.mission = null; }
-    this.radio?.clear(); this.show('objective', false); $('waypoint').classList.add('hidden');
+    this.radio?.clear(); this.show('objective', false); $('intel').classList.remove('on'); $('waypoint').classList.add('hidden');
   }
 
   message(title, sub = '', dur = 3, red = false) {
@@ -813,7 +839,8 @@ export class Game {
     // ---- input
     if (alive && I.locked) P.look(I.mouse.dx, I.mouse.dy, settings.sensitivity);
     const usable = this.mission && alive ? this.mission.usable : null;
-    if (I.hit('KeyF') && !usable) { this.flashOn = !this.flashOn; this.audio.play('dry', null, { vol: 0.4, rate: 1.4 }); }
+    if (I.hit('KeyF') && !usable && $('intel').classList.contains('on')) { $('intel').classList.remove('on'); }
+    else if (I.hit('KeyF') && !usable) { this.flashOn = !this.flashOn; this.audio.play('dry', null, { vol: 0.4, rate: 1.4 }); }
     if (I.hit('KeyB')) { if (this.shopOpen) this.closeShop(); else this.openShop(); }
     if (I.hit('KeyH') && P.medCharge >= 1 && P.hp < P.maxHp && alive) {
       const before = P.hp, amt = Math.round(this.mods.stimHeal); P.heal(amt); P.medCharge = 0;
@@ -961,7 +988,7 @@ export class Game {
     // interact prompt
     let prompt = '';
     const use = this.mission?.usable;
-    if (use) prompt = `[HOLD F] ${this.mission.step.verb} ${use.label}`;
+    if (use) prompt = `[HOLD F] ${this.mission.verbFor(use)} ${use.label}`;
     else if (this.mission && this.mission.safe && !this.shopOpen) prompt = '[B] SUPPLY TERMINAL';
     else if (Wv.phase === 'prep' && !this.shopOpen) prompt = `[B] SUPPLY TERMINAL   ·   [ENTER] START WAVE NOW`;
     else if (h.mag === 0 && h.res === 0) prompt = 'OUT OF AMMO — SWITCH WEAPON';

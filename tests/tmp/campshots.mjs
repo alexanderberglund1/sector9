@@ -1,0 +1,28 @@
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage();
+const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+await page.goto('http://127.0.0.1:5173/');
+await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 500 });
+await page.evaluate(() => { localStorage.removeItem('sector9.campaign.v1'); const g = window.__game; g.testMode = true; g.startChapter('ch0', false); g.input.locked = true; g.player.god = true; g.freezeAI = true; g.zombies.clear(); g.radio.clear(); });
+const shot = async (name, x, z, yaw, pitch, extra) => {
+  await page.evaluate(([x, z, yaw, pitch, extra]) => { const g = window.__game, P = g.player; P.pos.set(x, 0, z); P.vel.set(0, 0, 0); P.yaw = yaw; P.pitch = pitch; g.zombies.clear(); if (extra) eval(extra); }, [x, z, yaw, pitch, extra || '']);
+  await page.waitForTimeout(1400);
+  await page.screenshot({ path: `test-shots/cp_${name}.png` });
+};
+await shot('shutter', 9.3, 26.4, Math.PI - 0.25, 0.05);
+const go = (k) => page.evaluate((k) => { const m = window.__game.mission; m._clearMarkers(); m.i = k - 1; m._next(); window.__game.radio.clear(); }, k);
+await go(1);
+await shot('keycard', 25.7, 32.1, Math.PI - 0.3, -0.85);
+await go(2);
+await shot('panel', 9.8, 27.6, Math.PI + 0.35, -0.1);
+await go(5);
+await shot('fusecab', 56.7, 14.0, -Math.PI / 2 - 0.3, -0.1);
+await shot('cache', 27.8, 14.4, Math.PI, -0.6);
+await shot('intel', 21.3, 32.0, Math.PI, -0.6, "const p = g.chapter.pickups.find((q) => q.id === 'i_shiftlog'); g.onPickup(p);");
+await go(10);
+await shot('vaultpanel', 55.6, 40.4, -Math.PI / 2 - 0.5, 0.0);
+await page.evaluate(() => { const d = window.__game.mission.doors.gen; d.openUp(); });
+await shot('shutter_open', 9.3, 26.4, Math.PI - 0.25, 0.05);
+console.log('errors', errs.length, errs[0] || '');
+await ctx.close();

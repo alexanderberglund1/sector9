@@ -16,6 +16,8 @@ export class Level {
     this.cells = new Uint8Array(W * D);     // SOLID by default
     this.zone = new Int8Array(W * D).fill(-1);
     this.blocked = new Uint8Array(W * D);  // nav blocked by props
+    this.sealed = new Uint8Array(W * D);   // closed doors/shutters: solid for nav, sight and sound
+    this.navVersion = 0;                   // bumps whenever walkability changes at runtime
     this.boxes = [];                        // prop colliders {min:Vector3, max:Vector3, mat, kind}
     this.boxGrid = new Map();
     this._layout();
@@ -134,6 +136,17 @@ export class Level {
     return b;
   }
 
+  removeBox(b) {
+    b.solid = false; b.removed = true;
+    for (const l of this.boxGrid.values()) { const i = l.indexOf(b); if (i >= 0) l.splice(i, 1); }
+  }
+
+  /** seal / unseal an inclusive cell rectangle (runtime doors) */
+  setSealed(x0, z0, x1, z1, on) {
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (this.inside(x, z)) this.sealed[this.idx(x, z)] = on ? 1 : 0;
+    this.navVersion++;
+  }
+
   boxesNear(x, z, r = 1) {
     const out = new Set();
     const x0 = Math.floor((x - r) / 4), x1 = Math.floor((x + r) / 4), z0 = Math.floor((z - r) / 4), z1 = Math.floor((z + r) / 4);
@@ -159,7 +172,7 @@ export class Level {
 
   walkable(x, z) {
     const c = this.cell(x, z);
-    return (c === AIR || c === DOOR) && !this.blocked[z * W + x];
+    return (c === AIR || c === DOOR) && !this.blocked[z * W + x] && !this.sealed[z * W + x];
   }
 
   /** resolve a vertical cylinder against walls and props. Returns true if collided. */
@@ -275,7 +288,7 @@ export class Level {
     for (let i = 1; i < n; i++) {
       const t = i / n, x = Math.floor(ax + dx * t), z = Math.floor(az + dz * t);
       const c = this.cell(x, z);
-      if (c === SOLID) return false;
+      if (c === SOLID || this.sealed[z * W + x]) return false;
       if (c === WINDOW && (y < SILL || y > HEAD)) return false;
     }
     return true;

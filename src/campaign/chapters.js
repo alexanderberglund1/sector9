@@ -4,7 +4,9 @@
 //   obj        objective text shown in the HUD
 //   type       'reach' | 'interact' | 'survive' | 'kill' | 'clear' | 'talk'
 //   zone/at/r  reach: a zone key, or a point [x, z] with radius r
-//   points     interact: [{ at: [x, y, z], label }] — all must be used; hold = seconds of holding F
+//   points     interact: [{ at: [x, y, z], label, kind, face, zone, msg }] — all must be used; hold = seconds of holding F
+//              kind = model (keycard/fuse/drive/note/panel/console); zone = search point (waypoint shows the room only)
+//   open       door ids that open when the step completes (openStart: when it starts)
 //   verb       interact prompt verb ("RESTART", "TAKE")
 //   time       survive: seconds
 //   spawn      kill: [[type, x, z], ...] — every spawned target must die
@@ -21,83 +23,153 @@ export const SPEAKERS = {
   PA: { name: 'FACILITY P.A.', color: '#c8c8c0' },
 };
 
+const GEN_A = [8.45, 1.05, 36.5], GEN_B = [8.45, 1.05, 47.0], BREAKER = [16.45, 1.25, 50.1];
+
 const ch0 = {
   id: 'ch0',
   num: 0,
   title: 'LIGHTS OUT',
   map: 'sector9',
   location: 'Halvard Biotech — Sector 9, sublevel 2 · 02:14',
-  briefing: 'Night shift. Twenty minutes ago the containment alarms in Lab B went off and the radio went quiet. The blast doors are running on dying backup power. Somebody down here is still alive — and she knows your name.',
+  briefing: 'Night shift. Twenty minutes ago the containment alarms in Lab B went off and the radio went quiet. The facility is in lockdown and the blast doors are running on dying backup power. Somebody down here is still alive — and she knows your name.',
   start: [24.5, 0, 27.5],
+  // lockdown shutters (doorway cells from the map)
+  doors: {
+    gen: { cells: [7, 29, 8, 29] },          // corridor -> generator hall
+    lockers: { cells: [17, 46, 17, 47] },    // lockers -> generator hall
+    vaultHall: { cells: [63, 29, 64, 29] },  // corridor -> specimen vault
+    vaultLab: { cells: [57, 42, 57, 43] },   // lab B -> specimen vault
+  },
+  // optional: supply caches (ammo, armor, a grenade, credits) and intel documents
+  pickups: [
+    { id: 'c_bay', kind: 'cache', at: [27.85, 0, 16.4], face: [-1, 0], label: 'SUPPLY CACHE' },
+    { id: 'c_lockers', kind: 'cache', at: [28.6, 0, 45.8], face: [-1, 0], label: 'SUPPLY CACHE' },
+    { id: 'c_pump', kind: 'cache', at: [66.4, 0, 20.6], face: [0, -1], label: 'SUPPLY CACHE' },
+    { id: 'c_vault', kind: 'cache', at: [66.6, 0, 30.9], face: [0, 1], label: 'SUPPLY CACHE' },
+    { id: 'i_shiftlog', kind: 'intel', at: [21.55, 0.765, 33.25], label: 'SHIFT LOG', title: 'NIGHT SECURITY — SHIFT LOG',
+      text: '23:10 — Third courier this week. Sealed crate to Lab B, no manifest, signed off by Dr. Marsh personally.\n00:40 — Lab B requested we disable the camera in Vault corridor "for maintenance". Denied. Marsh went over my head.\n01:52 — Screaming on the intercom from sublevel 2. Told to ignore it, "a sedation reaction". Rook is on rounds. I\'m going down there myself.\n— R. Delgado' },
+    { id: 'i_ticket', kind: 'intel', at: [10.5, 0.955, 51.95], label: 'MAINTENANCE TICKET', title: 'MAINTENANCE TICKET #4471',
+      text: 'Lab B draws 340% of rated load between 01:00 and 04:00, every night for six weeks. Breaker 3 trips weekly.\nRequested an explanation. Was told the load is "cryogenic". Cryo doesn\'t pull current like that. Something in there is being kept awake, not asleep.\nTicket closed by: J. MARSH — "Not a maintenance issue."' },
+    { id: 'i_letter', kind: 'intel', at: [24.6, 0.455, 47.2], label: 'PERSONAL LETTER', title: 'A LETTER, NEVER SENT',
+      text: 'Kitty —\nDaddy\'s doing double shifts again. The money\'s good. They gave us all a "booster" today, said it was for the flu going round the labs. My arm is hot where they jabbed it and I\'m hungry all the time.\nI\'ll be home Sunday. Save me some of your birthday cake. A big piece.\nLove you to the moon,\nDad (T. Hale, Logistics)' },
+    { id: 'i_manifest', kind: 'intel', at: [44.2, 0.16, 6.4], label: 'SHIPPING MANIFEST', title: 'HALVARD FREIGHT — MANIFEST 09/C',
+      text: 'ORIGIN: HALVARD DEEP SITE (HARBOR)\nDESTINATION: SECTOR 9 / LAB B\nCONTENTS: (1) cryo vessel, Class IV biohazard. Subject designation: 09.\nHANDLING: Do not open. Do not sedate below 2 mg. Do not allow the subject to hear voices it recognizes.\nRECEIVED BY: J. Marsh' },
+    { id: 'i_memo', kind: 'intel', at: [41.6, 0.925, 43.1], label: 'INTERNAL MEMO', title: 'HALVARD INTERNAL — EYES ONLY',
+      text: 'RE: Subject 09 / Dr. I. Vale\nDr. Vale is not to be informed of the donor\'s identity under any circumstances. Her work on the antiviral is too valuable and her reaction would be unpredictable.\nShould 09 show signs of recognition — vocalizing names, fixating on staff — move it to Origin immediately.\n— Board of Directors' },
+  ],
   steps: [
     {
-      obj: 'REACH THE GENERATOR HALL', type: 'reach', zone: 'generator', checkpoint: true,
+      obj: 'GET TO THE GENERATOR HALL', type: 'reach', at: [8, 27.4], r: 2.2, checkpoint: true,
       radio: [
-        ['PA', 'Containment failure, Lab B. All personnel shelter in place. Containment failure, Lab B.'],
+        ['PA', 'Containment failure, Lab B. Facility lockdown in effect. All personnel shelter in place.'],
         ['VALE', 'Is anyone on this channel? This is Dr. Vale, Lab B. The specimen doors failed and the backup power is dying.'],
-        ['VALE', 'You — security, on the corridor camera. Rook, isn\'t it? Get to the generator hall, west end of the corridor. Please hurry.'],
+        ['VALE', 'You — security, on the corridor camera. Rook, isn\'t it? The generator hall is at the west end of this corridor. Please hurry.'],
       ],
-      horde: { mix: { walker: 1 }, total: 5, rate: [3, 6], cap: 4, minD: 16 },
+      horde: { mix: { walker: 1 }, total: 4, rate: [4, 7], cap: 3, minD: 16 },
+      done: [['VALE', 'The lockdown sealed it. Security keeps an override keycard — try the Security Office, it\'s just down the corridor.']],
     },
     {
-      obj: 'RESTART THE GENERATORS', type: 'interact', hold: 2.5, verb: 'RESTART',
+      obj: 'FIND THE LOCKDOWN OVERRIDE KEYCARD', type: 'interact', hold: 0.8, verb: 'TAKE', safe: true,
+      points: [{ kind: 'keycard', at: [25.95, 0.765, 33.25], zone: 'office', label: 'OVERRIDE KEYCARD' }],
+      horde: { mix: { walker: 3, crawler: 1 }, total: 4, rate: [5, 9], cap: 3, minD: 14 },
+    },
+    {
+      obj: 'OPEN THE GENERATOR HALL', type: 'interact', hold: 1.2, verb: 'SWIPE KEYCARD AT',
+      points: [{ kind: 'panel', at: [9.55, 1.35, 28.97], face: [0, -1], label: 'LOCKDOWN PANEL', msg: 'LOCKDOWN OVERRIDDEN' }],
+      open: ['gen', 'lockers'],
+      done: [['PA', 'Lockdown override accepted. Sector 9 west doors released.']],
+    },
+    {
+      obj: 'RESTART GENERATOR A AND THE MAIN BREAKER', type: 'interact', hold: 2.5, verb: 'RESTART', checkpoint: true,
       points: [
-        { at: [8.45, 1.05, 36.5], label: 'GENERATOR A' },
-        { at: [8.45, 1.05, 47.0], label: 'GENERATOR B' },
-        { at: [16.45, 1.25, 50.1], label: 'MAIN BREAKER' },
+        { at: GEN_A, face: [1, 0], label: 'GENERATOR A' },
+        { at: BREAKER, face: [-1, 0], label: 'MAIN BREAKER', msg: 'MAIN BREAKER — CLOSED' },
       ],
-      radio: [
-        ['VALE', 'Two generator consoles and the main breaker. Bring all three online.'],
-        ['VALE', 'They\'ll be loud. Everything on this level is going to hear it.'],
-      ],
-      horde: { mix: { walker: 3, crawler: 1 }, total: Infinity, rate: [2.5, 5], cap: 7, minD: 12 },
+      radio: [['VALE', 'Generator A, then the main breaker on the east wall. They\'ll be loud — everything on this level will hear it.']],
+      horde: { mix: { walker: 3, crawler: 1 }, total: Infinity, rate: [3, 6], cap: 6, minD: 12 },
     },
     {
-      obj: 'HOLD OUT WHILE POWER STABILIZES', type: 'survive', time: 75,
-      radio: [
-        ['PA', 'Primary power restored. Blast door capacitors charging.'],
-        ['VALE', 'It\'s working! Ninety seconds to charge the doors — hold on, Rook, they\'re coming to the noise!'],
+      obj: 'RESTART GENERATOR B', type: 'interact', hold: 2.5, verb: 'RESTART',
+      points: [{ at: GEN_B, face: [1, 0], label: 'GENERATOR B', msg: 'GENERATOR B — FUSES BLOWN', fail: true }],
+      horde: { mix: { walker: 3, crawler: 1 }, total: Infinity, rate: [3, 6], cap: 6, minD: 12 },
+      done: [
+        ['VALE', 'B won\'t turn over? The surge must have cooked its fuses.'],
+        ['VALE', 'Maintenance keeps spares — one fuse cabinet in the storage hall, one in the pump room. North side, back through the corridor.'],
       ],
-      horde: { mix: { walker: 4, crawler: 1, runner: 2 }, total: Infinity, rate: [0.8, 2.2], cap: 14, minD: 11, mods: { hpMul: 1.05, speedMul: 1.04, dmgMul: 1.05 } },
+    },
+    {
+      obj: 'FIND REPLACEMENT FUSES', type: 'interact', hold: 1.4, verb: 'TAKE FUSE FROM', checkpoint: true,
+      points: [
+        { kind: 'fuse', at: [58.0, 1.45, 14.6], face: [-1, 0], zone: 'storage', label: 'FUSE CABINET', msg: 'FUSE ACQUIRED' },
+        { kind: 'fuse', at: [71.0, 1.45, 9.5], face: [-1, 0], zone: 'pump', label: 'FUSE CABINET', msg: 'FUSE ACQUIRED' },
+      ],
+      radio: [['VALE', 'Storage hall and pump room. Watch the racks — I saw them moving between the aisles on camera.']],
+      horde: { mix: { walker: 3, crawler: 1, runner: 1 }, total: 16, rate: [2.5, 5], cap: 7, minD: 13 },
+    },
+    {
+      obj: 'INSTALL THE FUSES IN GENERATOR B', type: 'interact', hold: 3, verb: 'INSTALL FUSES IN',
+      points: [{ at: GEN_B, face: [1, 0], label: 'GENERATOR B', msg: 'GENERATOR B — ONLINE' }],
+      radio: [['VALE', 'Good. Get them into Generator B and we can charge the blast doors.']],
+      horde: { mix: { walker: 3, runner: 1 }, total: 8, rate: [3, 6], cap: 6, minD: 12 },
+    },
+    {
+      obj: 'HOLD OUT WHILE THE BLAST DOORS CHARGE', type: 'survive', time: 90,
+      radio: [
+        ['PA', 'Full power restored. Blast door capacitors charging.'],
+        ['VALE', 'Ninety seconds, Rook. The generators are screaming — they\'re all coming to the noise. Hold on!'],
+      ],
+      horde: { mix: { walker: 4, crawler: 1, runner: 2 }, total: Infinity, rate: [0.8, 2.0], cap: 15, minD: 11, mods: { hpMul: 1.05, speedMul: 1.04, dmgMul: 1.05 } },
       done: [
         ['PA', 'Blast doors sealed. Lab B isolated.'],
-        ['VALE', 'Doors are holding. I owe you my life. Take a breath — there\'s a supply terminal in the corridor.'],
+        ['VALE', 'They\'re holding. I owe you my life. Catch your breath — there\'s a supply terminal in the corridor.'],
       ],
       pause: 3,
     },
     {
-      obj: 'GET TO THE SPECIMEN VAULT', type: 'reach', zone: 'vault', checkpoint: true, safe: true,
+      obj: 'GET INTO LAB B', type: 'reach', zone: 'lab', checkpoint: true, safe: true,
       radio: [
-        ['VALE', 'One more thing. My research drive is in the Specimen Vault, next to Subject 09\'s tank.'],
-        ['VALE', 'Everything we know about this strain is on it. If it burns with this place, so does any chance of a cure.'],
+        ['VALE', 'One more thing. My research drive is in the Specimen Vault, beside Subject 09\'s tank. Everything we know about this strain is on it.'],
+        ['VALE', 'The vault\'s corridor door is locked down for good. There\'s a service door from Lab B — coded. Marsh kept the code in his notebook. He was... careless like that.'],
       ],
-      horde: { mix: { walker: 3, screamer: 1, crawler: 1 }, total: 9, rate: [4, 8], cap: 5, minD: 14 },
+      horde: { mix: { walker: 3, screamer: 1, crawler: 1 }, total: 6, rate: [5, 9], cap: 4, minD: 14 },
+    },
+    {
+      obj: 'SEARCH LAB B FOR MARSH\'S NOTEBOOK', type: 'interact', hold: 1, verb: 'READ',
+      points: [{ kind: 'note', at: [38.4, 0.925, 33.92], zone: 'lab', label: 'MARSH\'S NOTEBOOK', msg: 'VAULT CODE: 0 - 9 - 1 - 7' }],
+      horde: { mix: { walker: 3, screamer: 1 }, total: 6, rate: [4, 8], cap: 4, minD: 12 },
+      done: [['VALE', 'Oh-nine-one-seven. Of course. The day they brought it in. The panel is by the vault service door, east side of the lab.']],
+    },
+    {
+      obj: 'UNLOCK THE VAULT SERVICE DOOR', type: 'interact', hold: 1.6, verb: 'ENTER CODE AT',
+      points: [{ kind: 'panel', at: [57.0, 1.35, 41.35], face: [-1, 0], label: 'VAULT ACCESS PANEL', msg: 'ACCESS GRANTED' }],
+      open: ['vaultLab'],
     },
     {
       obj: 'RECOVER DR. VALE\'S RESEARCH DRIVE', type: 'interact', hold: 1.5, verb: 'TAKE',
-      points: [{ at: [64.5, 0.56, 42.25], label: 'RESEARCH DRIVE' }],
+      points: [{ kind: 'drive', at: [64.5, 0.56, 42.25], label: 'RESEARCH DRIVE' }],
       radio: [['VALE', 'The tank is open? No... Subject 09 was sedated. It was sedated.']],
+      horde: { mix: { crawler: 2, walker: 1 }, total: 4, rate: [3, 6], cap: 3, minD: 10 },
+      open: ['vaultHall'],
       done: [
-        ['VALE', 'You have it? Good. Rook — something big is moving through Lab B. Toward you.'],
+        ['PA', 'Warning. Vault corridor seal breached.'],
+        ['VALE', 'Rook — something is tearing through the vault\'s corridor door. Something big.'],
       ],
     },
     {
-      obj: 'KILL THE HEAVY SPECIMEN', type: 'kill',
-      spawn: [['brute', 45.5, 48.5]],
+      obj: 'KILL THE HEAVY SPECIMEN', type: 'kill', checkpoint: true,
+      spawn: [['brute', 63.5, 27.5]],
       horde: { mix: { walker: 3, runner: 1 }, total: 10, rate: [2, 4], cap: 8, minD: 12 },
-      done: [['VALE', 'It\'s down. God. That was Hale from logistics — I recognized his badge.']],
+      done: [['VALE', 'It\'s down. God. That was Hale from logistics — I recognized his badge. He had a little girl.']],
       pause: 2,
     },
     {
-      obj: 'ESCAPE THROUGH THE LOADING DOCK', type: 'reach', at: [12.8, 2.4], r: 2.6, checkpoint: true, safe: true,
+      obj: 'ESCAPE THROUGH THE LOADING DOCK', type: 'reach', at: [12.8, 2.4], r: 2.6, safe: true,
       radio: [
         ['VALE', 'The north dock door is jammed half open. Get out — the army is setting up a quarantine line outside.'],
-        ['VALE', 'Find me topside. I\'m sending you a meeting point.'],
+        ['VALE', 'Find me topside. I\'ll send you a meeting point.'],
       ],
-      horde: { mix: { walker: 2, runner: 3, crawler: 1 }, total: 22, rate: [0.8, 2], cap: 12, minD: 10, mods: { hpMul: 1.1, speedMul: 1.06, dmgMul: 1.1 } },
-      done: [
-        ['OKOYE', 'Movement at the Sector 9 dock. Hold fire — hold fire! Survivor, hands where I can see them.'],
-      ],
+      horde: { mix: { walker: 2, runner: 3, crawler: 1 }, total: 24, rate: [0.8, 2], cap: 12, minD: 10, mods: { hpMul: 1.1, speedMul: 1.06, dmgMul: 1.1 } },
+      done: [['OKOYE', 'Movement at the Sector 9 dock. Hold fire — hold fire! Survivor, hands where I can see them.']],
     },
   ],
 };

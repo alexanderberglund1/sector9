@@ -1,6 +1,7 @@
 // Runs a campaign chapter: steps, objectives, scripted hordes, interactables, radio.
 import * as THREE from 'three';
 import { SPEAKERS } from './chapters.js';
+import { Shutter, buildPickup, disposeGroup, ownMat } from './props.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const INTERACT_R = 1.7;
@@ -35,16 +36,31 @@ export class Radio {
 }
 
 export class Mission {
-  constructor(game, chapter, stepIndex = 0) {
+  constructor(game, chapter, stepIndex = 0, taken = []) {
     this.g = game;
     this.ch = chapter;
     this.i = stepIndex - 1;
-    this.markers = [];
+    this.markers = [];          // markers for the current step's points
+    this._fixtures = [];        // cabinets/panels from finished steps
     this.done = false;
+    this.taken = new Set(taken); // optional pickups already used (caches; intel lives in campaign save)
     this.diff = game.campaignDiff || { hpMul: 1, dmgMul: 1, speedMul: 1 };
-    this._markerGeo = new THREE.BoxGeometry(0.16, 0.11, 0.025);
-    this._glowGeo = new THREE.PlaneGeometry(0.5, 0.5);
+    this._glowGeo = new THREE.PlaneGeometry(0.55, 0.55);
     this._glowTex = glowTexture();
+    // doors: closed unless an earlier step (before the resume point) opened them
+    const openedBefore = new Set();
+    for (let j = 0; j < stepIndex; j++) for (const id of [...(chapter.steps[j].open || []), ...(chapter.steps[j].openStart || [])]) openedBefore.add(id);
+    this.doors = {};
+    for (const [id, d] of Object.entries(chapter.doors || {})) if (!openedBefore.has(id)) this.doors[id] = new Shutter(game.world, id, d.cells);
+    // optional pickups (caches, intel)
+    this.pickups = [];
+    for (const p of chapter.pickups || []) {
+      if (this.taken.has(p.id) || (p.kind === 'intel' && game.intelFound?.(p.id))) continue;
+      const pk = { ...p, used: false, prog: 0, optional: true };
+      pk.model = buildPickup(game.world, p.kind === 'intel' ? 'note' : p.kind, p.at, p.face);
+      pk.marker = this._glow([p.at[0], p.at[1] + (p.kind === 'cache' ? 0.2 : 0), p.at[2]], p.kind === 'cache' ? 0x9dffb0 : 0xfff2d6, 0.35, 1.4, 0.7);
+      this.pickups.push(pk);
+    }
   }
 
   get step() { return this.ch.steps[this.i] || null; }
@@ -62,16 +78,20 @@ export class Mission {
     return { text: s.obj, prog, complete: this.complete };
   }
 
-  /** world point for the HUD waypoint, or null */
+  _zoneCenter(key) {
+    const z = this.g.level.map.zones.find((q) => q.key === key);
+    return z ? this._wp.set((z.x0 + z.x1) / 2, 1.2, (z.z0 + z.z1) / 2) : null;
+  }
+
+  /** world point for the HUD waypoint, or null. Search points only point at their room. */
   get waypoint() {
     const s = this.step; if (!s || this.complete) return null;
-    if (s.type === 'reach') {
-      if (s.at) return this._wp.set(s.at[0], 1.2, s.at[1]);
-      const z = this.g.level.map.zones.find((q) => q.key === s.zone);
-      if (z) return this._wp.set((z.x0 + z.x1) / 2, 1.2, (z.z0 + z.z1) / 2);
-    }
+    const P = this.g.player.pos;
+    if (s.type === 'reach') return s.at ? this._wp.set(s.at[0], 1.2, s.at[1]) : this._zoneCenter(s.zone);
     if (s.type === 'interact') {
-      const p = this._nearestPoint(Infinity); if (p) return this._wp.set(p.at[0], p.at[1] + 0.25, p.at[2]);
+      const p = this._nearestPoint(Infinity); if (!p) return null;
+      if (p.zone) return this.g.level.zoneData(P.x, P.z)?.key === p.zone ? null : this._zoneCenter(p.zone);
+      return this._wp.set(p.at[0], p.at[1] + 0.25, p.at[2]);
     }
     if (s.type === 'kill') {
       const z = this.targets.find((t) => !t.dead); if (z) return this._wp.set(z.pos.x, 2.3 * (z.scale || 1), z.pos.z);
@@ -82,11 +102,22 @@ export class Mission {
   /** supply terminal allowed right now */
   get safe() { return !!this.step?.safe && this.g.zombies.alive === 0; }
 
-  /** the interactable the player can use right now (in range), or null */
+  /** the interactable the player can use right now (in range): objective point or optional pickup */
   get usable() {
-    const s = this.step; if (!s || s.type !== 'interact' || this.complete) return null;
-    return this._nearestPoint(INTERACT_R);
+    const s = this.step; if (!s || this.complete) return null;
+    let best = s.type === 'interact' ? this._nearestPoint(INTERACT_R) : null;
+    const P = this.g.player.pos;
+    let bd = best ? Math.hypot(P.x - best.at[0], P.z - best.at[2]) : INTERACT_R;
+    for (const p of this.pickups) {
+      if (p.used) continue;
+      const d = Math.hypot(P.x - p.at[0], P.z - p.at[2]);
+      if (d < bd && Math.abs(P.y + 1.0 - p.at[1]) < 1.6) { bd = d; best = p; }
+    }
+    return best;
   }
+
+  /** verb shown in the interact prompt */
+  verbFor(p) { return p.optional ? (p.kind === 'cache' ? 'OPEN' : 'READ') : (p.verb || this.step.verb || 'USE'); }
 
   _nearestPoint(maxD) {
     const s = this.step, P = this.g.player.pos;
@@ -99,6 +130,10 @@ export class Mission {
     return best;
   }
 
+  _openDoors(ids) {
+    for (const id of ids || []) { const d = this.doors[id]; if (d && !d.open) { d.openUp(); this.g.audio.play('machine', d.center, { vol: 0.9, ref: 4 }); this.g.audio.play('alarm', d.center, { vol: 0.25, ref: 4 }); } }
+  }
+
   _next() {
     this._clearMarkers();
     this.i++;
@@ -106,16 +141,20 @@ export class Mission {
     if (!s) { this.done = true; this.g.onChapterComplete(); return; }
     this.complete = false; this.pauseT = 0;
     this.spawned = 0; this.spawnCd = 1.2; this.timer = s.time || 0;
-    this.used = 0; this.holdT = 0; this.targets = [];
-    if (s.points) for (const p of s.points) { p.used = false; this._addMarker(p); }
-    if (s.spawn) for (const [type, x, z] of s.spawn) {
-      const zb = this.g.spawnZombie(type, x, z, this._mods(s));
-      this.targets.push(zb);
+    this.used = 0; this.targets = [];
+    if (s.points) for (const p of s.points) {
+      p.used = false; p.prog = 0;
+      const m = { point: p, model: buildPickup(this.g.world, p.kind || 'console', p.at, p.face) };
+      if (!p.kind || p.kind === 'console') { m.model.accent = this._consoleStrip(p.at, p.face); m.model.group.add(m.model.accent); }
+      m.glow = this._glow(p.at, 0xffb040, 0.6);
+      this.markers.push(m);
     }
+    if (s.spawn) for (const [type, x, z] of s.spawn) this.targets.push(this.g.spawnZombie(type, x, z, this._mods(s)));
+    this._openDoors(s.openStart);
     // unplayed instructions from the previous step are stale now; story lines from 'done' stay
     this.g.radio.drop('brief');
     if (s.radio) this.g.radio.say(s.radio, 'brief');
-    if (s.checkpoint) this.g.saveCheckpoint(this.i);
+    if (s.checkpoint) this.g.saveCheckpoint(this.i, [...this.taken]);
     this.g.onObjective(s);
   }
 
@@ -129,22 +168,30 @@ export class Mission {
     this.complete = true;
     this.pauseT = s.pause || 0.6;
     if (s.done) this.g.radio.say(s.done);
+    this._openDoors(s.open);
     this.g.onObjectiveDone(s);
   }
 
   update(dt, input) {
-    const s = this.step; if (!s || this.done) return;
     const g = this.g, P = g.player.pos;
+    for (const d of Object.values(this.doors)) d.update(dt);
+    const s = this.step; if (!s || this.done) return;
     this._hold = 0;
-    // markers pulse
-    for (const m of this.markers) {
-      const k = m.point.used ? 0.6 : 3 + Math.sin(g.time * 5) * 1.5;
-      m.glow.material.opacity = m.point.used ? 0.15 : 0.55 + Math.sin(g.time * 5) * 0.25;
-      m.mesh.material.color.copy(m.point.used ? this._green : this._amber).multiplyScalar(k);
-      m.glow.quaternion.copy(g.camera.quaternion);
+    // marker glows: pulse, billboard, fade with distance
+    const pulse = 0.5 + Math.sin(g.time * 4.5) * 0.5;
+    for (const m of this.markers) this._animGlow(m.glow, m.point.at, m.point.used ? 0 : 0.35 + pulse * 0.45, P);
+    for (const p of this.pickups) if (!p.used) this._animGlow(p.marker, p.at, 0.12 + pulse * 0.12, P, 7);
+    // interaction (objective points and optional pickups share the F key)
+    const u = this.complete ? null : this.usable;
+    if (u && input.down('KeyF')) {
+      const hold = u.optional ? (u.hold || 0.7) : (u.hold || s.hold || 1);
+      u.prog = (u.prog || 0) + dt;
+      this._hold = Math.min(1, u.prog / hold);
+      if (Math.random() < dt * 6) g.audio.play('mech', null, { vol: 0.15, rate: 0.6 + this._hold * 0.6 });
+      if (u.prog >= hold) this._use(u, s);
     }
     if (this.complete) {
-      // wait for the pause and for done-radio to finish before moving on
+      // wait for the pause (and for this step's own closing lines) before moving on
       this.pauseT -= dt;
       if (this.pauseT <= 0 && (!this.step.done || !g.radio.busy)) this._next();
       return;
@@ -156,36 +203,34 @@ export class Mission {
         if (ok) this._finish();
         break;
       }
-      case 'interact': {
-        const p = this.usable;
-        if (p && input.down('KeyF')) {
-          p.prog = (p.prog || 0) + dt;
-          this._hold = Math.min(1, p.prog / s.hold);
-          if (Math.random() < dt * 6) g.audio.play('mech', null, { vol: 0.15, rate: 0.6 + this._hold * 0.6 });
-          if (p.prog >= s.hold) {
-            p.used = true; this.used++;
-            g.audio.play('buy', null, { vol: 0.7 });
-            g.audio.play('machine', { x: p.at[0], y: p.at[1], z: p.at[2] }, { vol: 0.6, ref: 3 });
-            g.message('', `${p.label} — ${s.verb === 'TAKE' ? 'RECOVERED' : 'ONLINE'}`, 1.6);
-            if (this.used >= s.points.length) this._finish();
-          }
-        }
-        break;
-      }
-      case 'survive':
-        this.timer -= dt;
-        if (this.timer <= 0) this._finish();
-        break;
-      case 'kill':
-        if (this.targets.every((z) => z.dead)) this._finish();
-        break;
-      case 'clear':
-        if (g.zombies.alive === 0 && this.spawned >= (s.horde?.total ?? 0)) this._finish();
-        break;
-      case 'talk':
-        if (!g.radio.busy) this._finish();
-        break;
+      case 'interact': if (this.used >= s.points.length) this._finish(); break;
+      case 'survive': this.timer -= dt; if (this.timer <= 0) this._finish(); break;
+      case 'kill': if (this.targets.every((z) => z.dead)) this._finish(); break;
+      case 'clear': if (g.zombies.alive === 0 && this.spawned >= (s.horde?.total ?? 0)) this._finish(); break;
+      case 'talk': if (!g.radio.busy) this._finish(); break;
     }
+  }
+
+  _use(u, s) {
+    const g = this.g;
+    u.used = true;
+    if (u.optional) {
+      this.taken.add(u.id);
+      disposeGroup(u.model.group); disposeGroup(u.marker);
+      g.onPickup(u);
+      return;
+    }
+    this.used++;
+    const m = this.markers.find((q) => q.point === u);
+    const takes = ['keycard', 'drive', 'note'].includes(u.kind);
+    if (m) {
+      if (takes) disposeGroup(m.model.group);
+      else if (m.model.accent) m.model.accent.material.color.setRGB(...(u.fail ? [6, 0.3, 0.1] : [0.4, 6, 0.8]));
+    }
+    g.audio.play(u.fail ? 'dry' : takes ? 'pin' : 'buy', null, { vol: 0.7, rate: u.fail ? 0.5 : 1 });
+    if (u.kind === 'console' || !u.kind) g.audio.play('machine', { x: u.at[0], y: u.at[1], z: u.at[2] }, { vol: 0.6, ref: 3 });
+    g.message('', u.msg || `${u.label} — ${takes ? 'ACQUIRED' : 'ONLINE'}`, 1.8);
+    if (u.radio) g.radio.say(u.radio);
   }
 
   /** hold progress 0..1 for the HUD bar (0 when not holding) */
@@ -204,27 +249,53 @@ export class Mission {
     this.spawned++;
   }
 
-  _addMarker(point) {
-    const mat = new THREE.MeshBasicMaterial({ color: this._amber.clone().multiplyScalar(3), toneMapped: false });
-    const mesh = new THREE.Mesh(this._markerGeo, mat);
-    mesh.position.set(point.at[0], point.at[1], point.at[2]);
-    const gm = new THREE.MeshBasicMaterial({ map: this._glowTex, color: 0xffb040, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.6 });
+  _glow(at, color, opacity, hdr = 4, size = 1) {
+    const gm = ownMat(new THREE.MeshBasicMaterial({ map: this._glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity }));
+    gm.color.multiplyScalar(hdr);          // HDR: blooms like a real light source in the pipeline
     const glow = new THREE.Mesh(this._glowGeo, gm);
-    glow.position.copy(mesh.position);
-    this.g.scene.add(mesh, glow);
-    this.markers.push({ mesh, glow, point });
+    glow.scale.setScalar(size);
+    glow.position.set(at[0], at[1] + 0.12, at[2]);
+    glow.renderOrder = 5;
+    this.g.scene.add(glow);
+    return glow;
+  }
+
+  _animGlow(glow, at, op, P, maxD = 30) {
+    const d = Math.hypot(P.x - at[0], P.z - at[2]);
+    glow.material.opacity = op * Math.min(1, Math.max(0, (maxD - d) / 4));
+    glow.quaternion.copy(this.g.camera.quaternion);
+  }
+
+  /** amber status strip on existing consoles (generators, breakers) */
+  _consoleStrip(at, face = [1, 0]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.02), ownMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.2, 0.3) })));
+    m.position.set(at[0] + face[0] * 0.01, at[1] + 0.12, at[2] + face[1] * 0.01);
+    m.rotation.y = Math.atan2(face[0], face[1]);
+    return m;
   }
 
   _clearMarkers() {
-    for (const m of this.markers) { m.mesh.removeFromParent(); m.glow.removeFromParent(); m.mesh.material.dispose(); m.glow.material.dispose(); }
+    for (const m of this.markers) {
+      if (m.glow) disposeGroup(m.glow);
+      const takes = ['keycard', 'drive', 'note'].includes(m.point.kind);
+      // persistent fixtures (cabinets, keypads, console strips) stay in the world until the chapter ends
+      if (takes) { if (!m.point.used) disposeGroup(m.model.group); }
+      else this._fixtures.push(m.model.group);
+    }
     this.markers = [];
   }
 
-  dispose() { this._clearMarkers(); this.done = true; }
+  dispose() {
+    for (const m of this.markers) { if (m.glow) disposeGroup(m.glow); disposeGroup(m.model.group); }
+    this.markers = [];
+    this._fixtures.forEach(disposeGroup); this._fixtures = [];
+    for (const p of this.pickups) { if (!p.used) { disposeGroup(p.model.group); disposeGroup(p.marker); } }
+    for (const d of Object.values(this.doors)) d.dispose();
+    this.doors = {};
+    this.done = true;
+  }
 }
 Mission.prototype._wp = new THREE.Vector3();
-Mission.prototype._amber = new THREE.Color(1.0, 0.55, 0.12);
-Mission.prototype._green = new THREE.Color(0.2, 1.0, 0.35);
 
 function pick(mix) {
   let s = 0; for (const v of Object.values(mix)) s += v;

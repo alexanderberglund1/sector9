@@ -40,10 +40,10 @@ export const clearRun = () => remove(K_RUN);
 
 // ------------------------------------------------------------------ campaign
 // { done: {chapterId: {time, kills, diff}}, difficulty, checkpoint: {chapter, step, diff, snap, savedAt} | null }
-export const campaign = { done: {}, difficulty: 'standard', checkpoint: null };
+export const campaign = { done: {}, difficulty: 'standard', checkpoint: null, intel: {} };
 export function loadCampaign() {
   const c = read(K_CAMPAIGN);
-  campaign.done = c?.done || {}; campaign.difficulty = c?.difficulty || 'standard'; campaign.checkpoint = c?.checkpoint || null;
+  campaign.done = c?.done || {}; campaign.difficulty = c?.difficulty || 'standard'; campaign.checkpoint = c?.checkpoint || null; campaign.intel = c?.intel || {};
   return campaign;
 }
 export const saveCampaign = () => write(K_CAMPAIGN, campaign);

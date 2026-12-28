@@ -33,7 +33,8 @@ export class FlowField {
       if (!best) return;
       [gx, gz] = best;
     }
-    if (gx === this.goal[0] && gz === this.goal[1]) return;
+    if (gx === this.goal[0] && gz === this.goal[1] && this.ver === this.level.navVersion) return;
+    this.ver = this.level.navVersion;
     this.goal = [gx, gz];
     const dist = this.dist, L = this.level;
     dist.fill(Infinity);
