@@ -7,6 +7,7 @@ import { GIVolume } from '../render/gi.js';
 import { Level } from './level.js';
 import { PropKit } from './props.js';
 import { BuildKit } from './buildings.js';
+import { Grass } from './grass.js';
 import { Lights } from './lights.js';
 import { NightSky } from '../render/sky.js';
 import { shadowSeesProxies } from '../render/lightpatch.js';
@@ -54,6 +55,11 @@ export class World {
     // ---- GI bake
     this.gi = new GIVolume(this.level);
     await this.gi.bake(r, this.scene, this.lights, this.mats, (p, label) => progress(0.22 + p * 0.7, label));
+    // grass after the bake: probes should see the ground, not a field of blades
+    if (this.map.outdoor && this.q.grass) {
+      await step(0.94, 'Growing grass');
+      this.grass = new Grass(this.level, this.mats, this.scene, this.q.grass, this.q.grassR);
+    }
     await step(0.95, 'Finalizing');
   }
 
@@ -110,6 +116,7 @@ export class World {
 
   update(dt, time, camPos) {
     SHARED.uTime.value = time;
+    this.grass?.update(camPos, this.pushAt);
     if (this.moon) {
       // window centred a little ahead of the camera
       this._placeMoon(camPos.x, 0, camPos.z);

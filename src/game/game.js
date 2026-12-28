@@ -1093,6 +1093,7 @@ export class Game {
     W.update(dt, I, P, this.time, bob);
 
     // ---- world / AI
+    this.world.pushAt = P.pos;   // grass parts around the player's legs
     this.world.update(dt, this.time, this.camera.position);
     this.flow.update(P.pos.x, P.pos.z);
     const zc = this._zombieCtx(); zc.time = this.time;
