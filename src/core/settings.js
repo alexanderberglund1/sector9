@@ -31,7 +31,7 @@ const DEFAULTS = {
   volume: 0.8,
   brightness: 1.0,
   showFps: false,
-  voices: false,    // placeholder radio voices (browser text-to-speech) until recorded VO exists
+  voice: true,      // recorded voices on the radio and from survivors (the older `voices` was a robot voice, off by default)
   mode: 'standard',
 };
 

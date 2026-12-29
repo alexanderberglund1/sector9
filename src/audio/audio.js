@@ -405,6 +405,19 @@ const WEAPON_SHOTS = {
   sniper:  { crack: 1.6, crackF: 1800, body: 1.4, bodyF: 2600, bodyT: 0.06, thump: 1.5, thumpF: 90, thumpT: 0.1, tail: 2.2, tailF: 650, tailAmt: 0.6, drive: 3.6 },
 };
 
+/** what a voice goes through on its way to the ear; also used by the voice test */
+export function speechChain(ctx, src, mode) {
+  const all = [], F = (type, f, q = 0.7, gain = 0) => { const n = ctx.createBiquadFilter(); n.type = type; n.frequency.value = f; n.Q.value = q; n.gain.value = gain; all.push(n); return n; };
+  const join = (list) => { let n = src; for (const x of list) { n.connect(x); n = x; } return n; };
+  if (mode === 'near') return { all, out: join([F('highpass', 90), F('peaking', 3200, 0.8, 2)]) };
+  const sh = ctx.createWaveShaper(), k = mode === 'pa' ? 1.8 : 2.6, c = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1; c[i] = Math.tanh(x * k) / Math.tanh(k); } sh.curve = c; sh.oversample = '2x'; all.push(sh);
+  if (mode === 'radio') return { all, out: join([F('highpass', 360), F('highpass', 280), F('peaking', 1700, 0.9, 5), sh, F('lowpass', 3700), F('lowpass', 4600)]) };
+  const out = ctx.createGain(); all.push(out);
+  const last = join([F('highpass', 420), F('peaking', 1300, 1.1, 6), sh, F('lowpass', 4200)]); last.connect(out);
+  for (const [t, a] of [[0.11, 0.34], [0.27, 0.2]]) { const d = ctx.createDelay(0.5), q = ctx.createGain(); d.delayTime.value = t; q.gain.value = a; last.connect(d); d.connect(q); q.connect(out); all.push(d, q); }
+  return { all, out };
+}
+
 export class Audio {
   constructor() {
     this.ctx = null; this.buffers = {}; this.voices = []; this.volume = 0.8; this.ready = false;
@@ -570,6 +583,25 @@ export class Audio {
     src.onended = () => { const i = this.voices.indexOf(voice); if (i >= 0) this.voices.splice(i, 1); };
     return voice;
   }
+
+  /**
+   * a recorded line. mode: 'radio' (narrow band, a little overdriven), 'pa' (horn loudspeakers with their echo),
+   * 'near' (someone standing at pos). Voices sit above the fight: they are never stolen and barely fade with distance.
+   */
+  speech(buf, { mode = 'radio', pos = null, delay = 0, vol = 1 } = {}) {
+    const ctx = this.ctx, src = ctx.createBufferSource(), g = ctx.createGain(); src.buffer = buf; let node = src, panner = null;
+    const nodes = speechChain(ctx, src, mode); node = nodes.out; node.connect(g);
+    g.gain.value = vol * (mode === 'near' ? 1.9 : mode === 'pa' ? 1.1 : 0.72);
+    if (mode === 'near' && pos) {
+      const p = panner = ctx.createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 4; p.rolloffFactor = 0.55; p.maxDistance = 60;
+      if (p.positionX) { p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z; } else p.setPosition(pos.x, pos.y, pos.z);
+      g.connect(p); p.connect(this.dry); p.connect(this.verbIn);
+    } else { g.connect(this.dry); if (mode === 'pa') { const s = ctx.createGain(); s.gain.value = 1.5; g.connect(s); s.connect(this.verbIn); } }
+    src.start(ctx.currentTime + delay);
+    const v = { src, gain: g, panner, mode, ended: () => { for (const n of nodes.all) n.disconnect(); setTimeout(() => { g.disconnect(); panner?.disconnect(); }, 1500); } };
+    return v;
+  }
+  stopSpeech(v) { const t = this.ctx.currentTime; v.src.onended = () => v.ended(); v.gain.gain.setTargetAtTime(0, t, 0.02); try { v.src.stop(t + 0.12); } catch { /* */ } }
 
   /** electrical ambience (mains hum, machinery) follows zone power: level(x, z) -> 0..1 */
   powerAmbience(level) {

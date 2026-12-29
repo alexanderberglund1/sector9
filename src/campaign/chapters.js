@@ -35,15 +35,15 @@ import { ch2 } from './ch2.js';
 //   lines      [[seconds, speaker, text]] — said that far into the step
 //   heli       { land: [x, z], y, from | landed } — the helicopter; type 'ride' flies you out in it (time, shells)
 
-// voice: placeholder text-to-speech casting (sex, pick = which matching system voice, pitch, rate)
+// their voices: tools/voice (cast in refs.py, recorded by record.py into public/voice)
 export const SPEAKERS = {
-  VALE: { name: 'DR. INES VALE', color: '#7fd6ff', voice: { sex: 'f', pick: 0, pitch: 1.05, rate: 1.04 } },
-  OKOYE: { name: 'CPT. MARA OKOYE', color: '#ffc46b', voice: { sex: 'f', pick: 1, pitch: 0.82, rate: 0.98 } },
-  PA: { name: 'FACILITY P.A.', color: '#c8c8c0', voice: { sex: 'm', pick: 0, pitch: 0.7, rate: 0.9 } },
-  REYES: { name: 'SGT. ELI REYES', color: '#a6dd8a', voice: { sex: 'm', pick: 1, pitch: 0.92, rate: 1.02 } },
-  HOLLIS: { name: 'TESS HOLLIS', color: '#8fe0d0', voice: { sex: 'f', pick: 2, pitch: 1.12, rate: 1.05 } },
-  PILOT: { name: 'DUSTOFF TWO', color: '#c9d3a0', voice: { sex: 'm', pick: 2, pitch: 1.0, rate: 1.12 } },
-  HARKER: { name: 'COL. A. HARKER', color: '#e0705c', voice: { sex: 'm', pick: 0, pitch: 0.62, rate: 0.92 } },
+  VALE: { name: 'DR. INES VALE', color: '#7fd6ff' },
+  OKOYE: { name: 'CPT. MARA OKOYE', color: '#ffc46b' },
+  PA: { name: 'FACILITY P.A.', color: '#c8c8c0' },
+  REYES: { name: 'SGT. ELI REYES', color: '#a6dd8a' },
+  HOLLIS: { name: 'TESS HOLLIS', color: '#8fe0d0' },
+  PILOT: { name: 'DUSTOFF TWO', color: '#c9d3a0' },
+  HARKER: { name: 'COL. A. HARKER', color: '#e0705c' },
 };
 
 const GEN_A = [8.45, 1.05, 36.5], GEN_B = [8.45, 1.05, 47.0], BREAKER = [16.45, 1.25, 50.1];

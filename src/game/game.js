@@ -396,7 +396,7 @@ export class Game {
     bind('set-vol', 'volume', 'vol-val', () => this.audio.setVolume(settings.volume));
     bind('set-bri', 'brightness', 'bri-val', () => { this.pipeline.params.bright = settings.brightness; });
     bind('set-fps', 'showFps');
-    bind('set-voices', 'voices', null, () => { if (!settings.voices) this.radio.hush(); });
+    bind('set-voices', 'voice', null, () => { if (!settings.voice) this.radio.hush(); else if (this.mission) this.radio.preload(this.mission.ch); });
     this.input.onLockChange = (locked) => {
       if (locked) { this.show('click-resume', false); if (this._resuming) this._goOn(); }
       if (!locked && this.state === 'playing' && !this.testMode && !this.shopOpen) this.pause();
@@ -429,7 +429,7 @@ export class Game {
     $('set-sens').value = settings.sensitivity; $('sens-val').textContent = (+settings.sensitivity).toFixed(2);
     $('set-vol').value = settings.volume; $('vol-val').textContent = (+settings.volume).toFixed(2);
     $('set-bri').value = settings.brightness; $('bri-val').textContent = (+settings.brightness).toFixed(2);
-    $('set-fps').checked = settings.showFps; $('set-voices').checked = !!settings.voices;
+    $('set-fps').checked = settings.showFps; $('set-voices').checked = !!settings.voice;
   }
 
   _resize() {
@@ -840,7 +840,7 @@ export class Game {
 
   pause() {
     if (this.state !== 'playing') return;
-    this.state = 'paused'; this._pausedAt = performance.now(); this.audio.suspend(true); this.radio.pauseVoice(true);
+    this.state = 'paused'; this._pausedAt = performance.now(); this.audio.suspend(true);
     this._askPause();
   }
   _askPause() { this._resuming = false; clearTimeout(this._resumeT); this.show('click-resume', false); this.show('pause', true); }
@@ -856,7 +856,7 @@ export class Game {
   }
   _goOn() {
     this._resuming = false; clearTimeout(this._resumeT); this.show('click-resume', false);
-    this.state = 'playing'; this.audio.suspend(false); this.radio.pauseVoice(false);
+    this.state = 'playing'; this.audio.suspend(false);
   }
   toMenu() {
     this.state = 'menu'; this._resuming = false; clearTimeout(this._resumeT); this.zombies.clear();

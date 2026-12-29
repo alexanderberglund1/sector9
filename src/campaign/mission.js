@@ -3,23 +3,7 @@ import * as THREE from 'three';
 import { SPEAKERS } from './chapters.js';
 import { settings } from '../core/settings.js';
 
-// placeholder voices: the system's English text-to-speech voices, cast by speaker
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-const FEMALE = /zira|female|samantha|susan|hazel|karen|moira|tessa|victoria|fiona|serena|libby|aria|jenny|sonia|catherine|natasha|clara|emma|ava|allison/i;
-const MALE = /david|male|mark|george|daniel|alex|fred|guy|ryan|thomas|james|christopher|eric|brian|oliver/i;
-// English voices only (the lines are English; a system default such as Swedish would read them
-// phonetically), best first: neural / natural / online voices sound far less robotic
-const QUALITY = (x) => (/natural|neural|online/i.test(x.name) ? 0 : /google/i.test(x.name) ? 1 : 2) + (/en-(us|gb)/i.test(x.lang) ? 0 : 0.5);
-function castVoice(v) {
-  const S = window.speechSynthesis; if (!S) return null;
-  const all = S.getVoices().filter((x) => /^en([-_]|$)/i.test(x.lang)).sort((a, b) => QUALITY(a) - QUALITY(b));
-  if (!all.length) return null;
-  const best = QUALITY(all[0]), top = all.filter((x) => QUALITY(x) <= best + 0.5);
-  const re = v.sex === 'f' ? FEMALE : MALE;
-  const pick = (l) => l.filter((x) => re.test(x.name) && !(v.sex === 'm' && FEMALE.test(x.name)));
-  const list = pick(top).length ? pick(top) : pick(all).length ? pick(all) : top;
-  return list[(v.pick || 0) % list.length];
-}
 import { Shutter, Gate, buildPickup, disposeGroup, ownMat } from './props.js';
 import { patchMaterial } from '../render/materials.js';
 import { Survivor } from './survivor.js';
@@ -29,31 +13,64 @@ import { FlowField } from '../game/nav.js';
 const rnd = (a, b) => a + Math.random() * (b - a);
 const INTERACT_R = 1.7;
 
-/** Subtitled radio queue. Lines play one after another; Enter skips the current line. */
+/** file name of a recorded line (tools/voice/record.py computes the same one) */
+export function voiceKey(who, text) {
+  let h = 5381; const s = who + '|' + text;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) + s.charCodeAt(i)) >>> 0;
+  return who.toLowerCase() + '_' + h.toString(16).padStart(8, '0');
+}
+const VOICES = './voice/';
+
+/**
+ * Subtitled radio queue with recorded voices (public/voice). Lines play one after another; Enter skips the
+ * current one. Someone who is there in person speaks from where they stand, everyone else over the radio.
+ */
 export class Radio {
-  constructor(el, audio) { this.el = el; this.audio = audio; this.queue = []; this.cur = null; this.t = 0; }
+  constructor(el, audio) {
+    this.el = el; this.audio = audio; this.queue = []; this.cur = null; this.t = 0; this.speaking = false;
+    this.clips = new Map();     // key -> promise of the compressed file
+    this.where = null;          // set by the mission: speaker -> position of the person, or null when only on the radio
+    this.index = null;
+    this.ready = fetch(VOICES + 'index.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then((x) => { this.index = x; });
+  }
   /** queue lines; tag 'brief' lines can be dropped by drop() once their step is over */
-  say(lines, tag = null) { for (const l of lines) this.queue.push({ l, tag }); }
+  say(lines, tag = null) { for (const l of lines) { this.queue.push({ l, tag }); this._load(l[0], l[1]); } }
   drop(tag) { this.queue = this.queue.filter((q) => q.tag !== tag); }
   clear() { this.queue = []; this.cur = null; this._render(); this.hush(); }
   skip() { if (this.cur) { this.t = 0; this.hush(); } }
   /** stop any voice that is speaking */
-  hush() { clearTimeout(this._spkT); this._utt = null; try { window.speechSynthesis?.cancel(); } catch { /* */ } this.speaking = false; }
-  pauseVoice(on) { try { const S = window.speechSynthesis; if (S) on ? S.pause() : S.resume(); } catch { /* */ } }
+  hush() { const v = this._v; this._v = null; this._say = null; this.speaking = false; if (v) this.audio.stopSpeech(v); }
   get busy() { return !!this.cur || this.queue.length > 0; }
-  _speak(who, text) {
-    const S = window.speechSynthesis, sp = SPEAKERS[who];
-    if (!settings.voices || !S || !sp?.voice) return;
-    const v = castVoice(sp.voice); if (!v) return;   // no English voice installed: subtitles only
-    const u = new SpeechSynthesisUtterance(text);
-    u.voice = v; u.lang = v.lang || 'en-US';
-    u.pitch = sp.voice.pitch ?? 1; u.rate = sp.voice.rate ?? 1; u.volume = Math.min(1, (settings.volume ?? 0.8) * 1.1);
-    u.onend = u.onerror = () => { if (this._utt === u) this.speaking = false; };
-    this._utt = u; this.speaking = true;
-    S.cancel();
-    clearTimeout(this._spkT); this._spkT = setTimeout(() => { if (this._utt === u) S.speak(u); }, 300);   // after the key-up squelch
+
+  /** fetch a line's file ahead of time, so that it starts on time */
+  _load(who, text) {
+    const k = voiceKey(who, text);
+    if (!settings.voice || (this.index && !this.index[k])) return null;
+    if (!this.clips.has(k)) this.clips.set(k, this.ready.then(() => (this.index[k] ? fetch(VOICES + k + '.mp3').then((r) => (r.ok ? r.arrayBuffer() : null)) : null)).catch(() => { this.clips.delete(k); return null; }));
+    return this.clips.get(k);
+  }
+  /** all lines of a chapter, a few at a time and only its own */
+  async preload(chapter) {
+    this.clips.clear();
+    const todo = [], walk = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) for (let i = 0; i + 1 < o.length; i++) if (SPEAKERS[o[i]] && typeof o[i + 1] === 'string') todo.push([o[i], o[i + 1]]); for (const v of Object.values(o)) walk(v); };
+    walk({ steps: chapter.steps, npcs: chapter.npcs });
+    const run = this._run = {}, next = async () => { while (todo.length && this._run === run) await this._load(...todo.shift()); };
+    for (let i = 0; i < 4; i++) next();
+  }
+  async _speak(who, text) {
+    this.hush();
+    const f = this._load(who, text); if (!f || !this.audio.ready) return;
+    const say = this._say = {}; this.speaking = true;
+    let buf = null; try { const a = await f; if (a) buf = await this.audio.ctx.decodeAudioData(a.slice(0)); } catch { /* the subtitle is enough */ }
+    if (this._say !== say) return;                       // skipped or replaced while loading
+    if (!buf) { this.speaking = false; return; }
+    this.t = Math.max(this.t > 0 ? 1.6 : 0, buf.duration + 0.55);   // the subtitle keeps time with the voice
+    const at = this.where?.(who) || null; this._who = who;
+    this._v = this.audio.speech(buf, { mode: at ? 'near' : who === 'PA' ? 'pa' : 'radio', pos: at, delay: at ? 0.05 : 0.28 });
+    const v = this._v; v.src.onended = () => { v.ended?.(); if (this._v === v) { this._v = null; this.speaking = false; if (v.mode === 'radio') this.audio.play('radio', null, { vol: 0.14, rate: 1.35, rateVar: 0.05 }); } };
   }
   update(dt) {
+    if (this._v?.mode === 'near') { const p = this.where?.(this._who); if (p) this.audio.moveVoice(this._v, p); }
     // a line stays up for its reading time, and for as long as its voice is still talking
     if (this.cur) { this.t -= dt; if (this.t <= 0 && !(this.speaking && this.t > -12)) { this.cur = null; this._render(); this.gap = 0.35; } return; }
     if (this.gap > 0) { this.gap -= dt; return; }
@@ -61,7 +78,7 @@ export class Radio {
     const [who, text] = this.queue.shift().l;
     this.cur = { who, text };
     this.t = 2.2 + text.length * 0.052;
-    this.audio.play('radio', null, { vol: 0.5, rateVar: 0.05 });
+    if (!(settings.voice && this.where?.(who))) this.audio.play('radio', null, { vol: 0.5, rateVar: 0.05 });
     this._render();
     this._speak(who, text);
   }
@@ -113,6 +130,9 @@ export class Mission {
       for (let k = 1; k < pts.length; k++) if (!game.level.walkLine(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1])) console.warn(`[mission] escort path blocked: ${st.obj} segment ${k - 1}->${k}`, pts[k - 1], pts[k]);
     }
     this.npc = null; this._barkT = 0;
+    // voices: a survivor you can walk up to talks to you directly, not over the radio
+    game.radio.preload(chapter);
+    game.radio.where = (who) => { const n = this.npcs[who.toLowerCase()], P = game.player.pos; return n?.active && !n.dead && Math.hypot(n.pos.x - P.x, (n.pos.y - P.y) * 2, n.pos.z - P.z) < 22 ? { x: n.pos.x, y: n.pos.y + 1.55, z: n.pos.z } : null; };
     // zone power: the chapter's opening state plus every change scripted before the resume point
     const L = game.world.lights;
     L.resetPower();
