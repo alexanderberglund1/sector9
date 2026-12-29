@@ -4,7 +4,7 @@
 // stage gives cloth real thickness and folds and gives each individual a fat/build morph; the
 // fragment stage shades with occlusion baked from the body SDF.
 import * as THREE from 'three';
-import { SHARED, GI_PARS, COMMON_PARS, GI_LIGHTS_CHUNK } from '../render/materials.js';
+import { SHARED, GI_PARS, COMMON_PARS, GI_LIGHTS_CHUNK, WATER_PARS, WATER_LIT, FEATURES } from '../render/materials.js';
 
 export const MAX_HITS = 8;
 
@@ -389,7 +389,7 @@ export function createZombieMaterial() {
         vec4 _wp = modelMatrix * vec4(transformed, 1.0); vWPos = _wp.xyz; vRest = aRest; vPart = aPart; vAO = aAO;`);
     shader.vertexShader = vs;
     let fs = shader.fragmentShader;
-    fs = '#define USE_GI\n' + COMMON_PARS + GI_PARS + Z_FUNCS + fs;
+    fs = '#define USE_GI\n' + COMMON_PARS + GI_PARS + (FEATURES.water ? WATER_PARS : '') + Z_FUNCS + (FEATURES.water ? fs.replace('#include <opaque_fragment>', WATER_LIT) : fs);
     fs = fs.replace('#include <map_fragment>', `vec3 zAlb = zombieSurface(); diffuseColor.rgb = zAlb * mix(0.62, 1.0, vAO);`);
     fs = fs.replace('#include <roughnessmap_fragment>', `float roughnessFactor = zRoughV;`);
     fs = fs.replace('#include <metalnessmap_fragment>', `float metalnessFactor = zMetalV;`);
@@ -407,7 +407,7 @@ export function createZombieMaterial() {
         irradiance *= vAO; radiance *= mix(vAO, 1.0, 0.35);`);
     shader.fragmentShader = fs;
   };
-  mat.customProgramCacheKey = () => 'zombie-v3';
+  mat.customProgramCacheKey = () => 'zombie-v3' + (FEATURES.water ? 'w' : '');
   return mat;
 }
 
@@ -454,6 +454,7 @@ export function randomizeLook(mat, variant, rnd = Math.random) {
   }
   if (variant === 'runner') { u.zCloth.value = OUTFIT.PANTS; u.zPantsLo.value = 0.55; u.zTear.value = 0.9; u.zRot.value = 0.7; u.zBare.value = 1; u.zFat.value = -0.005; }
   if (variant === 'screamer') { u.zCloth.value = OUTFIT.GOWN; u.zShirt.value.setRGB(0.3, 0.4, 0.4); u.zSkin.value.setRGB(0.34, 0.34, 0.31); u.zBlood.value = 1; u.zBare.value = 1; u.zFat.value = -0.004; }
+  if (variant === 'patient') { u.zCloth.value = OUTFIT.GOWN; u.zShirt.value.setRGB(...[[0.42, 0.52, 0.62], [0.46, 0.57, 0.53], [0.58, 0.56, 0.50]][Math.floor(rnd() * 3)]); u.zSkin.value.setRGB(0.60, 0.57, 0.47); u.zBlood.value = 0.3 + rnd() * 0.4; u.zBare.value = 1; }
   if (variant === 'brute') {
     if (roll < 0.5) staff(OUTFIT.OVERALL); else { u.zCloth.value = OUTFIT.CIVIL; u.zShirt.value.setRGB(0.36, 0.3, 0.12); u.zPants.value.setRGB(0.22, 0.22, 0.12); }
     u.zSleeve.value = u.zCloth.value === OUTFIT.OVERALL ? u.zSleeve.value : 1.5; u.zGore.value = 0.8; u.zFat.value = 0.002 + rnd() * 0.01;

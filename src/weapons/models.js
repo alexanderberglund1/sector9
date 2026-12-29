@@ -12,13 +12,14 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { patchMaterial } from '../render/materials.js';
+import { modelFile, buildModel } from './modelfile.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 let MATS = null;
 export function weaponMaterials(texgen) {
   if (MATS) return MATS;
-  const pm = texgen.get('paintedMetal', 3), rm = texgen.get('rustyMetal', 5), wd = texgen.get('wood', 7), fb = texgen.get('concreteFloor', 4);
+  const pm = texgen.get('paintedMetal', 3), rm = texgen.get('rustyMetal', 5), wd = texgen.get('walnut', 2), fb = texgen.get('concreteFloor', 4), lt = texgen.get('leather', 3), cl = texgen.get('fabric', 2);
   const mk = (p, tex, ns = 0.35, vm = null) => {
     const m = new THREE.MeshStandardMaterial({ ...p });
     if (tex) { m.normalMap = tex.normalMap; m.normalScale = new THREE.Vector2(ns, ns); m.roughnessMap = tex.ormMap; }
@@ -35,15 +36,15 @@ export function weaponMaterials(texgen) {
     rubber: mk({ color: 0x101011, metalness: 0, roughness: 0.95 }, fb, 1.2, { bare: 0x1a1a1b, rough: 0.9, metal: 0, cavity: 0.2 }),
     steel: mk({ color: 0x8e9194, metalness: 1, roughness: 0.34 }, pm, 0.12, { bare: 0xb4b7ba, rough: 0.2, metal: 1, cavity: 0.5 }),
     cavity: mk({ color: 0x050505, metalness: 0.3, roughness: 0.9 }, null),
-    wood: mk({ color: 0x5c3a22, metalness: 0, roughness: 0.55, map: wd?.map }, wd, 0.3, { bare: 0x9a6a40, rough: 0.35, metal: 0, cavity: 0.8 }),
+    wood: mk({ color: 0x84604c, metalness: 0, roughness: 0.95, map: wd?.map }, wd, 0.45, { bare: 0x9a6a40, rough: 0.35, metal: 0, cavity: 0.8 }),
     holoGlass: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.6, 0.55), transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending }),
     coat: (() => { const m = new THREE.MeshStandardMaterial({ color: 0x1a2a38, metalness: 0.6, roughness: 0.08, transparent: true, opacity: 0.22, depthWrite: false }); return patchMaterial(m, { gi: true }); })(),
     glass: patchMaterial(new THREE.MeshStandardMaterial({ color: 0x07121a, metalness: 0.5, roughness: 0.04 }), { gi: true }),
-    glove: mk({ color: 0x23221f, metalness: 0, roughness: 0.84 }, fb, 0.8),
-    palm: mk({ color: 0x3a342b, metalness: 0, roughness: 0.7 }, fb, 1.1),
+    glove: mk({ color: 0x23221f, metalness: 0, roughness: 0.95 }, lt, 0.7),
+    palm: mk({ color: 0x3a342b, metalness: 0, roughness: 0.82 }, lt, 1.1),
     knuckle: mk({ color: 0x161616, metalness: 0, roughness: 0.55 }, pm, 0.5),
-    sleeve: mk({ color: 0x2a2f24, metalness: 0, roughness: 0.95 }, fb, 1.3),
-    nylon: mk({ color: 0x2c3026, metalness: 0, roughness: 0.95 }, fb, 1.4),
+    sleeve: mk({ color: 0x2a2f24, metalness: 0, roughness: 0.98 }, cl, 1.2),
+    nylon: mk({ color: 0x2c3026, metalness: 0, roughness: 0.9 }, cl, 1.6),
     skin: mk({ color: 0x8d6650, metalness: 0, roughness: 0.6 }, null),
     brass: mk({ color: 0xc09a4a, metalness: 1, roughness: 0.3 }, null),
     shell: mk({ color: 0x8a1c14, metalness: 0.1, roughness: 0.5 }, null),
@@ -328,6 +329,9 @@ function pin(b, x, y, z, w) { b.cyl('steel', 0.0022, w, x, y, z, { ry: Math.PI /
 
 // --------------------------------------------------------------------- pistol
 function pistol(M) {
+  const file = modelFile('pistol'), pivots = { slide: V(0, 0.047, -0.075), mag: V(0, -0.06, 0.02), lhand: V(-0.01, -0.035, -0.005) };
+  const rig = { sight: V(0, 0.0728, 0), muzzle: V(0, 0.047, -0.18), eject: V(0.02, 0.055, -0.07), hip: V(0.12, -0.13, -0.31), adsZ: -0.28, magDrop: V(0, -0.2, 0.04) };
+  if (file) return { groups: buildModel(file, M, pivots), ...rig };
   const b = new Builder(M, 0.65);
   // slide: rear z=0.022, front z=-0.172, y 0.030..0.064 (top), width 0.030
   b.prof('gunmetal', [[0.022, 0.031, 0.001], [0.022, 0.058, 0.004], [0.014, 0.064, 0.003], [-0.164, 0.064, 0.004], [-0.172, 0.056, 0.004], [-0.172, 0.031, 0.001]], 0.03, 0, 0, 0, { part: 'slide', bev: 0.0035 });
@@ -377,13 +381,14 @@ function pistol(M) {
   b.handle = 0;
   gripHand(b, { C: V(0, -0.04, 0.014), A, P: V(-1, 0, 0.2), Q: V(0, 0, -1), a: 0.03, b: 0.035, th0: 0.55, s0: 0.0, spread: 0.0175, part: 'lhand', curl: -0.002,
     thumb: [V(-0.026, 0.009, -0.03), V(-0.023, 0.012, -0.056), V(-0.021, 0.012, -0.075)], elbow: V(-0.26, -0.34, 0.45) });
-  return { groups: b.build({ slide: V(0, 0.047, -0.075), mag: V(0, -0.06, 0.02), lhand: V(-0.01, -0.035, -0.005) }),
-    sight: V(0, 0.0728, 0), muzzle: V(0, 0.047, -0.18), eject: V(0.02, 0.055, -0.07),
-    hip: V(0.12, -0.13, -0.31), adsZ: -0.28, magDrop: V(0, -0.2, 0.04) };
+  return { groups: b.build(pivots), ...rig };
 }
 
 // --------------------------------------------------------------------- SMG
 function smg(M) {
+  const file = modelFile('smg'), pivots = { mag: V(0, 0, -0.13), lhand: V(0, 0, -0.27) };
+  const rig = { sight: V(0, 0.0918, 0), muzzle: V(0, 0.042, -0.48), eject: V(0.03, 0.05, -0.08), hip: V(0.13, -0.15, -0.33), adsZ: -0.24, magDrop: V(0, -0.25, 0.02) };
+  if (file) return { groups: buildModel(file, M, pivots), ...rig };
   const b = new Builder(M, 0.5);
   // stamped receiver, rounded top, y 0.0..0.07, z 0.05..-0.23
   b.prof('gunmetal', [[0.05, 0.004, 0.002], [0.05, 0.062, 0.008], [0.04, 0.07, 0.006], [-0.226, 0.07, 0.006], [-0.232, 0.06, 0.004], [-0.232, 0.004, 0.002]], 0.046, 0, 0, 0, { bev: 0.009, bseg: 4 });
@@ -439,13 +444,14 @@ function smg(M) {
   gripHand(b, { C: V(0, 0.015, -0.31), A: V(0, 0, 1), P: V(0, -1, 0), Q: V(1, 0, 0), a: 0.024, b: 0.027, th0: 0.15, spread: 0.0205, part: 'lhand',
     thumb: [V(-0.03, 0.022, -0.322), V(-0.029, 0.03, -0.342), V(-0.027, 0.034, -0.36)], elbow: V(-0.2, -0.3, 0.2) });
   b.handle = 0;
-  return { groups: b.build({ mag: V(0, -0.0, -0.13), lhand: V(0, 0, -0.27) }),
-    sight: V(0, 0.0918, 0), muzzle: V(0, 0.042, -0.48), eject: V(0.03, 0.05, -0.08),
-    hip: V(0.13, -0.15, -0.33), adsZ: -0.24, magDrop: V(0, -0.25, 0.02) };
+  return { groups: b.build(pivots), ...rig };
 }
 
 // --------------------------------------------------------------------- rifle
 function rifle(M) {
+  const file = modelFile('rifle'), pivots = { mag: V(0, 0, -0.11), lhand: V(0, 0.02, -0.38) };
+  const rig = { sight: V(0, 0.13, 0), muzzle: V(0, 0.058, -0.72), eject: V(0.03, 0.06, -0.06), hip: V(0.13, -0.16, -0.34), adsZ: -0.115, magDrop: V(0, -0.26, 0.05) };
+  if (file) return { groups: buildModel(file, M, pivots), ...rig };
   const b = new Builder(M, 0.42);
   // lower receiver: buffer area, trigger guard (open), flared mag well
   b.prof('parkerized', [[0.06, 0.036, 0.002], [-0.168, 0.036, 0.002], [-0.168, 0.004, 0.004], [-0.158, -0.024, 0.005], [-0.074, -0.024, 0.005], [-0.07, -0.006, 0.004], [-0.064, -0.006, 0.002],
@@ -533,13 +539,14 @@ function rifle(M) {
   gripHand(b, { C: V(0, 0.012, -0.38), A: V(0, -1, 0), P: V(-1, 0, 0.25), Q: V(0, 0, -1), a: 0.0165, b: 0.0165, th0: 0.55, s0: 0.004, spread: 0.0175, part: 'lhand',
     thumb: [V(-0.022, 0.03, -0.37), V(-0.029, 0.04, -0.392), V(-0.03, 0.046, -0.414)], elbow: V(-0.2, -0.32, 0.12) });
   b.handle = 0;
-  return { groups: b.build({ mag: V(0, -0.0, -0.11), lhand: V(0, 0.02, -0.38) }),
-    sight: V(0, 0.13, 0), muzzle: V(0, 0.058, -0.72), eject: V(0.03, 0.06, -0.06),
-    hip: V(0.13, -0.16, -0.34), adsZ: -0.115, magDrop: V(0, -0.26, 0.05) };
+  return { groups: b.build(pivots), ...rig };
 }
 
 // --------------------------------------------------------------------- shotgun
 function shotgun(M) {
+  const file = modelFile('shotgun'), pivots = { pump: V(0, 0.022, -0.33), shellIn: V(0, 0, 0) };
+  const rig = { sight: V(0, 0.077, 0), muzzle: V(0, 0.058, -0.68), eject: V(0.03, 0.05, -0.05), hip: V(0.13, -0.15, -0.35), adsZ: -0.22 };
+  if (file) return { groups: buildModel(file, M, pivots), ...rig };
   const b = new Builder(M, 0.9);
   // receiver with ejection port (right), loading port (bottom), engraved panel line
   b.prof('blued', [[0.06, 0.012, 0.002], [0.06, 0.06, 0.008], [0.05, 0.072, 0.006], [-0.152, 0.072, 0.004], [-0.162, 0.062, 0.004], [-0.162, 0.0, 0.004], [-0.152, -0.004, 0.004], [-0.004, -0.004, 0.004], [0.004, 0.004, 0.004]], 0.05, 0, 0, 0, { bev: 0.006, bseg: 4 });
@@ -583,13 +590,14 @@ function shotgun(M) {
   gripHand(b, { C: V(0, 0.03, -0.37), A: V(0, 0, 1), P: V(0, -1, 0), Q: V(1, 0, 0), a: 0.026, b: 0.027, th0: 0.15, spread: 0.0205, part: 'pump',
     thumb: [V(-0.028, 0.034, -0.382), V(-0.027, 0.045, -0.4), V(-0.024, 0.05, -0.415)], elbow: V(-0.2, -0.3, 0.15) });
   b.handle = 0;
-  return { groups: b.build({ pump: V(0, 0.022, -0.33), shellIn: V(0, 0, 0) }),
-    sight: V(0, 0.077, 0), muzzle: V(0, 0.058, -0.68), eject: V(0.03, 0.05, -0.05),
-    hip: V(0.13, -0.15, -0.35), adsZ: -0.22 };
+  return { groups: b.build(pivots), ...rig };
 }
 
 // --------------------------------------------------------------------- sniper
 function sniper(M) {
+  const file = modelFile('sniper'), pivots = { bolt: V(0, 0.045, 0), mag: V(0, -0.01, -0.09), lhand: V(0, 0, -0.3) };
+  const rig = { sight: V(0, 0.115, 0), muzzle: V(0, 0.045, -0.8), eject: V(0.03, 0.05, 0), hip: V(0.13, -0.16, -0.35), adsZ: -0.12, magDrop: V(0, -0.2, 0.03) };
+  if (file) return { groups: buildModel(file, M, pivots), ...rig };
   const b = new Builder(M, 0.3);
   // round receiver with recoil lug, fluted barrel, brake with ports
   b.cyl('blued', 0.0205, 0.24, 0, 0.045, -0.07, { ch: 0.004 });
@@ -666,13 +674,14 @@ function sniper(M) {
   gripHand(b, { C: V(0, 0.0, -0.34), A: V(0, 0, 1), P: V(0, -1, 0), Q: V(1, 0, 0), a: 0.03, b: 0.026, th0: 0.15, spread: 0.0205, part: 'lhand',
     thumb: [V(-0.032, 0.006, -0.352), V(-0.031, 0.018, -0.372), V(-0.028, 0.024, -0.392)], elbow: V(-0.2, -0.3, 0.18) });
   b.handle = 0;
-  return { groups: b.build({ bolt: V(0, 0.045, 0.0), mag: V(0, -0.01, -0.09), lhand: V(0, 0, -0.3) }),
-    sight: V(0, 0.115, 0), muzzle: V(0, 0.045, -0.8), eject: V(0.03, 0.05, 0),
-    hip: V(0.13, -0.16, -0.35), adsZ: -0.12, magDrop: V(0, -0.2, 0.03) };
+  return { groups: b.build(pivots), ...rig };
 }
 
 // --------------------------------------------------------------------- knife
 function knife(M) {
+  const file = modelFile('knife'), pivots = {};
+  const rig = { sight: V(), muzzle: V(0, 0, -0.2), eject: V(), hip: V(0.15, -0.2, -0.3), adsZ: -0.3 };
+  if (file) return { groups: buildModel(file, M, pivots), ...rig };
   const b = new Builder(M, 0.5);
   // handle with finger grooves, guard and pommel
   b.prof('grip', [[0.05, 0.012, 0.006], [-0.05, 0.013, 0.004], [-0.05, -0.013, 0.004], [-0.04, -0.015, 0.006], [-0.03, -0.011, 0.006], [-0.02, -0.015, 0.006], [-0.008, -0.011, 0.006], [0.004, -0.015, 0.006], [0.02, -0.012, 0.006], [0.05, -0.013, 0.006]], 0.022, 0, 0, 0, { bev: 0.007, bseg: 4 });
@@ -688,7 +697,7 @@ function knife(M) {
   b.handle = 0.8;
   gripHand(b, { C: V(0, 0.0, -0.038), A: V(0, 0, 1), P: V(1, 0.3, 0), Q: V(0, -1, 0), a: 0.012, b: 0.015, th0: 0.4, spread: 0.0205,
     thumb: [V(-0.014, 0.018, -0.03), V(-0.008, 0.02, -0.05), V(-0.002, 0.018, -0.066)], elbow: V(0.12, -0.25, 0.4) });
-  return { groups: b.build({}), sight: V(), muzzle: V(0, 0, -0.2), eject: V(), hip: V(0.15, -0.2, -0.3), adsZ: -0.3 };
+  return { groups: b.build(pivots), ...rig };
 }
 
 function grenade(b, part = 'body') {
@@ -696,10 +705,33 @@ function grenade(b, part = 'body') {
   b.cyl('steel', 0.012, 0.02, 0, 0.044, 0, { vertical: true, part });
   b.prof('steel', [[0.0, 0.054], [0.03, 0.05, 0.004], [0.036, 0.0, 0.01], [0.032, -0.03, 0.006], [0.028, -0.03], [0.031, 0.0, 0.01], [0.026, 0.046]], 0.012, 0, 0, 0, { ry: Math.PI / 2, rz: 0, part, bev: 0.001 }); // spoon
 }
-export const MODEL_BUILDERS = { pistol, smg, rifle, shotgun, sniper, knife };
+// --------------------------------------------------------------------- .44 revolver (tools/blender/revolver.py)
+function revolver(M) {
+  const file = modelFile('revolver'); if (!file) return pistol(M);
+  const hinge = V(0, 0.019, -0.08), axis = V(0, 0.0372, -0.05);
+  const groups = buildModel(file, M, { crane: hinge, cyl: axis, star: axis, cases: axis, bullets: axis, hammer: V(0, 0.031, -0.001), lhand: V(-0.01, -0.035, -0.005) });
+  // the cylinder hangs on the crane; star, cases and bullets turn with the cylinder
+  groups.crane.add(groups.cyl); groups.cyl.position.copy(axis).sub(hinge);
+  for (const k of ['star', 'cases', 'bullets']) { groups.cyl.add(groups[k]); groups[k].position.set(0, 0, 0); }
+  for (const k of ['loadhand', 'loader', 'fresh']) groups[k].visible = false;
+  return { groups, sight: V(0, 0.0788, 0), muzzle: V(0, 0.052, -0.235), eject: V(0.02, 0.05, -0.05), hip: V(0.125, -0.135, -0.33), adsZ: -0.3 };
+}
+/** a gun lying in the world, without hands: one mesh per material, or null when its file is missing */
+export function buildGunProp(name, M) {
+  const file = modelFile(name); if (!file) return null;
+  const root = new THREE.Group();
+  for (const { part, mat, geo } of file) {
+    if (/hand$|^loader$|^fresh$/.test(part) || /^(glove|palm|knuckle|nylon|sleeve)$/.test(mat)) continue;
+    const m = new THREE.Mesh(geo, M[mat]); m.receiveShadow = true; root.add(m);
+  }
+  return root;
+}
+
+export const MODEL_BUILDERS = { pistol, smg, rifle, shotgun, sniper, knife, revolver };
 export function buildGrenadeMesh(M, layer = 0) {
-  const b = new Builder(M, 0.6); grenade(b);
-  const g = b.build({}).body;
+  const file = modelFile('grenade');
+  const b = new Builder(M, 0.6); if (!file) grenade(b);
+  const g = file ? buildModel(file, M).body : b.build({}).body;
   g.scale.setScalar(1.25);
   g.traverse((o) => { if (o.isMesh) { o.layers.set(layer); o.castShadow = layer === 0; } });
   return g;
@@ -707,6 +739,7 @@ export function buildGrenadeMesh(M, layer = 0) {
 
 /** first-person left hand holding a grenade (for the throw animation) */
 export function buildThrowHand(M) {
+  const file = modelFile('throw'); if (file) return buildModel(file, M).body;
   const b = new Builder(M, 0.6);
   grenade(b);
   b.torus('steel', 0.009, 0.0014, -0.012, 0.055, 0.0, { rx: Math.PI / 2 });     // pin ring

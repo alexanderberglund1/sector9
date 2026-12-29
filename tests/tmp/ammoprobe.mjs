@@ -1,6 +1,6 @@
 // starting ammo for every class: survival, fresh chapter, chapter with a dry carried loadout
 import { chromium } from 'playwright';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const MAP = process.env.MAP || 'marrow', CH = MAP === 'marrow' ? 'ch1' : 'ch0';
 await page.goto('http://127.0.0.1:5173/?map=' + MAP);

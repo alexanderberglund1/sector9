@@ -6,6 +6,7 @@
 // same props dress every storey.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng } from './props.js';
 import { GeoBuilder } from './geobuilder.js';
 import { SILL, HEAD } from './level.js';
@@ -17,7 +18,7 @@ const GEO = {};
 const geo = (k, f) => GEO[k] || (GEO[k] = f());
 const BOX = () => geo('box', () => new THREE.BoxGeometry(1, 1, 1));
 const CYL = (seg) => geo('cyl' + seg, () => new THREE.CylinderGeometry(1, 1, 1, seg, 1));
-const RBOX = (sx, sy, sz, r) => geo(`rb${sx.toFixed(3)}_${sy.toFixed(3)}_${sz.toFixed(3)}_${r}`, () => new RoundedBoxGeometry(sx, sy, sz, 2, Math.min(r, sx / 2, sy / 2, sz / 2) * 0.999));
+const RBOX = (sx, sy, sz, r) => geo(`rb${sx.toFixed(3)}_${sy.toFixed(3)}_${sz.toFixed(3)}_${r}`, () => mergeVertices(new RoundedBoxGeometry(sx, sy, sz, Math.max(sx, sy, sz) < 0.16 ? 1 : 2, Math.min(r, sx / 2, sy / 2, sz / 2) * 0.999)));   // welded: a quarter of the vertices; hand-sized things get one bevel step
 const TORUS = (k) => geo('tor' + k, () => new THREE.TorusGeometry(1, k, 8, 28));
 
 /** a local frame: put primitives relative to (x, y, z, yaw) */
@@ -75,6 +76,7 @@ export class HospitalKit {
   bed(x, y, z, yaw, o = {}) {
     const M = this.M, f = this.F(x, y, z, yaw), r = rng(o.seed ?? Math.floor(x * 97 + z * 31 + y * 7));
     const L = 2.12, Wd = 0.98, deck = 0.56, back = o.back ?? (r() < 0.5 ? 0.35 : 0.08);
+    if (!o.body && this.level) (this.level.beds ||= []).push({ x, y, z, yaw, top: y + deck + 0.17, back });   // where a Patient can lie in wait
     const rails = o.rails ?? (r() < 0.6 ? 'up' : 'down');
     // base frame and covers, casters with brake pedals
     f.rbox(0, 0.2, 0, Wd - 0.18, 0.12, L - 0.35, 0.03, M.plasticCream);
@@ -304,7 +306,7 @@ export class HospitalKit {
   /** cold-room cabinet face: cols x rows stainless doors; o.open: [[c, r], ...] pulled out with a tray */
   morgueCabinet(x, y, z, yaw, cols = 3, rows = 3, o = {}) {
     const M = this.M, f = this.F(x, y, z, yaw);
-    const dw = 0.78, dh = 0.62, Wd = cols * dw + 0.1, H = rows * dh + 0.3, D = 2.3;
+    const dw = 0.78, dh = 0.62, Wd = cols * dw + 0.1, H = rows * dh + 0.3, D = o.depth || 2.3;
     f.box(0, H / 2, -D / 2, Wd, H, D, M.stainless, { tile: 2 });
     f.box(0, 0.08, 0.01, Wd, 0.16, 0.04, M.darkSteel);
     // recessed door grid: dark reveals between the doors, a heavier frame round the bank
@@ -665,6 +667,60 @@ export class HospitalKit {
     this.col(x, y, z, yaw, 0.5, 0.4, 0.7, 'metal', { decal: true });
   }
 
+  /**
+   * Standby diesel generator on a concrete plinth, 3.6 m long: engine with its radiator and belt-driven fan at the
+   * -x end, alternator and control cabinet at +x, exhaust through the ceiling, day tank beside it. Turns while the zone has power.
+   * Returns the control panel: [x, y, z, facing]
+   */
+  genset(x, y, z, yaw, o = {}) {
+    const M = this.M, f = this.F(x, y, z, yaw), PI = Math.PI, B = 0.62, G = M.painted.green, D = M.darkSteel, c = B + 0.62;   // c: crankshaft height
+    f.box(0, B / 2, 0, 4.1, B, 1.5, M.concrete || M.painted.gray); for (const s of [-1, 1]) f.box(0, B - 0.05, s * 0.752, 4.1, 0.1, 0.006, M.hazard || M.painted.yellow, { cast: false });
+    for (const s of [-1, 1]) { f.box(0, B + 0.09, s * 0.36, 3.7, 0.16, 0.09, D); for (const k of [-1.55, -0.5, 0.55, 1.5]) f.cyl(k, B + 0.03, s * 0.36, 0.06, 0.06, M.rubber, { seg: 12, cast: false }); }
+    // engine: block, sump, rocker covers, injector lines, intake and exhaust manifolds, turbo
+    f.rbox(-0.45, c + 0.02, 0, 1.55, 0.62, 0.56, 0.03, G); f.rbox(-0.45, B + 0.28, 0, 1.4, 0.24, 0.42, 0.05, D);
+    for (let i = 0; i < 6; i++) { const X = -1.08 + i * 0.252; f.rbox(X, c + 0.39, 0, 0.21, 0.13, 0.34, 0.03, G); f.cyl(X, c + 0.47, 0, 0.022, 0.05, M.steel, { seg: 8, cast: false }); f.tube(V(X, c + 0.4, 0.16), V(X, c + 0.12, 0.31), 0.008, M.steel, { seg: 6, cast: false }); f.tube(V(X, c + 0.28, -0.28), V(X, c + 0.28, -0.4), 0.045, M.rusty, { seg: 10 }); f.box(X, c - 0.02, 0.283, 0.17, 0.2, 0.012, D, { cast: false }); }
+    f.tube(V(-1.12, c + 0.28, -0.42), V(0.24, c + 0.28, -0.42), 0.07, M.rusty, { seg: 14 }); f.cyl(0.3, c + 0.34, -0.42, 0.13, 0.13, M.steel, { rz: PI / 2, seg: 20 }); f.cyl(0.41, c + 0.34, -0.42, 0.10, 0.10, D, { rz: PI / 2, seg: 18 });
+    f.rbox(-0.55, c + 0.12, 0.37, 0.8, 0.16, 0.12, 0.03, D); f.cyl(-0.02, c + 0.05, 0.4, 0.075, 0.3, M.painted.yellow, { seg: 16 }); f.cyl(-0.2, c - 0.02, 0.4, 0.06, 0.24, M.painted.white, { seg: 16 });
+    f.cyl(0.1, c + 0.72, 0.12, 0.17, 0.52, M.galvanized, { rz: PI / 2, seg: 22 }); f.tube(V(0.36, c + 0.72, 0.12), V(0.42, c + 0.4, -0.36), 0.05, M.rubber, { seg: 10 });
+    // radiator, shroud, guard and hoses
+    f.box(-1.72, c + 0.12, 0, 0.16, 1.16, 1.06, D); for (let i = 0; i < 15; i++) f.box(-1.805, c - 0.4 + i * 0.074, 0, 0.012, 0.03, 0.96, M.galvanized, { cast: false });
+    f.box(-1.72, c + 0.73, 0, 0.2, 0.1, 1.1, G); f.cyl(-1.72, c + 0.8, 0.2, 0.04, 0.05, M.steel, { seg: 12, cast: false }); f.tube(V(-1.62, c + 0.6, 0.18), V(-1.2, c + 0.34, 0.12), 0.04, M.rubber, { seg: 10 }); f.tube(V(-1.62, c - 0.32, -0.2), V(-1.2, c - 0.16, -0.2), 0.04, M.rubber, { seg: 10 });
+    for (const r of [0.16, 0.27, 0.38, 0.47]) f.ring(-1.36, c + 0.14, 0, r, 0.006, M.galvanized, { ry: PI / 2, cast: false }); for (let i = 0; i < 8; i++) { const a = i * PI / 4; f.tube(V(-1.36, c + 0.14, 0), V(-1.40, c + 0.14 + Math.sin(a) * 0.47, Math.cos(a) * 0.47), 0.005, M.galvanized, { seg: 5, cast: false }); }
+    // alternator, coupling guard, terminal box
+    f.cyl(0.42, c, 0, 0.27, 0.22, M.painted.yellow, { rz: PI / 2, seg: 24 }); f.cyl(1.02, c, 0, 0.34, 0.98, G, { rz: PI / 2, seg: 30 }); f.cyl(1.55, c, 0, 0.3, 0.1, D, { rz: PI / 2, seg: 30 }); for (let i = 0; i < 9; i++) f.box(0.66 + i * 0.09, c + 0.343, 0, 0.02, 0.014, 0.3, D, { cast: false });
+    f.rbox(1.02, c + 0.44, 0, 0.5, 0.22, 0.4, 0.02, M.painted.gray);
+    // control cabinet on a post at the front, readable from the aisle
+    const px = 1.35, pz = 0.6, py = B + 0.98; f.box(px, B + 0.4, pz - 0.06, 0.08, 0.8, 0.08, D); f.rbox(px, py, pz, 0.62, 0.62, 0.2, 0.02, M.painted.gray); f.box(px, py, pz + 0.102, 0.55, 0.55, 0.004, M.painted.dark, { cast: false });
+    for (const [i, k] of [-0.17, 0, 0.17].entries()) { f.cyl(px + k, py + 0.16, pz + 0.11, 0.062, 0.012, M.plasticCream, { rx: PI / 2, seg: 20, cast: false }); f.box(px + k + 0.012, py + 0.172, pz + 0.118, 0.05, 0.005, 0.002, M.plasticRed, { rz: 0.9 - i * 0.7, cast: false }); f.ring(px + k, py + 0.16, pz + 0.114, 0.064, 0.005, M.chrome, { cast: false }); }
+    for (const k of [-0.2, -0.12]) f.cyl(px + k, py - 0.12, pz + 0.11, 0.018, 0.016, M.steel, { rx: PI / 2, seg: 12, cast: false }); f.cyl(px + 0.2, py - 0.13, pz + 0.12, 0.034, 0.04, M.plasticRed, { rx: PI / 2, seg: 16, cast: false }); f.box(px + 0.02, py - 0.12, pz + 0.108, 0.09, 0.05, 0.008, M.plasticBlack, { cast: false });
+    this.plate(this.F(...f.world(px, py - 0.225, pz + 0.106).toArray(), yaw), 'EMERGENCY GENERATOR', 0, 0, 0, 0.5, { h: 0.075, bg: '#1b1c1c', fg: '#e8e4d4' });
+    // exhaust: flexible bellows, lagged riser, thimble in the slab
+    const top = (o.ceilY ?? y + 3.4) - y; f.tube(V(0.5, c + 0.34, -0.42), V(0.62, c + 0.5, -0.42), 0.07, D, { seg: 14 }); for (let i = 0; i < 6; i++) f.ring(0.62, c + 0.56 + i * 0.045, -0.42, 0.075, 0.016, M.galvanized, { rx: PI / 2, cast: false });
+    f.cyl(0.62, (c + 0.82 + top) / 2, -0.42, 0.13, top - c - 0.82, M.galvanized, { seg: 18 }); for (let h = c + 1.0; h < top - 0.1; h += 0.42) f.cyl(0.62, h, -0.42, 0.136, 0.025, M.steel, { seg: 18, cast: false }); f.cyl(0.62, top - 0.02, -0.42, 0.22, 0.03, M.steel, { seg: 20, cast: false });
+    // batteries on the plinth, cable tray up from the alternator
+    for (const k of [-1.05, -0.72]) { f.rbox(k, B + 0.14, 0.6, 0.29, 0.22, 0.19, 0.015, M.plasticBlack); for (const q of [-0.09, 0.09]) f.cyl(k + q, B + 0.265, 0.6, 0.014, 0.03, M.steel, { seg: 8, cast: false }); } f.tube(V(-0.81, B + 0.28, 0.6), V(-0.3, c - 0.28, 0.3), 0.012, M.plasticRed, { seg: 6, cast: false });
+    f.box(1.5, (c + 0.5 + top) / 2, -0.1, 0.24, top - c - 0.5, 0.05, M.galvanized); for (const q of [-0.07, 0, 0.07]) f.tube(V(1.5 + q, c + 0.45, -0.06), V(1.5 + q, top, -0.06), 0.02, M.rubber, { seg: 8, cast: false });
+    this.col(x, y, z, yaw, 2.06, 0.76, c + 0.6, 'metal', { decal: true });
+    // what moves: the fan, and the whole engine's shiver is left to the sound
+    const fan = new THREE.Group(); for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.40, 0.15), D); b.position.y = 0.23; b.rotation.y = 0.6; const a = new THREE.Group(); a.rotation.x = i * PI / 3; a.add(b); fan.add(a); }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 16).rotateZ(PI / 2), D); fan.add(hub); const w = f.world(-1.5, c + 0.14, 0), hold = new THREE.Group(); hold.position.copy(w); hold.rotation.y = yaw; hold.add(fan); this.kit.scene.add(hold); fan.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+    let sp = 0; const L = this.level; this.kit.dynamic.push({ obj: hold, update: (dt) => { const m = o.lights?.zonePower(L.zoneAt(w.x, w.z, w.y)) ?? 'normal'; sp += ((m === 'normal' ? 26 : m === 'flicker' ? 17 : 0) - sp) * Math.min(1, dt * 0.7); if (sp > 0.02) fan.rotation.x += sp * dt; } });
+    const p = f.world(px, py, pz + 0.11); return [p.x, p.y, p.z, [Math.sin(yaw), Math.cos(yaw)]];
+  }
+
+  /** weatherproof switch cabinet on a stanchion, its door hanging open (the helipad's lighting controls) */
+  switchPost(x, y, z, yaw, label) {
+    const M = this.M, f = this.F(x, y, z, yaw), PI = Math.PI;
+    f.box(0, 0.01, 0, 0.3, 0.02, 0.3, M.darkSteel); for (const s of [-1, 1]) f.box(s * 0.16, 0.85, -0.06, 0.045, 1.7, 0.045, M.galvanized); f.box(0, 1.32, 0, 0.5, 0.62, 0.02, M.painted.gray);
+    for (const s of [-1, 1]) { f.box(s * 0.24, 1.32, 0.08, 0.02, 0.62, 0.16, M.painted.gray); f.box(0, 1.32 + s * 0.3, 0.08, 0.5, 0.02, 0.16, M.painted.gray); } f.box(0, 1.66, 0.07, 0.6, 0.02, 0.28, M.galvanized, { rx: 0.12 });
+    f.box(-0.25 - 0.17, 1.32, 0.34, 0.5, 0.6, 0.02, M.painted.gray, { ry: -0.95 });
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 6; i++) { f.box(-0.15 + i * 0.06, 1.44 - r * 0.15, 0.035, 0.048, 0.1, 0.05, M.plasticBlack, { cast: false }); f.box(-0.15 + i * 0.06, 1.455 - r * 0.15, 0.066, 0.016, 0.034, 0.02, i === 4 && r ? M.plasticRed : M.plasticCream, { cast: false }); }
+    f.box(0, 1.14, 0.04, 0.36, 0.09, 0.05, M.darkSteel, { cast: false }); f.cyl(0.11, 1.14, 0.075, 0.022, 0.03, M.lampGreen, { rx: PI / 2, seg: 12, cast: false }); f.cyl(-0.1, 1.14, 0.075, 0.026, 0.04, M.plasticRed, { rx: PI / 2, seg: 12, cast: false });
+    this.kit.sign(...f.world(0, 1.79, 0.021).toArray(), yaw, label, { bg: '#c79a1c', fg: '#17150e', size: 60, w: 512, h: 107, pw: 0.62, ph: 0.13 }); f.box(0, 1.79, 0.012, 0.64, 0.15, 0.01, M.galvanized, { cast: false });
+    f.tube(V(0.1, 1.02, -0.02), V(0.1, 0.05, -0.02), 0.022, M.galvanized, { seg: 10 }); f.tube(V(0.1, 0.05, -0.02), V(0.1, 0.05, -0.9), 0.022, M.galvanized, { seg: 10, cast: false });
+    this.col(x, y, z, yaw, 0.27, 0.12, 1.7, 'metal');
+  }
+
   // ------------------------------------------------------------------ wayfinding and protection
   /** double-sided sign hung from the ceiling on two rods */
   hangSign(x, y, z, yaw, text, ceilY, o = {}) {
@@ -765,7 +821,7 @@ export class HospitalKit {
     f.box(0, -0.012, 0, 0.62, 0.024, 1.22, M.painted.white, { cast: false });
     f.box(0, -0.026, 0, 0.56, 0.006, 1.16, o.off ? M.lampOff : lights.lampMat(x, z, type, key, false, ceilY - 0.3), { cast: false });
     for (const k of [-1, 1]) f.box(k * 0.14, -0.03, 0, 0.012, 0.006, 1.16, M.painted.white, { cast: false });   // louvre bars
-    if (sep) { group = new THREE.Group(); this.kit.gb.build(group); this.kit.scene.add(group); this.kit.gb = saved; }
+    if (sep) { group = new THREE.Group(); this.kit.gb.build(group); this.kit.scene.add(group); this.kit.gb = saved; saved.vis?.trackGroup(group); }
     return lights.add(type, V(x, ceilY - 0.12, z), { flicker: o.flicker, off: o.off, intensity: o.intensity, mesh: group || undefined });
   }
 

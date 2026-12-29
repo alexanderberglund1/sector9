@@ -5,6 +5,9 @@
 import * as THREE from 'three';
 import { GeoBuilder } from '../world/geobuilder.js';
 import { DOOR_H } from '../world/level.js';
+import { buildGunProp, weaponMaterials } from '../weapons/models.js';
+
+const GUNCASE = 'revolver';
 
 /** build kit geometry into its own group (so it can move / be removed) */
 function group(kit, fn) {
@@ -27,6 +30,7 @@ export class Shutter {
     this.alongX = z0 === z1;                       // door spans x (wall runs along x)
     const cx = this.alongX ? (x0 + x1 + 1) / 2 : x0 + 0.5;
     const cz = this.alongX ? z0 + 0.5 : (z0 + z1 + 1) / 2;
+    const f = this.f = opts.f || 0, Y = this.Y = L.multi ? L.base[f] : 0;   // the storey it stands on
     const span = this.alongX ? x1 - x0 + 1 : z1 - z0 + 1;
     const rot = this.alongX ? 0 : Math.PI / 2;
     const top = 2.18;                              // underside of the housing
@@ -36,17 +40,17 @@ export class Shutter {
     this.frame = group(kit, (k, M) => {
       for (const s of [-1, 1]) {
         const [px, pz] = P(s * (span / 2 - 0.05), 0);
-        k.box(px, 0, pz, 0.1, top, 0.2, M.darkSteel, { rot, col: false });
+        k.box(px, Y, pz, 0.1, top, 0.2, M.darkSteel, { rot, col: false });
         const [qx, qz] = P(s * (span / 2 - 0.05), 0.12);
-        k.box(qx, 0, qz, 0.06, top, 0.03, M.painted.yellow, { rot, col: false });
+        k.box(qx, Y, qz, 0.06, top, 0.03, M.painted.yellow, { rot, col: false });
         const [rx, rz] = P(s * (span / 2 - 0.05), -0.12);
-        k.box(rx, 0, rz, 0.06, top, 0.03, M.painted.yellow, { rot, col: false });
+        k.box(rx, Y, rz, 0.06, top, 0.03, M.painted.yellow, { rot, col: false });
       }
       const [hx, hz] = P(0, 0);
-      k.box(hx, top, hz, span, DOOR_H - top, 0.5, M.painted.dark, { rot, col: false });
+      k.box(hx, Y + top, hz, span, DOOR_H - top, 0.5, M.painted.dark, { rot, col: false });
       for (const v of [-0.255, 0.255]) {
         const [bx, bz] = P(0, v);
-        k.box(bx, top + 0.06, bz, span - 0.1, 0.12, 0.01, M.hazard, { rot, col: false, tile: 0.8 });
+        k.box(bx, Y + top + 0.06, bz, span - 0.1, 0.12, 0.01, M.hazard, { rot, col: false, tile: 0.8 });
       }
     });
     // curtain: interlocking slats + bottom bar with rubber seal
@@ -54,18 +58,18 @@ export class Shutter {
       const [sx, sz] = P(0, 0);
       // solid painted-steel slats with a darker interlock seam (reads as a heavy roll-up door)
       for (let y = 0.12; y < top - 0.02; y += 0.105) {
-        k.box(sx, y, sz, span - 0.12, 0.092, 0.045, M.painted.gray, { rot, col: false, tile: 2.5 });
-        k.box(sx, y + 0.088, sz, span - 0.13, 0.017, 0.062, M.darkSteel, { rot, col: false });
+        k.box(sx, Y + y, sz, span - 0.12, 0.092, 0.045, M.painted.gray, { rot, col: false, tile: 2.5 });
+        k.box(sx, Y + y + 0.088, sz, span - 0.13, 0.017, 0.062, M.darkSteel, { rot, col: false });
       }
       // stencilled warning plate + grime streak, both faces
       for (const v of [-0.026, 0.026]) {
         const [wx, wz] = P(0, v);
-        k.box(wx, 1.25, wz, 0.9, 0.3, 0.004, M.painted.yellow, { rot, col: false, cast: false });
-        k.box(wx, 1.31, wz, 0.82, 0.05, 0.006, M.darkSteel, { rot, col: false, cast: false });
-        k.box(wx, 1.39, wz, 0.82, 0.03, 0.006, M.darkSteel, { rot, col: false, cast: false });
+        k.box(wx, Y + 1.25, wz, 0.9, 0.3, 0.004, M.painted.yellow, { rot, col: false, cast: false });
+        k.box(wx, Y + 1.31, wz, 0.82, 0.05, 0.006, M.darkSteel, { rot, col: false, cast: false });
+        k.box(wx, Y + 1.39, wz, 0.82, 0.03, 0.006, M.darkSteel, { rot, col: false, cast: false });
       }
-      k.box(sx, 0.02, sz, span - 0.1, 0.11, 0.09, M.hazard, { rot, col: false, tile: 0.7 });
-      k.box(sx, 0, sz, span - 0.12, 0.025, 0.07, M.rubber, { rot, col: false, cast: false });
+      k.box(sx, Y + 0.02, sz, span - 0.1, 0.11, 0.09, M.hazard, { rot, col: false, tile: 0.7 });
+      k.box(sx, Y, sz, span - 0.12, 0.025, 0.07, M.rubber, { rot, col: false, cast: false });
     });
     // status lamps on both faces of the housing
     this.lampMat = lampMat(...RED);
@@ -73,7 +77,7 @@ export class Shutter {
     for (const v of [-0.262, 0.262]) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.02), this.lampMat);
       const [lx, lz] = P(span / 2 - 0.25, v);
-      m.position.set(lx, top + 0.3, lz); m.rotation.y = rot;
+      m.position.set(lx, Y + top + 0.3, lz); m.rotation.y = rot;
       this.lamps.push(m);
     }
     this.root = new THREE.Group(); this.root.name = 'shutter:' + id;
@@ -81,12 +85,12 @@ export class Shutter {
     world.scene.add(this.root);
     // collision + seal
     const half = 0.06;
-    const mn = this.alongX ? new THREE.Vector3(x0, 0, cz - half) : new THREE.Vector3(cx - half, 0, z0);
-    const mx = this.alongX ? new THREE.Vector3(x1 + 1, DOOR_H, cz + half) : new THREE.Vector3(cx + half, DOOR_H, z1 + 1);
+    const mn = this.alongX ? new THREE.Vector3(x0, Y, cz - half) : new THREE.Vector3(cx - half, Y, z0);
+    const mx = this.alongX ? new THREE.Vector3(x1 + 1, Y + DOOR_H, cz + half) : new THREE.Vector3(cx + half, Y + DOOR_H, z1 + 1);
     this.box = L.addBox(mn, mx, { kind: 'metal', nav: false });
-    L.setSealed(x0, z0, x1, z1, true);
+    L.setSealed(x0, z0, x1, z1, true, f);
     this.open = false; this.k = 1; this.moving = false;
-    this.center = new THREE.Vector3(cx, 1.2, cz);
+    this.center = new THREE.Vector3(cx, Y + 1.2, cz);
   }
 
   /** start rolling up; the doorway becomes passable once it clears head height */
@@ -101,17 +105,17 @@ export class Shutter {
     this.k = Math.max(0.04, this.k - dt / 2.6);
     // roll up toward the housing: scale about the top edge
     this.curtain.scale.y = this.k;
-    this.curtain.position.y = this.top * (1 - this.k);
+    this.curtain.position.y = (this.Y + this.top) * (1 - this.k);
     if (this.k < 0.25 && this.box && !this.box.removed) {
       const [x0, z0, x1, z1] = this.cells;
       this.level.removeBox(this.box);
-      this.level.setSealed(x0, z0, x1, z1, false);
+      this.level.setSealed(x0, z0, x1, z1, false, this.f);
     }
     if (this.k <= 0.04) this.moving = false;
   }
 
   dispose() {
-    if (this.box && !this.box.removed) { const [x0, z0, x1, z1] = this.cells; this.level.removeBox(this.box); this.level.setSealed(x0, z0, x1, z1, false); }
+    if (this.box && !this.box.removed) { const [x0, z0, x1, z1] = this.cells; this.level.removeBox(this.box); this.level.setSealed(x0, z0, x1, z1, false, this.f); }
     this.root.removeFromParent();
     this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     this.lampMat.dispose();
@@ -190,7 +194,7 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
   const yaw = Math.atan2(face[0], face[1]);
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const P = (u, v) => [x + u * c + v * s, z - u * s + v * c];   // u: sideways, v: outward from wall
-  let accent = null;                                             // small emissive part (status LED etc.)
+  let accent = null, lying = null;                                             // small emissive part (status LED etc.)
   const g = group(kit, (k, M) => {
     switch (kind) {
       case 'keycard': {
@@ -253,6 +257,17 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
         const [tx, tz] = P(0, 0.236); k.box(tx, y + 0.05, tz, 0.36, 0.1, 0.004, M.painted.white, { rot: yaw, col: false, cast: false });
         break;
       }
+      case 'guncase': {
+        // open pistol case: hinged lid, grey foam, the revolver in its cut-out, a box of .44
+        k.box(x, y, z, 0.42, 0.06, 0.3, M.plasticBlack, { rot: yaw, col: false });
+        k.box(x, y + 0.052, z, 0.38, 0.012, 0.26, M.painted.gray, { rot: yaw, col: false, cast: false });
+        { const [lx, lz] = P(0, -0.2); k.box(lx, y + 0.02, lz, 0.42, 0.3, 0.05, M.plasticBlack, { rot: { x: -0.28, y: yaw, z: 0 }, col: false }); }
+        const put = (u, v, h, w, hh, d, m, r = 0) => { const [px, pz] = P(u, v); k.box(px, y + h, pz, w, hh, d, m, { rot: yaw + r, col: false, cast: false }); };
+        const gun = buildGunProp(GUNCASE, weaponMaterials(world.texgen));   // the same model the player will hold, on its right side
+        if (gun) { const [px, pz] = P(0.075, -0.015); gun.rotation.set(0, yaw + Math.PI / 2, -Math.PI / 2, 'YXZ'); gun.position.set(px, y + 0.075, pz); lying = gun; }
+        put(-0.06, 0.09, 0.062, 0.11, 0.035, 0.055, M.painted.red); put(-0.06, 0.09, 0.097, 0.09, 0.002, 0.03, M.painted.yellow);                                                 // ammunition
+        break;
+      }
       case 'panel': {
         // wall keypad / card reader
         // conduit down from the ceiling run, back plate, armored card reader with keypad
@@ -279,6 +294,7 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
     accentMesh.position.set(...accent.pos); accentMesh.rotation.y = accent.yaw ?? 0;
     g.add(accentMesh);
   }
+  if (lying) g.add(lying);
   world.scene.add(g);
   return { group: g, accent: accentMesh };
 }

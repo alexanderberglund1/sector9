@@ -351,6 +351,21 @@ Surf fabric(vec2 uv){
   return s;
 }
 
+// synthetic glove leather, one tile = 7 cm on the hands: pebbled grain, stretch creases, scuffed shine
+Surf leather(vec2 uv){
+  Surf s;
+  vec2 w = warp(uv, 8., .02);
+  float cell = voronoiEdge(w, 64.), pebble = smoothstep(0., .22, cell);
+  float fine = fbm(uv + .4, 96., 3, .5), broad = fbm(uv + .15, 5., 4, .5);
+  float cr = smoothstep(.62, .5, abs(fbm(warp(uv + .3, 5., .06) * vec2(1., 1.), 12., 3, .5) - .5) * 9.) * smoothstep(.45, .7, fbm(uv + .8, 4., 3, .5));
+  float scuff = smoothstep(.58, .75, fbm(uv + .6, 6., 5, .6));
+  s.albedo = vec3(.8) * (.85 + .15 * pebble) * (.9 + .2 * broad) * (1. - .25 * cr); s.mask = 1.;
+  s.height = .5 + .07 * pebble + .04 * (fine - .5) + .10 * (broad - .5) - .10 * cr;
+  s.rough = clamp(.80 + .14 * (1. - pebble) - .22 * scuff + .10 * cr, .3, 1.);
+  s.metal = 0.; s.ao = 1. - .25 * (1. - pebble) - .3 * cr;
+  return s;
+}
+
 // brushed stainless (gurneys, morgue doors, sinks): directional grain, fingerprints, water spots
 Surf brushed(vec2 uv){
   Surf s;
@@ -392,6 +407,25 @@ float fbm2(vec2 uv, vec2 freq, int oct){
   float s = 0., a = .5, n = 0.;
   for (int k = 0; k < 6; k++){ if (k >= oct) break; s += a*gn2(uv*freq, freq); n += a; freq *= 2.; a *= .5; }
   return s/n;
+}
+
+// oiled walnut gunstock, one tile = 22 x 14 cm, grain along u: wandering growth rings, long fibres,
+// open pores, a little cross-grain figure in the sheen, handling dents rubbed smooth
+Surf walnut(vec2 uv){
+  Surf s;
+  float drift = fbm2(uv, vec2(1., 3.), 4), figure = fbm2(uv + .31, vec2(9., 2.), 3);
+  float ring = .5 + .5 * sin(6.28318 * (uv.y * 6. + (drift - .5) * 5.)); ring = pow(ring, 2.2);
+  float fibre = fbm2(uv + .17, vec2(4., 130.), 4), fine = fbm2(uv + .61, vec2(12., 400.), 2);
+  float pore = smoothstep(.60, .74, fbm2(uv + .43, vec2(26., 300.), 2)) * (.45 + .55 * ring);
+  float streak = smoothstep(.52, .72, fbm2(uv + .77, vec2(1., 11.), 3)), dent = smoothstep(.70, .82, fbm(uv + .12, 9., 3, .5)), worn = smoothstep(.45, .7, fbm(uv + .55, 3., 5, .55));
+  vec3 c = mix(vec3(.47, .27, .145), vec3(.25, .125, .062), ring * .7);
+  c = mix(c, vec3(.17, .085, .048), streak * .5);
+  c *= .72 + .56 * fibre; c *= .92 + .16 * figure; c *= 1. - .55 * pore;
+  s.albedo = c; s.mask = 0.;
+  s.height = .5 + .016 * (fibre - .5) + .010 * (fine - .5) - .018 * pore - .05 * dent;
+  s.rough = clamp(.46 + .10 * (fibre - .5) + .12 * (figure - .5) + .14 * pore - .08 * worn, .25, 1.);
+  s.metal = 0.; s.ao = 1. - .35 * pore;
+  return s;
 }
 
 // road asphalt, 6 m per repeat: oxidised binder, exposed aggregate in the wheel paths,
@@ -646,10 +680,13 @@ Surf decalCell(vec2 uv){
     float m = (1. - smoothstep(e-.03, e, r)) * lip;
     s.albedo = vec3(.12,.004,.003)*(.8+.4*n); s.mask = m; s.height = .5 + .1*m; s.rough = .3;
   } else if (id < 6.) {
-    float w = .35 + .12*fbm(vec2(lp.y*.3, 0.)+.4, 4., 4, .5);
-    float streaks = fbm(vec2(lp.x*3., lp.y*.15)+.2, 12., 4, .5);
-    float m = (1. - smoothstep(w-.08, w, abs(lp.x + .1*sin(lp.y*2.)))) * smoothstep(.95, .6, abs(lp.y)) * smoothstep(.3, .6, streaks + .25);
-    s.albedo = vec3(.2,.01,.005)*(.6+.6*streaks); s.mask = m; s.height = .5; s.rough = .45;
+    // dragged blood: bristle lines along the pull, wet down the middle, breaking up at the sides and ends
+    float x = lp.x + .08*sin(lp.y*2.) + .3*(fbm(vec2(lp.y*.2+.3, .2), 5., 4, .5) - .5);
+    float hair = fbm(vec2(lp.x*.5+.5, lp.y*.02+.3), 40., 3, .6), broad = fbm(vec2(lp.x*.5+.5, lp.y*.05+.1), 9., 4, .55);
+    float e = abs(x) / (.34 + .3*(fbm(vec2(lp.y*.35, 0.)+.4, 4., 4, .5) - .3)), br = .5*hair + .5*broad;
+    float dry = mix(.2, .56, smoothstep(.15, 1., e)) + .3*smoothstep(.35, 1., abs(lp.y));
+    float m = smoothstep(dry-.05, dry+.12, br) * (1. - smoothstep(.8, 1.1, e + (hair-.5)*.7)) * smoothstep(1., .7, abs(lp.y) + (broad-.5)*.5) * lip;
+    s.albedo = vec3(.2,.01,.005)*(.5+.8*br); s.mask = m; s.height = .5; s.rough = .45;
   } else if (id < 8.) {
     float r = length(lp); bool metal = id > 6.5;
     float hole = 1. - smoothstep(.08, .11, r);
@@ -731,6 +768,10 @@ Surf pick(vec2 uv){
   return fabric(uv);
   #elif MAT == 21
   return brushed(uv);
+  #elif MAT == 22
+  return leather(uv);
+  #elif MAT == 23
+  return walnut(uv);
   #else
   return decalCell(uv);
   #endif
@@ -771,10 +812,10 @@ export const MAT_IDS = {
   concreteFloor: 0, blockWall: 1, tiles: 2, paintedMetal: 3, rustyMetal: 4,
   diamondPlate: 5, wood: 6, ceiling: 7, corrugated: 8, decals: 9,
   asphalt: 10, sidewalk: 11, brick: 12, siding: 13, shingles: 14, lawn: 15, gravelRoof: 16, plaster: 17,
-  vinyl: 18, dropTile: 19, fabric: 20, brushed: 21,
+  vinyl: 18, dropTile: 19, fabric: 20, brushed: 21, leather: 22, walnut: 23,
 };
 
-const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6, vinyl: 4, dropTile: 7, fabric: 3, brushed: 3 };
+const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6, vinyl: 4, dropTile: 7, fabric: 3, brushed: 3, leather: 6, walnut: 6 };
 
 export class TexGen {
   constructor(renderer, size, aniso) {

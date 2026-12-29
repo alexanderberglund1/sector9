@@ -15,6 +15,17 @@ if (chunk.includes(from)) {
   console.warn('lightpatch: three lights_pars_begin changed; near-field falloff not applied');
 }
 
+// A moon that is out of sight (indoors on a map with an open roof) stays in the light list at zero
+// intensity, because dropping it would recompile every material on the stairs. Skip its shadow lookup and BRDF.
+{
+  const SC = THREE.ShaderChunk, info = /(light\.direction = directionalLight\.direction;\s*)light\.visible = true;/;
+  const at = SC.lights_fragment_begin.indexOf('getDirectionalLightInfo( directionalLight, directLight );');
+  if (info.test(SC.lights_pars_begin) && at > 0) {
+    SC.lights_pars_begin = SC.lights_pars_begin.replace(info, '$1light.visible = directionalLight.color != vec3( 0.0 );');
+    SC.lights_fragment_begin = SC.lights_fragment_begin.slice(0, at) + SC.lights_fragment_begin.slice(at).replace('RE_Direct( directLight,', 'if ( directLight.visible ) RE_Direct( directLight,');
+  } else console.warn('lightpatch: three directional light chunk changed; an unlit moon is not skipped');
+}
+
 // Flashlight beam cookie: a soft hot core, a faint reflector ring and a wide dim spill, with
 // slight lens irregularity. Projected through the spot's shadow frustum, so r = 1 is the cone edge.
 export function flashlightCookie(size = 256) {

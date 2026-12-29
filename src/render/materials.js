@@ -21,8 +21,27 @@ export const SHARED = {
   reflectOn: { value: 0 },
   reflectY: { value: 0 },      // height of the mirrored floor plane (stacked maps: the camera's storey)
   reflectBand: { value: 1e9 }, // stacked maps: only floors within this of reflectY use the mirror
+  uWater: { value: new THREE.Vector4(-1e5, 0, 0, 0) },       // flooded storey: height of the surface, 1 = on, depth (src/world/water.js)
+  uWFlashP: { value: new THREE.Vector4() }, uWFlashD: { value: new THREE.Vector4() }, uWFlashC: { value: new THREE.Color(0, 0, 0) },   // the flashlight mirrored in the water
   uFloors: { value: new THREE.Vector4(0, 1e5, 1e5, 1e5) },   // storey base heights (stacked maps): paint bands and grime are per storey
 };
+
+/** set before any material compiles: maps with standing water pay for its shading, the others do not */
+export const FEATURES = { water: false };
+
+/** each map has its own probes, floor heights and water: put them aside when another map takes over, and back again */
+const PER_MAP = ['giOrigin', 'giSpacing', 'giDims', 'uWater', 'uFloors'];
+export function keepShared() {
+  const s = { giT0: SHARED.giT0.value, giT1: SHARED.giT1.value, giStrength: SHARED.giStrength.value, water: FEATURES.water };
+  for (const k of PER_MAP) s[k] = SHARED[k].value.clone();
+  return s;
+}
+/** s: what keepShared returned, or null for a map that is about to be built */
+export function useShared(s) {
+  SHARED.giT0.value = s ? s.giT0 : dummy3D; SHARED.giT1.value = s ? s.giT1 : dummy3D; SHARED.giStrength.value = s ? s.giStrength : 0;
+  if (s) { FEATURES.water = s.water; for (const k of PER_MAP) SHARED[k].value.copy(s[k]); }
+  SHARED.uWFlashP.value.set(0, 0, 0, 0); SHARED.uWFlashC.value.setRGB(0, 0, 0);
+}
 
 export const GI_PARS = /* glsl */`
 uniform highp sampler3D giT0, giT1;
@@ -54,6 +73,47 @@ uniform vec4 uFloors;
 // height above the floor of the storey a point is on (single-floor maps: uFloors.x = 0, so y itself)
 float storeyY(float y){ float b = uFloors.x; if (y > uFloors.y - 0.05) b = uFloors.y; if (y > uFloors.z - 0.05) b = uFloors.z; if (y > uFloors.w - 0.05) b = uFloors.w; return y - b; }
 `;
+
+// Standing water, applied to the lit colour of whatever stands in it or over it. Needs COMMON_PARS and GI_PARS.
+export const WATER_PARS = /* glsl */`
+uniform vec4 uWater, uWFlashP, uWFlashD; uniform vec3 uWFlashC;
+// bright threads where two drifting noise fields cross: the light net at the bottom of a pool
+float causticNet(vec2 p){
+  float t = uTime * 0.021;
+  float a = n2(p * 0.115 + vec2(t, -t * 0.6)) - n2(p * 0.131 + vec2(-t * 0.8, t) + 0.37), b = n2(p * 0.21 + vec2(-t, -t * 0.7) + 0.7) - n2(p * 0.19 + vec2(t * 0.9, t * 0.5) + 0.11);
+  return pow(max(1.0 - abs(a) * 5.5, 0.0), 5.0) + 0.6 * pow(max(1.0 - abs(b) * 5.5, 0.0), 5.0);
+}
+vec3 waterLit(vec3 c, vec3 alb, vec3 direct, vec3 wN){
+  float d = uWater.x - vWPos.y;
+  vec2 cp = abs(wN.y) > 0.6 ? vWPos.xz : vec2(vWPos.x + vWPos.z, vWPos.y * 1.5);
+  if (d > 0.0) {
+    if (cameraPosition.y < uWater.x || d > uWater.z + 0.4) return c;
+    vec3 v = normalize(cameraPosition - vWPos);
+    float cosT = sqrt(1.0 - (1.0 - v.y * v.y) * 0.5653);                       // the ray bends down as it enters
+    vec3 T = exp(-(d + d / cosT) * vec3(2.75, 2.0, 2.4));
+    vec3 below = min(direct / max(alb, vec3(0.03)), vec3(8.0)) + (giA * giStrength + giAmbient) * 0.3183;
+    c *= 1.0 + causticNet(cp) * 0.9 * exp(-d * 2.0);
+    return c * T + below * vec3(0.036, 0.040, 0.027) * (1.0 - T);
+  }
+  float h = -d; if (h > 3.4) return c;
+  // the wall has soaked it up: a dark, ragged tide line with a pale scum edge
+  float soak = 0.05 + 0.10 * n2(vec2(cp.x * 0.13, 0.3)) + 0.03 * n2(vec2(cp.x * 0.9, 0.6));
+  float wetW = (1.0 - smoothstep(soak * 0.8, soak, h)) * step(abs(wN.y), 0.6);
+  c *= 1.0 - 0.5 * wetW;
+  float net = causticNet(cp * 1.4 + vec2(0.0, h * 0.4));
+  c += alb * 0.3183 * giIrr(vec3(0.0, -1.0, 0.0)) * net * 0.85 * exp(-h * 0.75) * (0.55 + 0.45 * max(-wN.y, 0.0) + 0.45 * (1.0 - abs(wN.y)));
+  if (uWFlashP.w > 0.5) {      // the beam thrown back up by the surface
+    vec3 l = vWPos - uWFlashP.xyz; float ld = length(l); l /= ld;
+    float cone = smoothstep(uWFlashD.w, uWFlashD.w + 0.12, dot(l, uWFlashD.xyz));
+    float fr = 0.045 + 0.95 * pow(1.0 - clamp(l.y, 0.0, 1.0), 5.0);
+    c += alb * 0.3183 * uWFlashC * cone * fr * max(dot(wN, -l), 0.0) * (0.25 + 2.6 * net) / (ld * ld + 0.4);
+  }
+  return c;
+}
+`;
+export const WATER_LIT = /* glsl */`
+  outgoingLight = waterLit(outgoingLight, diffuseColor.rgb, reflectedLight.directDiffuse, inverseTransformDirection(normal, viewMatrix));
+  #include <opaque_fragment>`;
 
 /**
  * Patch a standard material.
@@ -92,16 +152,20 @@ export function patchMaterial(mat, opts = {}) {
     if (o.planar) defs.push('#define USE_PLANAR');
     if (o.orm) defs.push('#define USE_ORM');
     if (o.vm) defs.push('#define VIEWMODEL');
+    if (o.fam) defs.push('#define FAMILY');   // colour, tint, roughness and metalness come from the vertices (family.js)
     if (o.mapAlpha) defs.push('#define MAP_ALPHA');   // the map's alpha is opacity (wired glass), not a paint mask
     const header = defs.join('\n') + '\n';
 
     // ---------- vertex ----------
-    shader.vertexShader = header + 'varying vec3 vWPos;\n' + (o.planar ? 'uniform mat4 reflectMatrix; varying vec4 vReflCoord;\n' : '') +
+    shader.vertexShader = header + 'varying vec3 vWPos;\n' + (o.fam ? 'attribute vec4 aFa, aFb; varying vec4 vFa, vFb;\n' : '') + (o.planar ? 'uniform mat4 reflectMatrix; varying vec4 vReflCoord;\n' : '') +
       (o.vm ? 'attribute vec3 aWear; varying vec3 vWear; varying vec3 vLPos;\n' : '') + shader.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
       #ifdef VIEWMODEL
         vWear = aWear; vLPos = position;
+      #endif
+      #ifdef FAMILY
+        vFa = aFa; vFb = aFb;
       #endif
       vec4 _wp = vec4(transformed, 1.0);
       #ifdef USE_BATCHING
@@ -119,7 +183,9 @@ export function patchMaterial(mat, opts = {}) {
 
     // ---------- fragment ----------
     let fs = shader.fragmentShader;
-    fs = header + COMMON_PARS + (o.gi ? GI_PARS : '') +
+    const water = FEATURES.water && o.gi && !o.vm;
+    if (water) fs = fs.replace('#include <opaque_fragment>', WATER_LIT);
+    fs = header + COMMON_PARS + (o.gi ? GI_PARS : '') + (water ? WATER_PARS : '') +
       (o.paint ? 'uniform vec3 uPaintLower, uPaintUpper, uPaintStripe; uniform float uBand;\n' : '') +
       (o.tint ? 'uniform vec3 uTint;\n' : '') +
       (o.vm ? 'uniform vec3 uBare; uniform float uBareRough, uBareMetal, uCavity; varying vec3 vWear; varying vec3 vLPos;\n' : '') +
@@ -302,11 +368,16 @@ export function patchMaterial(mat, opts = {}) {
       fs = fs.replace('#include <lights_fragment_maps>', GI_LIGHTS_CHUNK);
 
     }
+    if (o.fam) {
+      fs = 'varying vec4 vFa, vFb;\n' + fs.replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( vFa.rgb, opacity );').replace('mix(vec3(1.0), uTint, texelColor.a)', 'mix(vec3(1.0), vFb.rgb, texelColor.a)')
+        .replace('float roughnessFactor = roughness;', 'float roughnessFactor = vFa.a * 2.0;').replace('float metalnessFactor = metalness * ormMetal;', 'float metalnessFactor = vFb.a * ormMetal;');
+    }
     shader.fragmentShader = fs;
   };
+  mat.userData.patchFn = mat.onBeforeCompile;
   // ensure distinct programs for distinct option sets
-  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm, vm: !!o.vm, ma: !!o.mapAlpha });
-  mat.customProgramCacheKey = () => key;
+  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm, vm: !!o.vm, ma: !!o.mapAlpha, f: !!o.fam });
+  mat.customProgramCacheKey = () => key + (FEATURES.water ? 'w' : '');
   return mat;
 }
 
@@ -474,6 +545,7 @@ export class MaterialLib {
     M.padGreen = simple({ color: 0x3d5e4c, roughness: 0.55, metalness: 0 });
     M.chrome = simple({ color: 0xc4c8cc, roughness: 0.15, metalness: 1 });
     M.plasticCream = simple({ color: 0xcfc8b5, roughness: 0.5, metalness: 0 });
+    M.brass = simple({ color: 0x9a7a3c, roughness: 0.32, metalness: 1 }, { grime: 'metal' });
     M.plasticRed = simple({ color: 0x9a1f1a, roughness: 0.42, metalness: 0 });
     M.plasticYellow = simple({ color: 0xc9a01e, roughness: 0.45, metalness: 0 });
     M.ivBag = simple({ color: 0xc9d6d2, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.55, depthWrite: false });
@@ -606,6 +678,58 @@ export class MaterialLib {
     M.polePaint = simple({ color: 0x5a5e58, roughness: 0.55, metalness: 0.6 }, { grime: 'metal' });
     M.lensSodium = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffa04a, emissiveIntensity: 22 });
     return M;
+  }
+
+  /**
+   * Open-roof set (an indoor map with sky zones): roof membrane and gravel, facade, copings, the
+   * helipad deck, galvanised plant and frosted glazing. A small subset of what a town map builds.
+   */
+  buildRoof() {
+    const M = this.mats;
+    const T = (m, tile) => { m.userData.tile = tile; return m; };
+    M.roofTar = T(this._std('gravelRoof', {}, { antiTile: true, grime: 'floor', planar: true, wet: 0.9 }), 3);
+    M.roofDeck = T(this._std('concreteFloor', { color: 0x8d9094 }, { antiTile: true, grime: 'floor', planar: true, wet: 1.5 }), 4);
+    M.walls.hospFacade = T(this._std('brick', {}, { grime: 'wall', tint: 0xa58e7a }, 1), 2.25);
+    const simple = (params, patch = {}) => patchMaterial(new THREE.MeshStandardMaterial(params), patch);
+    M.coping = simple({ color: 0x7c8184, roughness: 0.5, metalness: 0.75 }, { grime: 'metal' });
+    M.galvanized = simple({ color: 0x6c7173, roughness: 0.6, metalness: 0.85 }, { grime: 'metal' });
+    M.hvac = this._std('paintedMetal', {}, { grime: 'metal', tint: 0xa9aca4 }, 3);
+    M.hvacDark = this._std('paintedMetal', {}, { grime: 'metal', tint: 0x4a4f50 }, 3);
+    M.finCoil = simple({ color: 0x1b1d1e, roughness: 0.7, metalness: 0.5 });
+    M.frameAlu = simple({ color: 0x5e6062, roughness: 0.4, metalness: 0.8 }, { grime: 'metal' });
+    {   // frosted glazing over the lit atrium: soot runs, bird lime and the soft pools of the lamps below
+      const S = 512, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+      g.fillStyle = '#8f9a94'; g.fillRect(0, 0, S, S);
+      const R = (i) => { const s = Math.sin(i * 127.1 + 9.2) * 43758.5; return s - Math.floor(s); };
+      const at = (x, y, f) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) f(x + ox, y + oy); };
+      for (let i = 0; i < 5; i++) at(R(i) * S, R(i + 20) * S, (x, y) => { const q = g.createRadialGradient(x, y, 0, x, y, 150); q.addColorStop(0, 'rgba(255,248,226,0.55)'); q.addColorStop(1, 'rgba(255,248,226,0)'); g.fillStyle = q; g.fillRect(x - 150, y - 150, 300, 300); });
+      for (let i = 0; i < 260; i++) { const r0 = 6 + R(i + 60) * 46; at(R(i + 40) * S, R(i + 50) * S, (x, y) => { const q = g.createRadialGradient(x, y, 0, x, y, r0); q.addColorStop(0, `rgba(22,24,18,${0.05 + 0.2 * R(i + 70)})`); q.addColorStop(1, 'rgba(22,24,18,0)'); g.fillStyle = q; g.fillRect(x - r0, y - r0, r0 * 2, r0 * 2); }); }
+      for (let i = 0; i < 90; i++) { const x = R(i + 300) * S, y = R(i + 400) * S, l = 30 + R(i + 500) * 140; g.strokeStyle = `rgba(20,20,15,${0.06 + 0.2 * R(i + 600)})`; g.lineWidth = 1 + R(i + 700) * 5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 3, y + l); g.stroke(); }
+      const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+      M.skylight = T(simple({ color: 0x3a4442, map: tex, roughness: 0.16, metalness: 0, emissive: 0xe6efe6, emissiveMap: tex, emissiveIntensity: 0.3 }), 3.2);
+    }
+    M.sandbag = T(this._std('concreteFloor', { color: 0x9a8a68, normalScale: new THREE.Vector2(3, 3) }, {}), 0.8);
+    M.windsock = simple({ color: 0xc2561a, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+  }
+
+  /** worn paint on a horizontal surface: draw(ctx, w, h) paints white-alpha artwork, wear eats into it */
+  floorPaint(key, w, h, draw, wear = 0.5) {
+    const M = this.mats; M.paintDecal ??= {};
+    if (M.paintDecal[key]) return M.paintDecal[key];
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); draw(g, w, h);
+    const im = g.getImageData(0, 0, w, h), d = im.data;
+    const L = 64, lat = Float32Array.from({ length: L * L }, (_, i) => { const s = Math.sin(i * 91.7 + 3.1) * 43758.5; return s - Math.floor(s); });
+    const vn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, s = (a, b) => lat[((b % L + L) % L) * L + ((a % L + L) % L)], u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy); return (s(xi, yi) * (1 - u) + s(xi + 1, yi) * u) * (1 - v) + (s(xi, yi + 1) * (1 - u) + s(xi + 1, yi + 1) * u) * v; };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4; if (!d[i + 3]) continue;
+      const n = vn(x / 46, y / 46) * 0.45 + vn(x / 13, y / 13) * 0.3 + vn(x / 3.1, y / 3.1) * 0.25;
+      const k = Math.min(1, Math.max(0, (n - wear * 0.62) / 0.1));
+      d[i + 3] *= 0.12 + 0.8 * k; const sh = 0.78 + 0.3 * vn(x / 27 + 9, y / 27); d[i] *= sh; d[i + 1] *= sh; d[i + 2] *= sh;
+    }
+    g.putImageData(im, 0, 0);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    return M.paintDecal[key] = patchMaterial(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { mapAlpha: true });
   }
 
   _hazardMat() {

@@ -1,6 +1,6 @@
 // Survival map picker: switch Sector 9 -> Marrow Creek from the menu, play wave 1-2 there, check Continue keeps the map.
 import { chromium } from 'playwright';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = [];
 page.on('pageerror', (e) => { errs.push(e.message); console.log('[pageerror]', e.message); });
@@ -15,7 +15,7 @@ await page.screenshot({ path: 'test-shots/survmap_menu_s9.png' });
 await page.click('#btn-survival'); await page.waitForTimeout(400);
 await Promise.all([page.waitForURL(/map=marrow/, { timeout: 30000 }), page.click('#map-row button[data-map=marrow]')]);
 await menu();
-console.log('panel reopened', await page.evaluate(() => !document.getElementById('survival-panel').classList.contains('hidden')));
+await page.waitForFunction(() => !window.__game._switching); console.log('panel still open', await page.evaluate(() => !document.getElementById('survival-panel').classList.contains('hidden')));
 console.log('after pick', await page.evaluate(() => window.__game.map.id), page.url());
 await page.screenshot({ path: 'test-shots/survmap_menu_marrow.png' });
 await page.evaluate(() => { window.__game.testMode = true; });
@@ -45,10 +45,9 @@ console.log('saved run map', run?.map, 'wave', run?.wave);
 await page.goto('http://127.0.0.1:5173/', { waitUntil: 'domcontentloaded' });
 await menu();
 console.log('continue label', await page.textContent('#btn-continue'));
-await Promise.all([page.waitForURL(/map=marrow/, { timeout: 30000 }), page.click('#btn-continue')]);
-await menu();
 await page.evaluate(() => { window.__game.testMode = true; });
-await page.click('#btn-continue');
+await page.click('#btn-continue');   // goes straight into the run, on its own map
+await page.waitForFunction(() => window.__game.state === 'playing', null, { timeout: 200000 });
 await page.waitForTimeout(800);
 console.log('resumed', JSON.stringify(await page.evaluate(() => { const g = window.__game, P = g.player; return { map: g.map.id, wave: g.waves.wave, phase: g.waves.phase, pos: [+P.pos.x.toFixed(1), +P.pos.z.toFixed(1)] }; })));
 await page.evaluate(() => localStorage.removeItem('sector9.run.v1'));

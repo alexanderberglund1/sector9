@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Zombie } from '../zombies/zombie.js';
 import { buildZombieGeometry, armAngle } from '../zombies/body.js';
 import { createZombieMaterial, survivorLook } from '../zombies/zmaterial.js';
+import { loadZombieModel } from '../zombies/zmodel.js';
 
 const TAU = Math.PI * 2;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -16,6 +17,13 @@ const DEF = { hp: 1, speed: [1.45, 1.45], dmg: 0, reach: 0, atkTime: 1, scale: [
 const assets = {};
 /** geometry is built once per variant and kept for the session (about a second of work) */
 export function survivorAssets(variant) { return assets[variant] || (assets[variant] = buildZombieGeometry(variant)); }
+/** people sculpted in Blender (tools/blender/human.py) are fetched while the game loads; without the files the generated body is used */
+const SCULPTED = ['nurse'];
+export async function loadSurvivors(variants) {
+  await Promise.all(variants.filter((v) => SCULPTED.includes(v) && !assets[v]).map(async (v) => { const m = await loadZombieModel(v); if (m) { m.variant.jaw = 0; assets[v] = m; } }));
+}
+// the colours of a sculpted person are in its picture: these cancel the tints that vary the infected
+const AS_PAINTED = { skin: [0.139, 0.106, 0.050], shirt: [0.2778, 0.2778, 0.2778], pants: [0.1333, 0.1333, 0.1333], age: 0, seed: 7 };
 
 export class Survivor extends Zombie {
   /**
@@ -24,11 +32,11 @@ export class Survivor extends Zombie {
    */
   constructor(variant, look = {}, o = {}) {
     const A = survivorAssets(variant);
-    super('walker', A, createZombieMaterial());
+    super('walker', A, A.makeMaterial ? A.makeMaterial() : createZombieMaterial());
     this.def = { ...DEF };
     this.survivor = true;
     this.name = o.name || 'SURVIVOR';
-    this.look = look;
+    this.look = A.sculpted ? { ...look, ...AS_PAINTED } : look;
     this.opts = { hp: 260, walk: 1.45, jog: 3.4, lead: 7, wounded: 0 };
     for (const [k, v] of Object.entries(o)) if (v !== undefined) this.opts[k] = v;   // unset options keep their defaults
     this.material.userData.local.zH.value = A.height;
@@ -69,7 +77,7 @@ export class Survivor extends Zombie {
     this.mode = opts.mode || 'follow';     // 'follow' the player | 'path' lead along waypoints | 'hold' stay put
     this.path = opts.path || null; this.pathI = 0;
     this.hurtT = 0; this.fear = 0; this.look_ = 0; this.lookT = 0;
-    this.waiting = false; this.arrived = false;
+    this.waiting = false; this.arrived = false; this.sit = 0;
     this.mesh.visible = true;
   }
 
@@ -96,14 +104,18 @@ export class Survivor extends Zombie {
     this.stateT += dt;
     if (this.dead) { this._updateDeath(dt, ctx); return; }
     const P = ctx.player.pos, me = this.pos;
-    const pdx = P.x - me.x, pdz = P.z - me.z, pd = Math.hypot(pdx, pdz);
+    if (this.mode === 'ride') { this.sit += (1 - this.sit) * Math.min(1, dt * 6); this.fear = 0.3; this._animate(dt, 0, ctx); return; }   // strapped in: the mission places it
+    const L = ctx.level, fl = L.multi ? L.floorAt(me.x, me.y, me.z) : 0, same = !L.multi || L.floorAt(P.x, P.y, P.z) === fl;
+    const pdx = P.x - me.x, pdz = P.z - me.z;
+    // on another storey the player is as far away as the stairs make them
+    const pd = same ? Math.hypot(pdx, pdz) : Math.max(8, Math.min(60, ctx.flow.distAt(me.x, me.z, fl)));
     this.distToPlayer = pd;
     this.hurtT = Math.max(0, this.hurtT - dt);
 
     // nearest threat
     let thr = null, td = 1e9;
     for (const z of ctx.zombies) {
-      if (z.dead || z.decor || !z.active) continue;
+      if (z.dead || z.decor || !z.active || z.state === 'lie' || Math.abs(z.pos.y - me.y) > 1.9) continue;
       const d = Math.hypot(z.pos.x - me.x, z.pos.z - me.z);
       if (d < td) { td = d; thr = z; }
     }
@@ -116,8 +128,8 @@ export class Survivor extends Zombie {
     if (this.mode === 'follow') {
       // stay a few metres off the player's shoulder; jog to catch up
       if (pd > 3.2) {
-        const L = ctx.level, f = L.multi ? L.floorAt(me.x, me.y, me.z) : 0;
-        if ((!L.multi || L.floorAt(P.x, P.y, P.z) === f) && L.walkLine(me.x, me.z, P.x, P.z, f)) { tx = P.x; tz = P.z; }
+        const f = fl;
+        if (same && L.walkLine(me.x, me.z, P.x, P.z, f)) { tx = P.x; tz = P.z; }
         else { ctx.flow.waypoint(me.x, me.z, _wp, f); tx = _wp.x; tz = _wp.z; }
         speed = pd > 7 ? this.opts.jog : this.opts.walk * clamp((pd - 2.6) / 1.6, 0.35, 1.25);
       }
@@ -144,8 +156,8 @@ export class Survivor extends Zombie {
       const ex = me.x - ox, ez = me.z - oz, d2 = ex * ex + ez * ez;
       if (d2 < rr * rr && d2 > 1e-6) { const d = Math.sqrt(d2); sx += (ex / d) * (rr - d) / rr * w; sz += (ez / d) * (rr - d) / rr * w; }
     };
-    push(P.x, P.z, 0.85, 3);
-    for (const z of ctx.zombies) if (!z.dead && z.active && !z.decor) push(z.pos.x, z.pos.z, this.radius + z.radius + 0.1, 3);
+    if (Math.abs(P.y - me.y) < 1.7) push(P.x, P.z, 0.85, 3);
+    for (const z of ctx.zombies) if (!z.dead && z.active && !z.decor && Math.abs(z.pos.y - me.y) < 1.7) push(z.pos.x, z.pos.z, this.radius + z.radius + 0.1, 3);
 
     let ddx = tx - me.x, ddz = tz - me.z;
     const dl = Math.hypot(ddx, ddz);
@@ -163,7 +175,7 @@ export class Survivor extends Zombie {
     let face = this.yaw;
     if (thr && td < 6 && vlen < 1.8) face = Math.atan2(thr.pos.x - me.x, thr.pos.z - me.z);
     else if (vlen > 0.25) face = Math.atan2(this.vel.x, this.vel.z);
-    else if (pd < 6) face = Math.atan2(pdx, pdz);
+    else if (pd < 6 && same) face = Math.atan2(pdx, pdz);
     this.yaw += angDiff(this.yaw, face) * Math.min(1, (vlen > 2 ? 7 : 3.2) * dt);
     // glance: head turns toward threats or the player, idle looks around
     this.lookT -= dt;
@@ -232,6 +244,9 @@ export class Survivor extends Zombie {
         A('farm' + L, -0.22 - run * 1.05 - 0.18 * Math.max(0, -sw), 0, 0);
         A('hand' + L, 0.08, 0, 0);
       }
+    }
+    if (this.sit > 0) {   // on a bench: thighs level, feet down, hands on the edge
+      const k = this.sit; A('spine', 0.1 * k, 0, 0); for (const L of ['L', 'R']) { A('thigh' + L, -1.5 * k, 0, 0); A('shin' + L, 1.45 * k, 0, 0); A('uarm' + L, -0.35 * k, 0, 0); A('farm' + L, -0.7 * k, 0, 0); }
     }
     // wounded: the right hand stays pressed to the thigh wound instead of swinging
     const Wa = this.opts.wounded * (fear > 0.55 ? 0 : 1);

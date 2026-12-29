@@ -16,12 +16,21 @@ export let W = 0, D = 0, ZONES = [];
 // a higher floor's base punches VOID cells there (stair shafts, atria). A zone may raise its floor
 // (`lift`) or slope it (`ramp: {axis:'x'|'z', a, b, y0, y1}`: floor height y0 at coordinate a,
 // y1 at b, linear between). Single-floor maps keep their original code paths everywhere.
+// A stacked map may open its roof: a `sky` zone on the top storey has no ceiling, and every column
+// that is not under such a zone gets an outer top (`capY`): the slab over its highest room, a
+// parapet beside a sky zone, or the street (`groundY`) outside the building. Above it is open air
+// for rays, sight and light; bodies are never let onto it.
 const RAMP_TOL = 0.45;
+const SLAB = 0.3, PARAPET = 1.1;
 
+const FIT = 8;   // body-clearance samples per metre (stacked maps)
 export class Level {
+  /** several maps can be in memory: make this one's size and rooms the current ones */
+  use() { W = this.map.W; D = this.map.D; ZONES = this.map.zones; }
+
   constructor(map) {
     this.map = map;
-    W = this.W = map.W; D = this.D = map.D; ZONES = map.zones;
+    this.W = map.W; this.D = map.D; this.use();
     this.base = Float32Array.from(map.floorY || [0]);
     this.F = this.base.length; this.multi = this.F > 1; this.WD = W * D;
     const N = this.F * W * D;
@@ -38,7 +47,11 @@ export class Level {
     this.boxes = [];                        // prop colliders {min:Vector3, max:Vector3, mat, kind}
     this.boxGrid = new Map();
     this.hasGround = this.multi;   // zombies follow floor heights (stairs, upper storeys)
+    this.openSky = this.multi && ZONES.some((zn) => zn.sky);
+    this.groundY = map.groundY ?? 0;
+    this.capY = null;                      // openSky maps: outer top of each column (Infinity under a sky zone)
     this._layout();
+    if (this.openSky) this._caps();
   }
 
   idx(x, z, f = 0) { return f * this.WD + z * W + x; }
@@ -76,13 +89,20 @@ export class Level {
   /** open world interval [lo, hi] of a cell column on floor f, or null (solid / void) */
   span(x, z, f, px = x + 0.5, pz = z + 0.5) {
     const c = this.cell(x, z, f), b = this.base[f];
-    if (c === AIR) { const zn = ZONES[this.zone[this.idx(x, z, f)]]; return [b + Level.lift(zn, px, pz), b + zn.h]; }
+    if (c === AIR) { const zn = ZONES[this.zone[this.idx(x, z, f)]]; return [b + Level.lift(zn, px, pz), zn.sky ? SKY_TOP : b + zn.h]; }
     if (c === DOOR || c === WINDOW) {
       const zn = ZONES[this.zone[this.idx(x, z, f)]], l = zn && !zn.ramp ? zn.lift || 0 : 0;
       return c === DOOR ? [b + l, b + l + DOOR_H] : [b + l + SILL, b + l + HEAD];
     }
-    if (c === SOLID && f === this.F - 1 && this.inside(x, z)) { const sh = this.solidH[z * W + x]; if (sh > 0) return [b + sh, SKY_TOP]; }
     return null;
+  }
+  /** openSky maps: height above which a column is open air (the street outside the grid) */
+  capAt(x, z) { return !this.capY ? Infinity : this.inside(x, z) ? this.capY[z * W + x] : this.groundY; }
+  /** what a loose object at a point comes to rest on: its storey's floor, a parapet, a lower roof, the street */
+  restY(px, py, pz) {
+    const x = Math.floor(px), z = Math.floor(pz);
+    if (this.openSky) { const s = this.spanAt(x, z, py, px, pz); if (s) return s[0]; const c = this.capAt(x, z); if (c < Infinity && py > c - 0.6) return c; }
+    return this.floorH(px, pz, this.floorAt(px, py, pz));
   }
   /** the storey an agent at (px, py, pz) stands in: the highest floor whose open span it is in (or just above the floor of) */
   floorAt(px, py, pz) {
@@ -95,12 +115,14 @@ export class Level {
     for (let f = this.F - 1; f > 0; f--) if (py >= this.base[f] - RAMP_TOL) return f;
     return 0;
   }
-  /** the open span containing world height y at a point, or null; out = [lo, hi, f] */
+  /** the open span containing world height y at a point, or null; out = [lo, hi, f, 1 if the open air over a cap] */
   spanAt(x, z, y, px, pz, out = _sp) {
     for (let f = this.F - 1; f >= 0; f--) {
       const s = this.span(x, z, f, px, pz);
-      if (s && y >= s[0] - 1e-4 && y <= s[1] + 1e-4) { out[0] = s[0]; out[1] = s[1]; out[2] = f; return out; }
+      if (s && y >= s[0] - 1e-4 && y <= s[1] + 1e-4) { out[0] = s[0]; out[1] = s[1]; out[2] = f; out[3] = 0; return out; }
     }
+    const cap = this.capAt(x, z);
+    if (y >= cap - 1e-4 && y <= SKY_TOP + 1e-4) { out[0] = cap; out[1] = SKY_TOP; out[2] = this.F - 1; out[3] = 1; return out; }
     return null;
   }
 
@@ -144,6 +166,27 @@ export class Level {
       });
     }
     this._outdoor();
+  }
+
+  /** outer tops of the columns of an openSky map (see the header). map.caps: [x0, z0, x1, z1, h] raises some */
+  _caps() {
+    const cap = this.capY = new Float32Array(this.WD).fill(this.groundY), top = this.base[this.F - 1];
+    const room = new Float32Array(this.WD).fill(-Infinity), sky = new Uint8Array(this.WD);
+    for (let f = 0; f < this.F; f++) for (let i = 0; i < this.WD; i++) {
+      const k = f * this.WD + i; if (this.cells[k] !== AIR) continue;
+      const zn = ZONES[this.zone[k]];
+      if (zn.sky) sky[i] = 1; else room[i] = Math.max(room[i], this.base[f] + zn.h);
+    }
+    for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+      const i = z * W + x;
+      if (sky[i]) { cap[i] = Infinity; continue; }
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        if (!this.inside(x + dx, z + dz)) continue;
+        const j = i + dz * W + dx;
+        cap[i] = Math.max(cap[i], room[j] + SLAB, sky[j] ? top + (this.map.parapet ?? PARAPET) : -Infinity);
+      }
+    }
+    for (const [x0, z0, x1, z1, h] of this.map.caps || []) for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) { const i = z * W + x; if (!sky[i]) cap[i] = Math.max(cap[i], h); }
   }
 
   /** building blocks, border walls and ground surfacing (outdoor maps; no-op indoors) */
@@ -193,10 +236,12 @@ export class Level {
   }
 
   // ------------------------------------------------------------------ geometry
-  buildGeometry(mats, parent) {
-    // merge chunk: town maps use bigger chunks (many small materials, wide open views)
-    const gb = new GeoBuilder(this.map.chunk ?? 12);
-    this.gb = gb;
+  buildGeometry(mats, parent, vis = null) {
+    // merge chunk: town maps use bigger chunks (many small materials, wide open views); indoor maps
+    // are already cut into rooms, and one piece per room and material is the cheapest to draw
+    const gb = new GeoBuilder(vis ? 64 : this.map.chunk ?? 12);
+    this.gb = gb; gb.vis = vis;
+    if (this.multi) gb.storeyOf = (y) => { let f = 0; for (let g = 1; g < this.F; g++) if (y >= this.base[g] - 0.4) f = g; return f; };
     const V = (x, y, z) => new THREE.Vector3(x, y, z);
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     const wallMat = (zi) => mats.walls[ZONES[zi]?.wall || 'corridor'];
@@ -289,6 +334,7 @@ export class Level {
         const zn = ZONES[this.zoneOf(x, z, f)];
         out.push([this.cell(x, z, f) === AIR && zn?.ramp ? this.base[f] : s[0], s[1]]);   // a stair column is closed by its own steps
       }
+      if (this.openSky) { const c = this.capAt(x, z); if (c < Infinity) out.push([c, SKY_TOP]); }
       return out;
     };
     const minus = (lo, hi, cov) => {
@@ -318,8 +364,23 @@ export class Level {
         const fm = c === WINDOW ? mats.painted.gray : floorOf(i, zn);
         hface(x, z, s[0], true, fm, c === WINDOW ? 1 : tileOf(fm, zn.floor === 'floorTile' ? 1.2 : zn.floor === 'floorDiamond' ? 1.0 : 4));
       }
+      if (c === AIR && zn.sky) continue;
       const cm = c === DOOR ? mats.darkSteel : c === WINDOW ? mats.painted.gray : mats[zn.ceil] || mats.ceiling;
       hface(x, z, hi, false, cm, c === AIR ? tileOf(cm, 4) : 1);
+    }
+    // openSky: the outside of the building. Tops of the columns not under a sky zone, and the
+    // facade each one shows a lower neighbour
+    if (this.openSky) {
+      const O = this.map.outside || {}, fac = mats.walls[O.wall] || mats.walls.corridor;
+      const roof = mats[O.roof] || mats.ceiling, coping = mats[O.coping] || roof, top = this.base[this.F - 1];
+      gb.forceStorey = this.F - 1;   // the outside is only ever seen from the roof
+      for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+        const c = this.capAt(x, z); if (c === Infinity) continue;
+        const m = c > top && c < top + 1.5 ? coping : roof;
+        if (c > this.groundY + 0.01) hface(x, z, c, true, m, tileOf(m, 4));   // the street itself belongs to the city backdrop
+        for (const [dx, dz] of dirs) for (const [y0, y1] of minus(c, SKY_TOP, cover(x + dx, z + dz))) face(x + dx, z + dz, -dx, -dz, y0, y1, fac, tileOf(fac, 2.4));
+      }
+      gb.forceStorey = undefined;
     }
     for (const zn of ZONES) if (zn.ramp) this._stairs(gb, zn, mats, floorOf, tileOf);
   }
@@ -430,7 +491,112 @@ export class Level {
         }
       }
     }
+    if (this.multi) this._finalizeFit();
   }
+
+  /**
+   * Stacked maps are furnished densely: props that each cover little of a cell can still close the gap
+   * between them. A fine grid (FIT samples a metre) marks where a standing body fits; links between
+   * cells no body can pass are shut, cells without room are blocked, and every cell gets a standing point
+   * clear of its props.
+   */
+  _finalizeFit() {
+    const S = FIT, FW = W * S, FD = D * S, R = 0.34, CORE = 0.2, n = FW * FD;   // fit: 1 a body fits, 2 it leans on something, 0 it is inside
+    const fit = this.fit = new Uint8Array(this.F * n).fill(1);
+    this.tight = new Uint8Array(this.F * this.WD); this.spot = new Float32Array(this.F * this.WD * 2).fill(0.5);
+    const ramp = (x, z, f) => { const zi = this.zoneOf(x, z, f); return zi >= 0 && !!ZONES[zi].ramp; };
+    const stamp = (f, x0, z0, x1, z1, test) => {
+      const i0 = Math.max(0, Math.floor((x0 - R) * S)), i1 = Math.min(FW - 1, Math.ceil((x1 + R) * S)), j0 = Math.max(0, Math.floor((z0 - R) * S)), j1 = Math.min(FD - 1, Math.ceil((z1 + R) * S));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const px = (i + 0.5) / S, pz = (j + 0.5) / S, dx = px - Math.max(x0, Math.min(px, x1)), dz = pz - Math.max(z0, Math.min(pz, z1));
+        const d2 = dx * dx + dz * dz, q = f * n + j * FW + i;
+        if (d2 < R * R && fit[q] && (!test || test(Math.floor(px), Math.floor(pz)))) fit[q] = d2 < CORE * CORE ? 0 : 2;
+      }
+    };
+    for (let f = 0; f < this.F; f++) {
+      for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) { const c = this.cell(x, z, f); if (c === SOLID || c === WINDOW) stamp(f, x, z, x + 1, z + 1); }
+      for (const b of this.boxes) {
+        if (!b.solid || b.ground || b.max.y < this.base[f] || b.min.y > this.base[f] + 6) continue;
+        stamp(f, b.min.x, b.min.z, b.max.x, b.max.z, (x, z) => { if (ramp(x, z, f)) return false; const g = this.floorH(x + 0.5, z + 0.5, f); return b.max.y - g > 0.25 && b.min.y - g < 1.6; });
+      }
+    }
+    const seen = new Int32Array(n).fill(-1), stack = []; let id = 0;
+    for (let f = 0; f < this.F; f++) {
+      const o = f * n; seen.fill(-1);
+      for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+        if (!this.walkable(x, z, f) || ramp(x, z, f)) continue;
+        const c = f * this.WD + z * W + x; let best = 1e9, room = 0;
+        for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+          if (fit[o + (z * S + j) * FW + x * S + i] !== 1) continue; room++;
+          const u = (i + 0.5) / S, v = (j + 0.5) / S, d = (u - 0.5) ** 2 + (v - 0.5) ** 2;
+          if (d < best) { best = d; this.spot[c * 2] = u; this.spot[c * 2 + 1] = v; }
+        }
+        if (room === S * S || best < 0.02) this.spot[c * 2] = this.spot[c * 2 + 1] = 0.5;
+        if (!room) this.blocked[c] = 1;
+      }
+      // a link is open when a body can get from standing room in one cell to standing room in the next
+      for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) for (let k = 0; k < 2; k++) {
+        const nx = x + (k ? 0 : 1), nz = z + (k ? 1 : 0);
+        if (!this.walkable(x, z, f) || !this.walkable(nx, nz, f) || ramp(x, z, f) || ramp(nx, nz, f)) continue;
+        const i0 = Math.max(0, x * S - S / 2), i1 = Math.min(FW, (nx + 1) * S + S / 2), j0 = Math.max(0, z * S - S / 2), j1 = Math.min(FD, (nz + 1) * S + S / 2);
+        let open = false; id++; stack.length = 0;
+        for (let j = z * S; j < z * S + S; j++) for (let i = x * S; i < x * S + S; i++) if (fit[o + j * FW + i] === 1) { seen[j * FW + i] = id; stack.push(j * FW + i); }
+        while (stack.length && !open) {
+          const q = stack.pop(), i = q % FW, j = (q / FW) | 0;
+          if (i >= nx * S && i < nx * S + S && j >= nz * S && j < nz * S + S) { open = true; break; }
+          for (let e = 0; e < 4; e++) {
+            const u = i + (e === 0) - (e === 1), v = j + (e === 2) - (e === 3), w = v * FW + u;
+            if (u < i0 || v < j0 || u >= i1 || v >= j1 || seen[w] === id || fit[o + w] !== 1) continue;
+            seen[w] = id; stack.push(w);
+          }
+        }
+        if (!open || !this.straight(x, z, nx, nz, f)) this.tight[f * this.WD + z * W + x] |= 1 << k;
+      }
+      // pockets of a few cells that nothing can walk into (behind a bed, say) are not floor: whoever ends
+      // up there is approached from the nearest cell outside
+      const done = new Uint8Array(this.WD);
+      for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+        if (done[z * W + x] || !this.walkable(x, z, f)) continue;
+        const comp = [[x, z]]; done[z * W + x] = 1; let stairs = false;
+        for (let q = 0; q < comp.length; q++) {
+          const [cx, cz] = comp[q];
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = cx + dx, nz = cz + dz;
+            if (!this.inside(nx, nz)) continue;
+            if (ramp(nx, nz, f) || ramp(cx, cz, f)) stairs = true;
+            if (done[nz * W + nx] || !this.walkable(nx, nz, f) || !this.passable(cx, cz, dx, dz, f)) continue;
+            done[nz * W + nx] = 1; comp.push([nx, nz]);
+          }
+        }
+        if (comp.length < 6 && !stairs) for (const [cx, cz] of comp) this.blocked[f * this.WD + cz * W + cx] = 1;
+      }
+    }
+  }
+
+  /** bodies walk from standing point to standing point in a straight line: nothing solid may be in it */
+  straight(x, z, nx, nz, f = 0) {
+    if (!this.fit) return true;
+    const a = this.spotIn(x, z, f, _sa), b = this.spotIn(nx, nz, f, _sb), n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) * FIT * 1.5);
+    for (let i = 0; i <= n; i++) if (!this.fits(a.x + (b.x - a.x) * i / n, a.z + (b.z - a.z) * i / n, f)) return false;
+    return true;
+  }
+
+  /** can a body step from a cell to its straight neighbour (dx, dz) on the same storey? */
+  passable(x, z, dx, dz, f = 0) {
+    if (!this.tight) return true;
+    if (dx < 0 || dz < 0) { x += dx; z += dz; }
+    return !(this.tight[f * this.WD + z * W + x] & (dx ? 1 : 2));
+  }
+
+  /** standing room at a point: 1 a body fits, 2 it would lean on something, 0 it would be inside (always 1 on single-storey maps) */
+  fits(px, pz, f = 0) {
+    if (!this.fit) return 1;
+    const i = Math.floor(px * FIT), j = Math.floor(pz * FIT);
+    return i >= 0 && j >= 0 && i < W * FIT && j < D * FIT ? this.fit[f * this.WD * FIT * FIT + j * W * FIT + i] : 0;
+  }
+
+  /** where to stand in a cell: its centre, or the nearest point clear of props */
+  spotIn(x, z, f, out) { const c = (f * this.WD + z * W + x) * 2; out.x = x + (this.spot ? this.spot[c] : 0.5); out.z = z + (this.spot ? this.spot[c + 1] : 0.5); return out; }
 
   walkable(x, z, f = 0) {
     const c = this.cell(x, z, f), i = f * this.WD + z * W + x;
@@ -558,17 +724,18 @@ export class Level {
         best = { t, normal: n, kind: 'concrete', world: true };
         break;
       }
-      const f = s[2], hi = s[1];
+      const f = s[2], hi = s[1], open = s[3], lo = s[0];
       const tNext = Math.min(tmx, tmz), tEnd = Math.min(tNext, maxT);
       // floor (flat or a ramp: height is linear inside a cell, so is the ray's clearance)
       const ex = Math.min(x + 1 - 1e-4, Math.max(x + 1e-4, o.x + d.x * tEnd)), ez = Math.min(z + 1 - 1e-4, Math.max(z + 1e-4, o.z + d.z * tEnd));
-      const c0 = y - s[0], c1 = o.y + d.y * tEnd - this._spanLo(x, z, f, ex, ez);
+      const c0 = y - lo, c1 = o.y + d.y * tEnd - (open ? lo : this._spanLo(x, z, f, ex, ez));
       if (c1 < 0 && c0 >= -1e-4) {
         const tl = t + (tEnd - t) * (c0 / Math.max(1e-6, c0 - c1));
-        best = { t: tl, normal: this._floorNormal(x, z, f), kind: 'floor', world: true }; break;
+        best = { t: tl, normal: open ? new THREE.Vector3(0, 1, 0) : this._floorNormal(x, z, f), kind: 'floor', world: true }; break;
       }
       if (d.y > 0) {
         const th = (hi - o.y) / d.y;
+        if (hi === SKY_TOP && th <= tEnd) break;   // off into the sky: nothing to hit
         if (th >= t && th <= tEnd) { best = { t: th, normal: new THREE.Vector3(0, -1, 0), kind: 'concrete', world: true }; break; }
       }
       if (tNext >= maxT) break;
@@ -631,9 +798,59 @@ export class Level {
       const t = i / n, px = ax + dx * t, py = ay + dy * t, pz = az + dz * t;
       const x = Math.floor(px), z = Math.floor(pz);
       const s = this.spanAt(x, z, py, px, pz);
-      if (!s || this.sealed[this.idx(x, z, s[2])]) return false;
+      if (!s || (!s[3] && this.sealed[this.idx(x, z, s[2])])) return false;
     }
     return true;
+  }
+
+  /**
+   * Which storeys can be seen from each zone (stacked maps): zone index -> bit mask of floors, bit 30
+   * = open sky. Sight only changes storey through a zone that spans two of them (stair flights, an
+   * atrium), so each zone is tested against those with sampled sight lines; zones that touch one
+   * always count, and a zone that sees any part of one counts as seeing all of its storeys: the
+   * sliver of upper wall visible through a far door is too thin for sampling to find. Sky the same
+   * way: whoever sees a stair flight that sees the sky, sees the sky.
+   */
+  storeySight(rays = 260) {
+    const seen = new Int32Array(ZONES.length), F = this.F, B = this.base;
+    let s = 9781; const R = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+    const top = (zn) => (zn.sky ? SKY_TOP : B[zn.f || 0] + zn.h);
+    const near = (a, b) => a.x0 <= b.x1 + 1 && b.x0 <= a.x1 + 1 && a.z0 <= b.z1 + 1 && b.z0 <= a.z1 + 1;
+    const pt = (zn, lo, hi) => { const x = zn.x0 + R() * (zn.x1 - zn.x0), z = zn.z0 + R() * (zn.z1 - zn.z0), y0 = Math.max(lo, B[zn.f || 0] + Level.lift(zn, x, z) + 0.1); return [x, y0 + R() * Math.max(0, hi - y0), z]; };
+    const spans = ZONES.filter((zn) => !zn.sky && (zn.f || 0) < F - 1 && top(zn) > B[(zn.f || 0) + 1] + 0.05), skies = ZONES.filter((zn) => zn.sky);
+    const look = (zn, tgt, lo, hi) => {
+      const y = B[zn.f || 0];
+      for (let i = 0; i < rays; i++) {
+        const a = pt(zn, y, y + 0.1), b = pt(tgt, lo, hi); a[1] = y + Level.lift(zn, a[0], a[2]) + 0.2 + R() * 2;
+        if (this.los3(a[0], a[1], a[2], b[0], b[1], b[2])) return true;
+      }
+      return false;
+    };
+    const via = ZONES.map(() => []);
+    ZONES.forEach((zn, i) => {
+      const f = zn.f || 0; let m = 1 << f;
+      for (let g = f + 1; g < F && B[g] < top(zn); g++) m |= 1 << g;
+      if (zn.sky) m |= 1 << 30;
+      for (const P of spans) {
+        const pf = P.f || 0; let pt1 = pf; while (pt1 + 1 < F && B[pt1 + 1] < top(P) - 0.05) pt1++;
+        if (P !== zn && f >= pf && f <= pt1 && near(zn, P)) { for (let g = pf; g <= pt1; g++) m |= 1 << g; via[i].push(P); continue; }
+        let all = 0; for (let g = pf; g <= pt1; g++) all |= 1 << g;
+        if (P !== zn && look(zn, P, B[pf], top(P))) { m |= all; via[i].push(P); }
+      }
+      if (!zn.sky) for (const S of skies) if (!(m >> 30 & 1) && ((S.f === f && near(zn, S) && !zn.ramp) || look(zn, S, B[S.f], B[S.f] + 4))) m |= 1 << 30 | 1 << S.f;
+      seen[i] = m;
+    });
+    const sky = seen.map((m) => (m >> 30 & 1 ? m & (1 << 30 | 1 << F - 1) : 0));
+    ZONES.forEach((zn, i) => { for (const P of via[i]) seen[i] |= sky[ZONES.indexOf(P)]; });
+    return seen;
+  }
+  /** the storey mask at a camera position (doorways join the rooms on both sides) */
+  sightAt(seen, px, py, pz) {
+    const f = this.floorAt(px, py, pz), x = Math.floor(px), z = Math.floor(pz), c = this.cell(x, z, f);
+    let m = 0;
+    if (c === AIR) m = seen[this.zoneOf(x, z, f)];
+    else if (c === DOOR || c === WINDOW) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (this.cell(x + dx, z + dz, f) === AIR) m |= seen[this.zoneOf(x + dx, z + dz, f)];
+    return m || -1;   // anywhere odd (a debug camera inside a slab): show everything
   }
 
   /** walk-line test (no windows, no blocked cells) on floor f */
@@ -642,8 +859,12 @@ export class Level {
     const n = Math.ceil(dist * 3);
     if (this.multi) {
       let h = this.floorH(ax, az, f);
-      for (let i = 1; i <= n; i++) {
-        const t = i / n, px = ax + dx * t, pz = az + dz * t;
+      const m = n * 2;
+      for (let i = 1; i <= m; i++) {
+        const t = i / m, px = ax + dx * t, pz = az + dz * t;
+        // it may start leaning on a prop (and slide off it) and end against one; in between a body has to fit
+        if ((1 - t) * dist > 0.5) { const q = this.fits(px, pz, f); if (!q || q === 2 && t * dist > 0.5) return false; }
+        if (i & 1) continue;
         if (!this.walkable(Math.floor(px), Math.floor(pz), f)) return false;
         const g = this.floorH(px, pz, f); if (Math.abs(g - h) > 0.4) return false; h = g;
       }
@@ -658,7 +879,7 @@ export class Level {
 }
 
 const _inv = new THREE.Vector3();
-const _sp = [0, 0, 0];
+const _sp = [0, 0, 0, 0], _sa = { x: 0, z: 0 }, _sb = { x: 0, z: 0 };
 export function rayBox(o, d, mn, mx) {
   _inv.set(1 / d.x, 1 / d.y, 1 / d.z);
   let t1 = (mn.x - o.x) * _inv.x, t2 = (mx.x - o.x) * _inv.x;

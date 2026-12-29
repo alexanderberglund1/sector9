@@ -9,7 +9,7 @@ const ctx = await chromium.launchPersistentContext('test-profile', { headless: t
 const page = ctx.pages()[0] || await ctx.newPage();
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|warning|GPU stall/.test(m.text())) console.log('[console]', m.text().slice(0, 600)); });
-await page.goto('http://127.0.0.1:5173/');
+await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/`);
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 500 });
 await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.input.locked = true; g.player.god = true; g.waves.prepT = 1e9; g._bodyBlock = () => {}; g.weapons.inspect = { x: 0, y: -5, z: 0 }; });
 if (process.env.BAY) await page.evaluate(() => { window.__bay = 1; });

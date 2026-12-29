@@ -14,6 +14,8 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 export const WEAPONS = {
   pistol: { name: 'SP-9 SERVICE PISTOL', slot: 1, model: 'pistol', snd: 'pistol', dmg: 40, rpm: 450, auto: false, mag: 15, reserve: 90, maxReserve: 165, reload: 1.45, reloadEmpty: 1.8,
     spread: 0.0035, hip: 0.02, move: 0.025, recoil: [0.022, 0.006], vmKick: 0.045, pen: 1, range: [18, 45], head: 2.4, price: 0, ammoPrice: 10, flash: 0.8, desc: 'Reliable 9mm sidearm. Unlimited spare magazines at the terminal for cheap.' },
+  revolver: { name: 'M44 MAGNUM REVOLVER', slot: 6, model: 'revolver', snd: 'revolver', dmg: 135, rpm: 150, auto: false, mag: 6, reserve: 36, maxReserve: 72, reload: 2.7, reloadEmpty: 2.7, wheel: true,
+    spread: 0.0018, hip: 0.032, move: 0.035, recoil: [0.062, 0.016], vmKick: 0.1, pen: 3, range: [28, 75], head: 2.6, price: 900, ammoPrice: 34, flash: 1.35, desc: 'Six rounds of .44. Hits like a rifle, goes through three bodies, and reloads all six at once.' },
   smg: { name: 'MK-5 SUBMACHINE GUN', slot: 2, model: 'smg', snd: 'smg', dmg: 25, rpm: 840, auto: true, mag: 32, reserve: 192, maxReserve: 352, reload: 2.0, reloadEmpty: 2.35,
     spread: 0.006, hip: 0.03, move: 0.03, recoil: [0.0085, 0.006], vmKick: 0.022, pen: 1, range: [12, 32], head: 2.0, price: 450, ammoPrice: 22, flash: 0.7, desc: 'High rate of fire, low recoil. Excellent for crowds at close range.' },
   shotgun: { name: 'PS-12 PUMP SHOTGUN', slot: 3, model: 'shotgun', snd: 'shotgun', dmg: 21, pellets: 9, rpm: 72, auto: false, mag: 8, reserve: 40, maxReserve: 64, shellReload: true,
@@ -23,7 +25,8 @@ export const WEAPONS = {
   sniper: { name: 'BR-7 MARKSMAN RIFLE', slot: 5, model: 'sniper', snd: 'sniper', dmg: 300, rpm: 50, auto: false, mag: 5, reserve: 30, maxReserve: 50, reload: 2.9, reloadEmpty: 3.2,
     spread: 0.0003, hip: 0.06, move: 0.05, recoil: [0.08, 0.012], vmKick: 0.12, pen: 5, range: [80, 200], head: 3.2, price: 1600, ammoPrice: 48, flash: 1.6, bolt: 1.0, scope: 4.5, desc: '4.5x scoped bolt-action .308. One-shot headshots, punches through lines of specimens.' },
 };
-const ORDER = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper'];
+const ORDER = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'revolver'];
+const _Z = new THREE.Vector3(0, 0, 1);
 const ZONE_MUL = { head: 1, torso: 1, arms: 0.65, legs: 0.72 };
 
 function flashTexture() {
@@ -61,6 +64,7 @@ export class WeaponSystem {
       m.rest = {};
       for (const [n, g] of Object.entries(m.groups)) m.rest[n] = g.position.clone();
       if (m.groups.shellIn) m.groups.shellIn.visible = false;
+      if (m.groups.crane) m.rest.cylWorld = m.rest.cyl.clone().add(m.rest.crane);
       this.models[k] = m;
     }
     // muzzle flash sprite stack
@@ -90,6 +94,13 @@ export class WeaponSystem {
     this.grenades = [];
     this.setMods(null);
     this.reset();
+  }
+
+  /** another map: the guns and their lights move over to its scene */
+  enter(o) {
+    for (const g of this.grenades) this.scene.remove(g.mesh);
+    this.grenades = []; Object.assign(this, o);
+    for (const x of [this.root, this.muzzleLight, this.vmMuzzleLight, this.explLight]) this.scene.add(x);
   }
 
   /** apply class modifiers: builds effective weapon stats in this.defs */
@@ -180,7 +191,7 @@ export class WeaponSystem {
     this.fireCd -= dt;
 
     // ---- input
-    if (!P.dead && input.locked) {
+    if (!P.dead && input.locked && !this.stow) {
       for (let i = 0; i < ORDER.length; i++) if (input.hit('Digit' + (i + 1))) this.switchTo(ORDER[i]);
       if (input.mouse.wheel) this.cycle(input.mouse.wheel > 0 ? 1 : -1);
       if (input.hit('KeyR')) this.reload();
@@ -216,8 +227,8 @@ export class WeaponSystem {
     if (P.dead) this.state = 'dead';
 
     // ---- firing
-    const trig = input.locked && input.mouse.left && !P.dead;
-    const trigP = input.locked && input.mouse.leftPressed && !P.dead;
+    const trig = input.locked && input.mouse.left && !P.dead && !this.stow;
+    const trigP = input.locked && input.mouse.leftPressed && !P.dead && !this.stow;
     if (this.state === 'reload' && d.shellReload && trigP && a.mag > 0) { this.state = 'ready'; }  // interrupt shell reload
     this.firing = false;
     if (this.state === 'ready' && (d.auto ? trig : trigP) && this.fireCd <= 0 && !P.sprinting) {
@@ -255,7 +266,7 @@ export class WeaponSystem {
     const F = this.fire;
     const fi = F ? F.i * (0.72 + 0.18 * Math.sin(performance.now() * 0.013) + 0.1 * Math.sin(performance.now() * 0.031 + 1.3)) : 0;
     if (F && fi > this.explI) { this.explLight.position.set(F.pos.x, F.pos.y, F.pos.z); this.explLight.intensity = fi; this.explLight.distance = F.range || 30; }
-    else { if (this.explPos) this.explLight.position.copy(this.explPos); this.explLight.intensity = this.explI; this.explLight.distance = 22; }
+    else { if (this.explPos) this.explLight.position.copy(this.explPos); this.explLight.intensity = this.explI; this.explLight.distance = this.explD || 22; }
   }
 
   _updateReload() {
@@ -274,6 +285,13 @@ export class WeaponSystem {
       return;
     }
     const S = (key, at, name, vol = 0.8) => { if (!this._snd[key] && k > at) { this._snd[key] = 1; this.audio.play(name, null, { vol }); } };
+    if (d.wheel) {
+      S('open', 0.12, 'wheelOpen'); S('rod', 0.27, 'wheelRod', 0.9); S('in', 0.6, 'wheelLoad'); S('shut', 0.82, 'wheelShut', 0.95);
+      if (!this._snd.cases && k > 0.285) { this._snd.cases = 1; for (let i = 0; i < d.mag; i++) this._dropCase(i); }
+      if (!this._snd.ammo && k > 0.64) { this._snd.ammo = 1; const take = Math.min(d.mag - a.mag, a.res); a.mag += take; a.res -= take; }
+      if (k >= 1) this.state = 'ready';
+      return;
+    }
     S('out', 0.2, 'magOut');
     S('in', 0.62, 'magIn');
     if (this.reloadEmpty) {
@@ -332,6 +350,7 @@ export class WeaponSystem {
     this.hooks.onShot && this.hooks.onShot(muzzleW, d);
     // shells
     if (d.pump || d.bolt) { this.needAction = true; }
+    else if (d.wheel) { this.wheelT = 0; this.wheelN = (this.wheelN || 0) + 1; }   // the cases stay in the cylinder
     else this._eject();
     // pistol slide / bolt
     // rays
@@ -367,6 +386,7 @@ export class WeaponSystem {
     const L = this.level, Z = this.zombies;
     const wh = L.raycast(o, dir, 220, { bullet: true });
     const maxT = wh ? wh.t : 220;
+    const wet = L.water?.shot(o, dir, maxT, d.pellets ? 0.5 : Math.min(2.2, 0.6 + d.dmg / 60));   // where the shot enters the water
     const exclude = new Set(), noShield = new Set();
     let dmg = d.dmg, endT = maxT;
     for (let p = 0; p < d.pen; p++) {
@@ -419,15 +439,23 @@ export class WeaponSystem {
         this.fx.bloodHit(ch.point, dir, 0.5);
         this.audio.play('imp_flesh', ch.point, { vol: 0.4 });
       } else {
-        this.fx.bulletImpact(wh, dir);
+        if (!wet) this.fx.bulletImpact(wh, dir);
         this.hooks.onWorldHit && this.hooks.onWorldHit(wh.point, dir);
-        if (Math.random() < (d.pellets ? 0.3 : 1)) this.audio.play('imp_' + (wh.kind === 'floor' ? 'concrete' : wh.kind || 'concrete'), wh.point, { vol: d.pellets ? 0.5 : 0.8, ref: 1.5 });
+        if (!wet && Math.random() < (d.pellets ? 0.3 : 1)) this.audio.play('imp_' + (wh.kind === 'floor' ? 'concrete' : wh.kind || 'concrete'), wh.point, { vol: d.pellets ? 0.5 : 0.8, ref: 1.5 });
       }
     }
     if (tracer && (d.auto ? this.shotsFired % 2 === 0 : true)) {
       const end = o.clone().addScaledVector(dir, Math.min(endT, 120));
       this.fx.tracer(muzzleW, end);
     }
+  }
+
+  /** a spent case falls out of the open cylinder */
+  _dropCase(i) {
+    const q = this.camera.quaternion, right = new THREE.Vector3(1, 0, 0).applyQuaternion(q), fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    const p = this.camera.position.clone().addScaledVector(fwd, 0.4 + rnd(-0.02, 0.02)).addScaledVector(right, -0.02 + rnd(-0.02, 0.02)); p.y -= 0.17 + i * 0.012;
+    const v = right.multiplyScalar(rnd(-0.35, 0.2)).addScaledVector(fwd, rnd(-0.5, 0)).add(new THREE.Vector3(this.player.vel.x, rnd(-0.7, 0), this.player.vel.z));
+    this.fx.casing(p, v, false);
   }
 
   _eject() {
@@ -491,6 +519,7 @@ export class WeaponSystem {
       const steps = 3, sdt = dt / steps;
       for (let s = 0; s < steps; s++) {
         g.vel.y -= 9.8 * sdt;
+        if (L.water && L.water.over(g.pos.x, g.pos.y, g.pos.z) > 0) { if (!g.wet) { g.wet = true; L.water.drop(g.pos.x, g.pos.z, 2.2); } g.vel.multiplyScalar(Math.max(0, 1 - 5 * sdt)); g.spin.multiplyScalar(Math.max(0, 1 - 3 * sdt)); }
         const sp = g.vel.length();
         if (sp > 1e-4) {
           const dir = g.vel.clone().divideScalar(sp);
@@ -507,7 +536,7 @@ export class WeaponSystem {
           }
         }
         g.pos.addScaledVector(g.vel, sdt);
-        const gy = this.level.multi ? this.level.floorH(g.pos.x, g.pos.z, this.level.floorAt(g.pos.x, g.pos.y + 0.1, g.pos.z)) + 0.035 : 0.035;
+        const gy = this.level.multi ? this.level.restY(g.pos.x, g.pos.y + 0.1, g.pos.z) + 0.035 : 0.035;
         if (g.pos.y < gy) { if (this.mods.impact && !g.mini && g.t > 0.05) g.t = g.fuse; g.pos.y = gy; if (g.vel.y < -1.5) this.audio.play('bounce', g.pos, { vol: Math.min(1, -g.vel.y / 8) }); g.vel.y = -g.vel.y * 0.35; g.vel.x *= 0.7; g.vel.z *= 0.7; g.spin.multiplyScalar(0.5); }
       }
       g.mesh.position.copy(g.pos);
@@ -526,7 +555,7 @@ export class WeaponSystem {
   setFire(pos, i = 260, range = 30) { this.fire = pos ? { pos: pos.clone(), i, range } : null; }
 
   explode(pos, mini = false, o = {}) {
-    const p = pos.clone(); p.y = Math.max(p.y, 0.15);
+    const p = pos.clone(), wt = this.level.water; p.y = Math.max(p.y, (this.level.multi ? this.level.restY(p.x, p.y + 0.1, p.z) : 0) + 0.15);
     const M = this.mods, R = o.R ?? 7 * M.nadeRadius * (mini ? 0.55 : 1), DM = o.DM ?? M.nadeDmg * (mini ? 0.4 : 1);
     if (M.cluster && !mini && !o.noCluster) {
       for (let i = 0; i < 3; i++) {
@@ -535,12 +564,14 @@ export class WeaponSystem {
         this.grenades.push({ mesh, pos: p.clone().add(new THREE.Vector3(0, 0.2, 0)), vel: new THREE.Vector3(Math.cos(a) * 4, 4.5, Math.sin(a) * 4), t: 0, fuse: 0.7 + Math.random() * 0.3, mini: true, spin: new THREE.Vector3(9, 7, 5) });
       }
     }
-    this.fx.explosion(p);
-    this.audio.play('explosion', p, { vol: 1.4, ref: 5, occlude: false, verb: 2.5 });
+    const sunk = wt && p.y < wt.y + 0.15 && p.y > wt.y - 1 && wt.at(p.x, p.z);
+    if (sunk) wt.blast(p.x, p.z);
+    else this.fx.explosion(p);
+    this.audio.play('explosion', p, { vol: 1.4, ref: 5, occlude: false, verb: 2.5, rate: sunk ? 0.72 : 1 });
     this.explLight.position.copy(p).add(new THREE.Vector3(0, 0.6, 0));
     this.explPos = this.explLight.position.clone();
-    this.explI = o.big ? 2600 : 900;
-    if (o.big) { this.fx.megaBlast(p, Math.min(1.3, R / 14)); this.audio.play('explosion', p, { vol: 1.6, ref: 9, occlude: false, verb: 3.5, rate: 0.7 }); }
+    this.explI = o.light ?? (o.big ? 2600 : 900); this.explD = o.reach || 22;
+    if (o.big) { this.fx.megaBlast(p, o.scale || Math.min(1.3, R / 14)); this.audio.play('explosion', p, { vol: 1.6, ref: 9, occlude: false, verb: 3.5, rate: 0.7 }); }
     const hits = [];
     for (const z of this.zombies.inRadius(p, R)) {
       const zc = new THREE.Vector3(z.pos.x, z.pos.y + 0.9 * z.scale, z.pos.z);
@@ -619,10 +650,10 @@ export class WeaponSystem {
 
     // state-specific
     const t = this.t;
-    let lhand = null, magOff = null, magVis = true, throwPose = -1;
+    let lhand = null, magOff = null, magVis = true, throwPose = -1, wheel = null;
     if (this.state === 'holster') { const k = ss(0, 0.22 / this.mods.swap, t); py -= k * 0.25; rx -= k * 0.8; }
     else if (this.state === 'draw') { const k = 1 - ss(0, 0.38 / this.mods.swap, t); py -= k * 0.25; rx -= k * 0.8; rz += k * 0.3; }
-    else if (this.state === 'reload' && !d.shellReload) {
+    else if (this.state === 'reload' && !d.shellReload && !d.wheel) {
       const k = clamp(t / this.reloadDur, 0, 1);
       const tilt = ss(0, 0.15, k) * (1 - ss(0.85, 1, k));
       rz += tilt * 0.55; rx += tilt * 0.22; px -= tilt * 0.03; py -= tilt * 0.02; ry += tilt * 0.12;
@@ -651,6 +682,17 @@ export class WeaponSystem {
       if (this.cur === 'sniper' && G.bolt) {
         const o = this.reloadEmpty ? ss(0.04, 0.12, k) * (1 - ss(0.84, 0.92, k)) : 0;
         G.bolt.rotation.z = o * 1.1; G.bolt.position.z = R.bolt.z + o * 0.07;
+      }
+    } else if (this.state === 'reload' && d.wheel) {
+      // swing the cylinder out, muzzle up and slap the rod, muzzle down and push in six from the loader, snap it shut
+      const k = clamp(t / this.reloadDur, 0, 1), held = ss(0, 0.12, k) * (1 - ss(0.86, 1, k));
+      const up = ss(0.12, 0.24, k) * (1 - ss(0.32, 0.44, k)), load = ss(0.34, 0.48, k) * (1 - ss(0.72, 0.84, k)), slap = bump(0.24, 0.3, k), shut = bump(0.79, 0.88, k), seat = bump(0.56, 0.64, k);
+      px -= held * 0.075 + load * 0.02; py += held * 0.012 + up * 0.03 - load * 0.015 - slap * 0.012 - seat * 0.008; pz -= load * 0.05 + seat * 0.012;
+      rx += up * 0.75 + load * 0.2 + slap * 0.06 - seat * 0.04; ry += held * 0.1 - load * 0.38; rz += held * 0.12 + load * -0.5 + shut * 0.28;
+      wheel = { open: ss(0.09, 0.17, k) * (1 - ss(0.78, 0.83, k)), rod: ss(0.24, 0.285, k) * (1 - ss(0.3, 0.36, k)), k };
+      if (G.lhand) {   // leaves the grip, palms the rod, drops away for the loader; back at the end
+        const away = ss(0.02, 0.1, k) * (1 - ss(0.86, 0.98, k));
+        lhand = R.lhand.clone().add(new THREE.Vector3(-0.05, -0.02, -0.02).multiplyScalar(ss(0.02, 0.09, k) * (1 - ss(0.3, 0.4, k)))).add(new THREE.Vector3(-0.1, -0.3, 0.1).multiplyScalar(ss(0.29, 0.4, k) * away));
       }
     } else if (this.state === 'reload' && d.shellReload) {
       rz += 0.45; rx += 0.12; px -= 0.02; py -= 0.015;
@@ -696,6 +738,7 @@ export class WeaponSystem {
     }
     if (this.cur === 'shotgun' && this.state !== 'action' && G.pump) G.pump.position.z = R.pump.z;
     if (this.cur === 'shotgun' && this.state !== 'reload' && G.shellIn) G.shellIn.visible = false;
+    if (d.wheel && G.crane) this._wheel(G, R, wheel, dt);
     if (G.mag) { G.mag.position.copy(R.mag).add(magOff || new THREE.Vector3()); G.mag.visible = magVis; }
     if (G.lhand) G.lhand.position.copy(lhand || R.lhand);
     if (this.cur === 'sniper' && G.bolt && this.state !== 'reload' && this.state !== 'action') { G.bolt.rotation.z = 0; G.bolt.position.z = R.bolt.z; }
@@ -704,7 +747,7 @@ export class WeaponSystem {
     if (this.inspect) { const I = this.inspect; px = I.x; py = I.y; pz = I.z; rx = I.rx || 0; ry = I.ry || 0; rz = I.rz || 0; }
     this.holder.position.set(px, py, pz);
     this.holder.rotation.set(rx, ry, rz, 'YXZ');
-    this.holder.visible = !this.scoped;
+    this.holder.visible = !this.scoped && !this.stow;
     // grenade hand: raise + pull pin (0-.3), wind back (.3-.48), throw forward (.48-.56), then gone
     const TH = this.throwHand;
     TH.visible = throwPose >= 0 && throwPose < 0.56;
@@ -713,6 +756,31 @@ export class WeaponSystem {
       const raise = ss(0, 0.25, k), wind = ss(0.3, 0.48, k), fling = ss(0.48, 0.56, k);
       TH.position.set(-0.32 + raise * 0.17 + wind * 0.04 + fling * 0.12, -0.42 + raise * 0.27 + wind * 0.1 - fling * 0.02, -0.36 + wind * 0.04 - fling * 0.4);
       TH.rotation.set(-0.2 + wind * 0.7 - fling * 1.2, 0.3 - fling * 0.3, 0.2 - raise * 0.25 + Math.sin(k * 40) * 0.01 * (1 - wind));
+    }
+  }
+
+  /** revolver: crane, turning cylinder, ejector star, hammer and the speedloader. w = { open, rod, k } while reloading */
+  _wheel(G, R, w, dt) {
+    const a = this.ammo.revolver, k = w ? w.k : 1;
+    this.wheelT = (this.wheelT ?? 9) + dt;
+    G.crane.rotation.z = (w ? w.open : 0) * 1.78;
+    // each shot lets the hammer fall; as it is drawn back the cylinder turns one chamber
+    const turn = ss(0.1, 0.24, this.wheelT), cocked = a.mag > 0 ? turn : 0;
+    G.cyl.rotation.z = -((this.wheelN || 0) - 1 + turn) * Math.PI / 3;
+    G.hammer.rotation.x = 0.62 * (w ? 0 : cocked);
+    G.star.position.z = R.star.z + (w ? w.rod : 0) * 0.024;
+    G.cases.position.z = G.star.position.z - R.star.z + R.cases.z;
+    G.cases.visible = k < 0.285 || k > 0.62;
+    G.bullets.visible = (k > 0.62 || !w) && a.mag > 0;
+    // the loader hand comes up from below left, in line with the open chambers, and pulls away empty
+    const LH = G.loadhand, on = !!w && k > 0.33 && k < 0.84;
+    LH.visible = G.loader.visible = on; G.fresh.visible = on && k < 0.62;
+    if (on) {
+      const come = ss(0.35, 0.49, k), push = ss(0.5, 0.6, k), leave = ss(0.65, 0.8, k), back = 0.052 * (1 - push) + leave * 0.09, low = (1 - come) + leave;
+      const o = this._loadAt || (this._loadAt = new THREE.Vector3());
+      o.copy(R.cyl).applyAxisAngle(_Z, G.crane.rotation.z).add(R.crane).sub(R.cylWorld);   // where the open cylinder is, seen from its closed place
+      o.x -= low * 0.09; o.y -= low * 0.2; o.z += back;
+      for (const g of [LH, G.loader, G.fresh]) g.position.copy(o);
     }
   }
 

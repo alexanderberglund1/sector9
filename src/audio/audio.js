@@ -183,6 +183,31 @@ function grunt() {
     formants: [[550, 5, 1], [1100, 6, 0.5], [2400, 8, 0.2]], env: env(0.08, 1, 0.5), drive: 3, vol: 0.6 });
 }
 
+/** a leg pushed through knee-deep water: a rush that opens and closes, then loose drops */
+function slosh(dur, heavy = 1) {
+  const d = mk(dur + 0.25), lo = biquad('lp', 420 / Math.sqrt(heavy), 0.8), mid = biquad('bp', 900 / heavy, 0.9), hi = biquad('bp', 3400, 0.8);
+  const bub = Array.from({ length: 7 + heavy * 4 | 0 }, () => [Math.random() * dur * 0.9, rnd(260, 1100) / Math.sqrt(heavy), rnd(0.012, 0.035)]);
+  let wob = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1, k = Math.min(1, t / dur), env = Math.sin(Math.PI * Math.pow(k, 0.6)) ** 1.5;
+    wob += (Math.random() - 0.5 - wob) * 0.004;
+    let v = lo(n) * env * 2.4 + mid(n) * env * (1 + wob * 12) * 1.1 + hi(n) * env * env * 0.35;
+    for (const [t0, f, dc] of bub) { const u = t - t0; if (u > 0 && u < dc * 6) v += Math.sin(6.283 * (f + f * u * 7) * u) * Math.exp(-u / dc) * 0.16; }
+    d[i] = v;
+  }
+  return fadeEdges(normalize(d, 0.55), 0.004, 0.08);
+}
+
+/** something small and fast entering the water: a slap, then the cavity closing behind it */
+function plunk(size) {
+  const d = mk(0.3), bp = biquad('bp', 2600, 0.7), f0 = rnd(480, 720) / (0.55 + size * 0.45), f1 = rnd(1.5, 2.2);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1, u = t - 0.022;
+    d[i] = bp(n) * Math.exp(-t / (0.012 + 0.03 * size)) * 0.9 * size + (u > 0 ? Math.sin(6.283 * f0 * (1 + f1 * u * 5) * u) * Math.exp(-u / 0.045) * 0.7 : 0);
+  }
+  return fadeEdges(normalize(d, 0.55), 0.0005, 0.04);
+}
+
 function footstep(surface, heavy = 1) {
   const d = mk(0.16);
   const lp = biquad('lp', surface === 'metal' ? 4000 : surface === 'wet' ? 2400 : 1500, 0.9), lp2 = biquad('lp', 180 / heavy, 0.7);
@@ -313,6 +338,19 @@ function hum() {
     return h * (0.9 + 0.1 * Math.sin(t * 13)) + n * 0.015;
   });
 }
+// a two-bladed rotor close by: the slap of each blade over turbine whine and the rush of the wash (loops on whole blade passes)
+function rotorLoop() {
+  const N = 24, F = 10.7, lp = biquad('lp', 420, 0.7), lp2 = biquad('lp', 2600, 0.6), hp = biquad('hp', 900);
+  const d = mk(N / F + 0.3), x = Math.floor(0.3 * SR);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, b = (t * F) % 1, n = Math.random() * 2 - 1, odd = Math.floor(t * F) % 2 ? 0.86 : 1;
+    const slap = Math.exp(-b * 13) * (1 - Math.exp(-b * 240)), sweep = 0.35 + 0.65 * Math.exp(-(((b - 0.12) / 0.2) ** 2));
+    const thump = Math.sin(2 * Math.PI * (58 * b / F + 0.9 * (1 - Math.exp(-b * 9)))) * slap * odd;
+    d[i] = Math.tanh(thump * 2.4 + lp(n) * slap * 5 * odd) * 0.8 + lp2(hp(n)) * 0.16 * sweep + (Math.sin(2 * Math.PI * 1470 * t) + 0.6 * Math.sin(2 * Math.PI * 2205 * t)) * 0.012;
+  }
+  for (let i = 0; i < x; i++) { const a = i / x; d[i] = d[i] * a + d[d.length - x + i] * (1 - a); }
+  return normalize(d.subarray(0, d.length - x), 0.85);
+}
 function machinery() {
   const lp = biquad('lp', 160, 0.7), bp = biquad('bp', 640, 3);
   return loopNoise(6.4, (t, n) => {
@@ -363,6 +401,7 @@ const WEAPON_SHOTS = {
   smg:     { crack: 0.9, crackF: 2800, body: 0.9, bodyF: 3800, bodyT: 0.022, thump: 0.7, thumpF: 170, thumpT: 0.04, tail: 0.7, tailF: 1100, tailAmt: 0.3, drive: 2.0 },
   rifle:   { crack: 1.3, crackF: 2200, body: 1.2, bodyF: 3000, bodyT: 0.04, thump: 1.1, thumpF: 120, thumpT: 0.06, tail: 1.3, tailF: 800, tailAmt: 0.45, drive: 2.8 },
   shotgun: { crack: 1.0, crackF: 1500, body: 1.6, bodyF: 2200, bodyT: 0.07, thump: 1.6, thumpF: 85, thumpT: 0.11, tail: 1.6, tailF: 600, tailAmt: 0.55, drive: 3.2 },
+  revolver: { crack: 1.5, crackF: 2000, body: 1.5, bodyF: 2500, bodyT: 0.05, thump: 1.6, thumpF: 95, thumpT: 0.09, tail: 1.7, tailF: 750, tailAmt: 0.5, drive: 3.3 },
   sniper:  { crack: 1.6, crackF: 1800, body: 1.4, bodyF: 2600, bodyT: 0.06, thump: 1.5, thumpF: 90, thumpT: 0.1, tail: 2.2, tailF: 650, tailAmt: 0.6, drive: 3.6 },
 };
 
@@ -396,6 +435,8 @@ export class Audio {
     });
     B.dry = v(2, () => click({ f: 2600, decay: 0.004, vol: 0.5 }));
     B.magOut = v(2, () => click({ f: 1800, decay: 0.01, low: 1, second: 0.05, dur: 0.12 }));
+    B.wheelOpen = v(2, () => click({ f: 2100, decay: 0.008, low: 0.7, second: 0.07, dur: 0.16, vol: 0.7 })); B.wheelShut = v(2, () => click({ f: 1700, decay: 0.014, low: 1.6, second: 0.025, dur: 0.16, vol: 0.95 }));
+    B.wheelRod = v(2, () => click({ f: 2600, decay: 0.012, low: 1.1, second: 0.045, dur: 0.14, vol: 0.8 })); B.wheelLoad = v(2, () => click({ f: 1300, decay: 0.012, low: 1.3, second: 0.055, dur: 0.18, vol: 0.85 }));
     B.magIn = v(2, () => click({ f: 1400, decay: 0.012, low: 1.2, second: 0.04, dur: 0.14, vol: 0.8 }));
     B.boltBack = v(2, () => click({ f: 2200, decay: 0.008, low: 0.8, second: 0.07, dur: 0.14 }));
     B.boltFwd = v(2, () => click({ f: 2800, decay: 0.006, low: 1, dur: 0.08, vol: 0.8 }));
@@ -423,6 +464,7 @@ export class Audio {
     B.step_concrete = v(4, () => footstep('concrete'));
     B.step_metal = v(4, () => footstep('metal'));
     B.step_wet = v(4, () => footstep('wet'));
+    B.wade = v(5, () => slosh(rnd(0.32, 0.48), 1)); B.zwade = v(4, () => slosh(rnd(0.4, 0.6), 1.5)); B.plunk = v(4, () => plunk(1)); B.splash = v(3, () => slosh(0.75, 2.4)); B.drop = v(5, () => plunk(0.35));
     B.zstep = v(4, () => footstep('concrete', 1.4));
     B.zstepHeavy = v(3, () => footstep('concrete', 2.6));
     B.explosion = v(2, () => explosion());
@@ -435,7 +477,7 @@ export class Audio {
     B.buy = [click({ f: 1800, decay: 0.03, dur: 0.2, vol: 0.4, second: 0.08 })];
     B.powerDown = [powerDown()]; B.powerUp = [powerUp()];
     B.menuDrone = [menuDrone()]; B.uiTick = [uiTick()]; B.uiSelect = [uiSelect()];
-    B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.drips = [drips()];
+    B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.heli = [rotorLoop()]; B.drips = [drips()];
     // low warning drone for wave start (not music: a facility alarm tone)
     B.alarm = [loopNoise(2.4, (t) => (Math.sin(2 * Math.PI * 440 * t) * 0.5 + Math.sin(2 * Math.PI * 554 * t) * 0.3) * (Math.sin(t * Math.PI / 1.2) > 0 ? 1 : 0.0) * Math.min(1, (t % 1.2) * 20) * Math.min(1, (1.2 - t % 1.2) * 10))];
   }
@@ -541,12 +583,24 @@ export class Audio {
   _startAmbience() {
     // global ventilation bed
     this.play('vent', null, { loop: true, vol: 0.16, verb: 0.2, rateVar: 0 });
-    // positional machinery / hum / drips
+    this._mapAmbience();
+  }
+
+  /** another map: its own machinery, hum and drips, and its walls for occlusion */
+  setLevel(level) {
+    this.level = level; if (!this.ready) return;
+    for (const a of this.ambient || []) { const i = this.voices.indexOf(a.v); if (i >= 0) this.voices.splice(i, 1); try { a.v.src.stop(); } catch { /* */ } }
+    this._mapAmbience();
+  }
+
+  /** positional machinery / hum / drips */
+  _mapAmbience() {
     this.ambient = [];
     const L = (name, x, y, z, vol, ref = 3) => {
       const v = this.play(name, { x, y, z }, { loop: true, vol, ref, occlude: false, rateVar: 0.02, rolloff: 1.3 });
       if (v) { v.ambient = true; this.ambient.push({ v, x, y, z, vol, elec: name === 'hum' || name === 'machine' }); }
     };
+    const own = this.level?.map?.ambience; if (own) { for (const a of own) L(...a); return; }
     L('machine', 8, 1.5, 42, 0.5, 4); L('machine', 12, 1.2, 50, 0.35, 3);
     L('hum', 30, 3, 27.5, 0.08, 2); L('hum', 50, 3, 40, 0.08, 2); L('hum', 22, 2.8, 34, 0.07, 2);
     L('drips', 64, 1, 12, 0.5, 3); L('drips', 10, 1, 10, 0.35, 3); L('drips', 63, 1, 44, 0.3, 3);

@@ -77,8 +77,12 @@ export const VARIANTS = {
   brute:    { height: 1.0, girth: 1.45, arm: 1.12, leg: 0.95, gaunt: 0.0, belly: 0.9, mouth: 0.5, legsMissing: false, hair: 0.0, growths: 3, female: 0, seed: 37 },
   crawler:  { height: 1.0, girth: 0.9, arm: 1.04, leg: 1.0, gaunt: 0.8, belly: 0.0, mouth: 1.0, legsMissing: true, hair: 0.4, growths: 0, female: 0, seed: 41 },
   screamer: { height: 1.02, girth: 0.78, arm: 1.08, leg: 1.02, gaunt: 0.9, belly: -0.2, mouth: 1.6, legsMissing: false, hair: 1.0, growths: 0, female: 1, seed: 53 },
+  // St. Aldric's patients: bandaged, tubed, tagged (sculpted in Blender: kinds.py)
+  patient:  { height: 1.0, girth: 0.8, arm: 1.05, leg: 1.0, gaunt: 1.0, belly: -0.3, mouth: 0.9, legsMissing: false, hair: 0.1, growths: 0, female: 0, seed: 71, barefoot: 1 },
   // the living (escort NPCs): a quarantine-line soldier in CBRN kit: helmet, gas mask, plate carrier
   soldier:  { height: 1.01, girth: 1.04, arm: 1.0, leg: 1.0, gaunt: 0.0, belly: 0.0, mouth: 0, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 83, human: 1, gear: 'soldier' },
+  // Tess Hollis, the last nurse of St. Aldric: scrubs, surgical mask, theatre cap (sculpted in Blender: kinds.py)
+  nurse:    { height: 0.95, girth: 0.86, arm: 1.0, leg: 1.0, gaunt: 0.0, belly: 0.0, mouth: 0, legsMissing: false, hair: 0.0, growths: 0, female: 1, seed: 29, human: 1 },
   // Marrow Creek's police, turned in their riot kit: helmet, raised visor, armour, shin guards (shield and baton: riotgear.js)
   riot:     { height: 1.02, girth: 1.1, arm: 1.0, leg: 1.0, gaunt: 0.15, belly: 0.25, mouth: 0.8, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 97, gear: 'riot' },
   boss:     { height: 1.0, girth: 1.7, arm: 1.3, leg: 0.95, gaunt: 0.0, belly: 0.6, mouth: 1.2, legsMissing: false, hair: 0.0, growths: 9, female: 0, seed: 67, barefoot: 1 },

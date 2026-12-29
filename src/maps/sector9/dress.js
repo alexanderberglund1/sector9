@@ -68,7 +68,7 @@ export function dressLevel(kit, lights, scene) {
         const sp = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.12), M.steel);
         sp.position.set(x, y + 0.02, z); sp.castShadow = false; group.add(sp); group.userData.spinner = sp;
       }
-      scene.add(group); kit.gb = saved;
+      scene.add(group); kit.gb = saved; saved.vis?.trackGroup(group);
     }
     return lights.add(type, lightPos, { ...o, dir, mesh: group });
   };

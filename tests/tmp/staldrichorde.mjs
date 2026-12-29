@@ -1,9 +1,10 @@
 // St. Aldric horde: 40 zombies from every storey's spawns converge on a player standing in the 2F ward
 // corridor (no shooting). Reports arrivals over time, fps, and anyone who never makes progress.
 import { chromium } from 'playwright';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+if (process.env.GI) await page.route('**/gi/gi_*.json', (r) => r.fulfill({ path: process.env.GI, contentType: 'application/json' }));   // env GI: reuse one baked file while a layout changes
 await page.goto(`http://127.0.0.1:5173/?map=staldric&quality=${process.env.Q || 'high'}`);
 await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
 await page.evaluate(() => {

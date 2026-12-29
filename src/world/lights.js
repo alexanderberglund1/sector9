@@ -17,6 +17,7 @@ const TYPES = {
   flood:     { color: 0xffe0b4, intensity: 46,  angle: 0.95, penumbra: 0.85, range: 11, vol: 0.3, mat: 'lampWhite' }, // battery twin-head emergency light
   beacon:    { color: 0xff6a00, intensity: 90,  angle: 0.45, penumbra: 0.5, range: 14, vol: 1.6,  mat: 'lampSodium' },
   street:    { color: 0xffa24c, intensity: 680, angle: 1.15, penumbra: 0.7, range: 22, vol: 0.75, mat: 'lensSodium' },  // HPS cobra-head street light
+  padflood:  { color: 0xdde6ff, intensity: 900, angle: 0.72, penumbra: 0.6, range: 28, vol: 0.8, mat: 'lampCold' },   // the helipad's own floodlight: on the mains, unlike a mast
   mast:      { color: 0xdde6ff, intensity: 1500, angle: 0.62, penumbra: 0.55, range: 46, vol: 0.9, mat: 'lampCold' },  // generator light tower (metal halide)
 };
 
@@ -254,7 +255,7 @@ export class Lights {
       if ((f.off && !f.flicker) || f.bakeOnly || f.live === false) continue;
       const dx = f.pos.x - cam.x, dz = f.pos.z - cam.z, dy = f.pos.y - cam.y;
       const d2 = dx * dx + dz * dz + dy * dy * 0.3;
-      const far = f.type === 'street' || f.type === 'mast';
+      const far = f.type === 'street' || f.type === 'mast' || f.type === 'padflood';
       if (d2 > (far ? 70 * 70 : 45 * 45)) continue;
       // visibility from camera (cached per fixture, refreshed occasionally)
       if (!f._losT || this.time - f._losT > 0.25) {

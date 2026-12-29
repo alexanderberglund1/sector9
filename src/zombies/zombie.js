@@ -13,6 +13,8 @@ export const ZTYPES = {
   brute:    { hp: 720, speed: [1.5, 1.8], rage: 4.8, dmg: 32, reach: 1.55, atkTime: 1.45, scale: [1.14, 1.2], score: 90, cash: 70, gait: 'heavy', stride: 1.55, mass: 5, radius: 0.48 },
   crawler:  { hp: 65, speed: [1.7, 2.3], dmg: 9, reach: 1.0, atkTime: 0.85, scale: [0.95, 1.05], score: 15, cash: 16, gait: 'crawl', stride: 0.9, mass: 0.8, radius: 0.34 },
   screamer: { hp: 150, speed: [1.9, 2.3], dmg: 10, reach: 1.1, atkTime: 1.0, scale: [1.0, 1.04], score: 45, cash: 40, gait: 'walk', stride: 1.3, mass: 1, radius: 0.3, scream: true },
+  // the ward's patients: weak, but they lie still on their beds until you are close (opts.ambush), and they lunge
+  patient:  { hp: 90, speed: [1.8, 2.4], lunge: 5.4, dmg: 12, reach: 1.15, atkTime: 0.85, scale: [0.96, 1.04], score: 25, cash: 24, gait: 'walk', stride: 1.25, mass: 0.8, radius: 0.3 },
   // armor: torso damage multiplier (plate carrier); shield: carries a riot shield that blocks from the front
   riot:     { hp: 230, speed: [0.95, 1.25], dmg: 17, reach: 1.25, atkTime: 1.25, scale: [1.0, 1.05], score: 45, cash: 40, gait: 'walk', stride: 1.2, mass: 1.7, radius: 0.36, armor: 0.4, shield: true },
   boss:     { hp: 9000, speed: [2.0, 2.1], rage: 3.4, dmg: 38, reach: 2.4, atkTime: 1.5, scale: [1.5, 1.5], score: 1500, cash: 600, gait: 'heavy', stride: 2.0, mass: 30, radius: 0.85, boss: true },
@@ -43,10 +45,12 @@ export class Zombie {
     // shadows come from a low-poly proxy sharing the skeleton, seen only by shadow cameras
     this.mesh.castShadow = false; this.mesh.receiveShadow = true;
     this.shadow = new THREE.SkinnedMesh(assets.lods[2], SHADOW_MAT);
-    this.shadow.layers.set(SHADOW_PROXY_LAYER); this.shadow.castShadow = true; this.shadow.frustumCulled = false;
+    this.shadow.layers.set(SHADOW_PROXY_LAYER); this.shadow.castShadow = true;
     this.mesh.add(this.shadow);
     this.shadow.bind(this.skeleton, this.mesh.bindMatrix);
-    this.mesh.frustumCulled = false;
+    // cull bounds, for the camera and for every shadow camera: a sphere that rides on the hips bone (a direct
+    // child of the mesh, so its position is in mesh space) and holds any pose or ragdoll
+    this.mesh.boundingSphere = this.shadow.boundingSphere = Object.assign(new THREE.Sphere(new THREE.Vector3(), 1.5), { center: bones[0].position });
     this.mesh.userData.zombie = this;
     this.lod = 0;
     if (this.def.shield) {
@@ -68,7 +72,7 @@ export class Zombie {
     this.vel.set(0, 0, 0);
     this.yaw = opts.yaw ?? Math.random() * TAU;
     this.scale = d.scale[0] + Math.random() * (d.scale[1] - d.scale[0]);
-    this.mesh.scale.setScalar(this.scale);
+    this.mesh.scale.setScalar(this.scale); this.mesh.layers.mask = 1;   // a pooled body may have been out of sight when it was put away
     this.maxHp = d.hp * (opts.hpMul || 1);
     this.hp = this.maxHp;
     this.speedBase = (d.speed[0] + Math.random() * (d.speed[1] - d.speed[0])) * (opts.speedMul || 1);
@@ -76,6 +80,8 @@ export class Zombie {
     this.atkMul = opts.atkMul || 1;
     this.alive = true; this.active = true; this.dead = false;
     this.state = 'rise'; this.stateT = 0;
+    this.lunge = 0; this.lungeCd = 2 + Math.random() * 3; this.lie = 0; this.sit = 0; this.ambush = null;
+    if (opts.ambush) { this.state = 'lie'; this.lie = 1; this.ambush = { r: 3.1, back: 0.1, ...opts.ambush }; }
     this.phase = Math.random();
     this.atk = -1; this.atkCd = 0.5 + Math.random();
     this.springs = { sx: 0, sz: 0, svx: 0, svz: 0, hx: 0, hz: 0, hvx: 0, hvz: 0 };
@@ -130,7 +136,7 @@ export class Zombie {
       if (this.tgtT <= 0) {
         this.tgtT = 0.35 + Math.random() * 0.3;
         const de = Math.hypot(E.pos.x - this.pos.x, E.pos.z - this.pos.z);
-        this.onEscort = de < (this.onEscort ? 6 : 4.5) && de < this.distToPlayer * (this.onEscort ? 1.1 : 0.85) && ctx.level.walkLine(this.pos.x, this.pos.z, E.pos.x, E.pos.z);
+        this.onEscort = de < (this.onEscort ? 6 : 4.5) && de < this.distToPlayer * (this.onEscort ? 1.1 : 0.85) && Math.abs(E.pos.y - this.pos.y) < 1.9 && ctx.level.walkLine(this.pos.x, this.pos.z, E.pos.x, E.pos.z, ctx.level.multi ? ctx.level.floorAt(this.pos.x, this.pos.y, this.pos.z) : 0);
       }
       if (this.onEscort) T = E;
     } else this.onEscort = false;
@@ -155,6 +161,9 @@ export class Zombie {
     this.stagger = Math.max(0, this.stagger - dt);
     this.stumble = Math.max(0, this.stumble - dt);
     this.atkCd -= dt;
+
+    // ---------------- lying in wait on a bed, then up and off it
+    if (this.state === 'lie' || this.state === 'wake') { this._ambush(dt, ctx, dist, sameLevel); return; }
 
     // ---------------- rise from spawn
     if (this.state === 'rise') {
@@ -205,6 +214,13 @@ export class Zombie {
     // ---------------- brute rage
     if (d.rage && !this.enraged && !d.boss && (this.hp < this.maxHp * 0.55)) { this.enraged = true; ctx.onRage && ctx.onRage(this); }
 
+    // ---------------- lunge: a crouch and a snarl, then a dash
+    if (d.lunge) {
+      this.lungeCd -= dt; this.lunge = Math.max(0, this.lunge - dt);
+      if (this.lunge <= 0 && this.lungeCd <= 0 && this.directOK && dist > 2.2 && dist < 6.5 && this.atk < 0 && this.stagger <= 0) { this.lunge = 1.35; this.lungeCd = 5 + Math.random() * 4; this.crouch = 0.32; ctx.onLunge && ctx.onLunge(this); }
+      if (this.crouch > 0) this.crouch -= dt;
+    }
+
     // ---------------- navigation target
     let tx, tz;
     if (this.directOK || (dist < 1.5 && sameLevel)) { tx = P.x; tz = P.z; }
@@ -221,6 +237,9 @@ export class Zombie {
     // ---------------- speed
     let speed = this.speedBase * (1 + this.aggro * 0.18) * (ctx.speedBoost?.(this) || 1);
     if (this.enraged && d.rage) speed = d.rage * (d.boss ? 1 : 1) * (0.95 + 0.1 * Math.sin(this.noiseSeed));
+    const W = ctx.level?.water, wade = W ? W.over(this.pos.x, this.pos.y, this.pos.z) : 0;
+    if (wade > 0) { speed *= 1 - (d.gait === 'crawl' ? 0.12 : 0.24) * Math.min(1, wade / 0.5); W.walker(this, dt, Math.hypot(this.vel.x, this.vel.z)); }
+    if (this.lunge > 0) speed = this.crouch > 0 ? 0.2 : d.lunge * (wade > 0 ? 0.7 : 1);
     if (this.stagger > 0) speed *= 0.15;
     if (this.stumble > 0) speed *= 0.4;
     if (this.type === 'walker') {
@@ -271,7 +290,7 @@ export class Zombie {
       }
     }
     const desX = ddx * speed + sx * Math.max(1.2, speed), desZ = ddz * speed + sz * Math.max(1.2, speed);
-    const acc = d.gait === 'sprint' ? 7 : d.mass > 3 ? 2.5 : 4.5;
+    const acc = d.gait === 'sprint' || this.lunge > 0 ? 7 : d.mass > 3 ? 2.5 : 4.5;
     this.vel.x += (desX - this.vel.x) * Math.min(1, acc * dt);
     this.vel.z += (desZ - this.vel.z) * Math.min(1, acc * dt);
     this._integrate(dt, ctx);
@@ -291,6 +310,35 @@ export class Zombie {
       ctx.unstick && ctx.unstick(this);
     }
     this._animate(dt, vlen, ctx);
+  }
+
+  /** the bed ambush: still as a corpse until the prey is close, a shot rings out or it is hurt; then it sits bolt upright, drops off the bed and lunges */
+  _ambush(dt, ctx, dist, sameLevel) {
+    const A = this.ambush, L = ctx.level, P = ctx.player;
+    if (this.state === 'lie') {
+      const near = sameLevel && dist < A.r && !P.dead && this.hasLOS, loud = ctx.noise > 0 && dist < 10 && sameLevel;
+      if (loud && !(A.fuse > 0)) A.fuse = 0.15 + Math.random() * 0.9;
+      if (A.fuse > 0 && (A.fuse -= dt) <= 0) A.go = true;
+      if (near || this.aggro > 0 || A.go) {
+        this.state = 'wake'; this.stateT = 0; A.x0 = this.pos.x; A.y0 = this.pos.y; A.z0 = this.pos.z; A.yaw0 = this.yaw;
+        // get off on the side nearest the prey: left, right or over the foot end
+        const s = Math.sin(this.yaw), c = Math.cos(this.yaw), f = L.multi ? L.floorAt(this.pos.x, this.pos.y, this.pos.z) : 0; let best = 1e9; A.x1 = this.pos.x; A.z1 = this.pos.z;
+        for (const [side, along] of [[0.95, 0.1], [-0.95, 0.1], [1.0, 0.7], [-1.0, 0.7], [0, 1.6], [1.4, 0], [-1.4, 0]]) {
+          const x = this.pos.x + c * side + s * along, z = this.pos.z - s * side + c * along, q = Math.hypot(P.pos.x - x, P.pos.z - z) + (Math.abs(side) > 1.2 ? 1.5 : 0);
+          if (q < best && L.walkable(Math.floor(x), Math.floor(z), f)) { best = q; A.x1 = x; A.z1 = z; }
+        }
+        A.y1 = A.floorY ?? (L.multi ? L.floorH(A.x1, A.z1, f) : 0);
+        ctx.onWake && ctx.onWake(this);
+      }
+      this._animate(dt, 0, ctx); return;
+    }
+    // 0-0.32 s: upright in one jerk. 0.32-0.75 s: off the bed
+    const t = this.stateT, k = ease(clamp((t - 0.38) / 0.42, 0, 1));
+    this.sit = 1 - (1 - clamp(t / 0.24, 0, 1)) ** 3; this.lie = 1 - k;
+    this.pos.x = A.x0 + (A.x1 - A.x0) * k; this.pos.z = A.z0 + (A.z1 - A.z0) * k; this.pos.y = A.y0 + (A.y1 - A.y0) * k * k + 0.22 * Math.sin(k * Math.PI);
+    if (k > 0) this.yaw = A.yaw0 + angDiff(A.yaw0, Math.atan2(ctx.player.pos.x - this.pos.x, ctx.player.pos.z - this.pos.z)) * k;
+    if (k >= 1) { this.lie = 0; this.state = 'chase'; this.stateT = 0; this.lunge = 1.7; this.crouch = 0; this.atkCd = 0.1; this.lungeCd = 5 + Math.random() * 3; this.vel.set(0, 0, 0); this.ambush = null; L.collide(this.pos, this.radius, 1.6, 0.25); }
+    this._animate(dt, 0, ctx);
   }
 
   _face(target, dt, rate) { this.yaw += angDiff(this.yaw, target) * Math.min(1, rate * dt); }
@@ -325,7 +373,7 @@ export class Zombie {
     // knockback
     this.vel.x += dir.x * amount * 0.02 / this.def.mass; this.vel.z += dir.z * amount * 0.02 / this.def.mass;
     // wound decal in rest space
-    if (hitPoint && opts.bone) this._addWound(hitPoint, opts.bone, zone === 'head' ? 0.025 : 0.035);
+    if (hitPoint && opts.bone) this._addWound(hitPoint, opts.bone, zone === 'head' ? 0.025 : 0.035, dir);
     if (this.hp <= 0) { this._die(zone, dir, opts); return { killed: true, zone }; }
     return { killed: false, zone };
   }
@@ -356,7 +404,7 @@ export class Zombie {
     if (broken) { this.stagger = Math.max(this.stagger, 0.6); this.speedBase *= 1.3; this.aggro = 1; this.shieldBroke = true; }
   }
 
-  _addWound(hitPoint, boneName, r) {
+  _addWound(hitPoint, boneName, r, dir = null) {
     const bone = this.b[boneName];
     if (!bone) return;
     bone.updateWorldMatrix(true, false);
@@ -366,7 +414,21 @@ export class Zombie {
     const rest = bone.userData.rest;
     const u = this.material.userData.local;
     const i = this.hitN % MAX_HITS;
-    u.zHits.value[i].set(rest.x + _v2.x, rest.y + _v2.y, rest.z + _v2.z, r);
+    _v2.add(rest);
+    // a sculpted body is leaner than its hit shapes: slide the wound along the shot onto the real surface
+    if (dir && this.assets.sculpted) {
+      _v.copy(dir).applyQuaternion(_q).normalize();
+      const P = this.mesh.geometry === this.assets.lods[0] ? this.assets.lods[1].attributes.position.array : this.mesh.geometry.attributes.position.array;
+      let best = 1e9, move = 0;
+      for (let k = 0; k < P.length; k += 3) {
+        const x = P[k] - _v2.x, y = P[k + 1] - _v2.y, z = P[k + 2] - _v2.z, a = x * _v.x + y * _v.y + z * _v.z;
+        if (a < -0.03 || a > 0.16) continue;
+        const d = (x * x + y * y + z * z - a * a) + 0.12 * a * a;
+        if (d < best) { best = d; move = a; }
+      }
+      if (best < 0.003) _v2.addScaledVector(_v, move);
+    }
+    u.zHits.value[i].set(_v2.x, _v2.y, _v2.z, r);
     this.hitN++;
     u.zHitN.value = Math.min(this.hitN, MAX_HITS);
   }
@@ -446,7 +508,7 @@ export class Zombie {
     let rootY = 0;
 
     let gait = d.gait;
-    if (this.enraged && d.rage) gait = 'run';
+    if ((this.enraged && d.rage) || this.lunge > 0) gait = 'run';
     const A = (n, x, y, z) => { const r = B[n].rotation; r.x += x; r.y += y; r.z += z; };
 
     if (gait === 'crawl') {
@@ -544,8 +606,21 @@ export class Zombie {
       }
     }
 
+    // ---------------- winding up for a lunge
+    if (this.lunge > 0 && this.crouch > 0) { const k = Math.sin((this.crouch / 0.32) * Math.PI); hips.position.y -= 0.16 * k; A('spine', 0.35 * k, 0, 0); A('thighL', -0.7 * k, 0, 0); A('thighR', -0.6 * k, 0, 0); A('shinL', 1.1 * k, 0, 0); A('shinR', 1.0 * k, 0, 0); A('uarmL', 0.7 * k, 0, 0.3 * k); A('uarmR', 0.7 * k, 0, -0.3 * k); }
+    // ---------------- on its back on a bed; sit = 1 is bolt upright
+    if (this.lie > 0 && !this.dead) {
+      const w = this.lie, u = this.sit, bk = this.ambush?.back ?? 0.1, br = Math.sin(T * 1.1 + this.noiseSeed) * 0.012 * (1 - u), shake = u * w * Math.sin(T * 47) * 0.05;
+      const to = (n, x, y, z) => { const r = B[n].rotation; r.x += (x - r.x) * w; r.y += (y - r.y) * w; r.z += (z - r.z) * w; };
+      hips.position.y += (0.115 - hips.position.y) * w; hips.position.z += (-0.04 - hips.position.z) * w;
+      to('hips', -1.5, 0, 0); to('spine', bk * 0.6 + 0.62 * u, 0, 0); to('chest', bk * 0.4 + br + 0.66 * u, 0, shake); to('neck', 0.05 + 0.1 * u, 0, 0); to('head', 0.1 * (1 - u) + shake, (1 - u) * this.headTilt * 0.9, shake);
+      to('thighL', -0.03, 0, 0.05); to('thighR', -0.05, 0, -0.05); to('shinL', 0.05, 0, 0); to('shinR', 0.08, 0, 0); to('footL', 0.35, 0, 0.1); to('footR', 0.35, 0, -0.1);
+      to('uarmL', -0.05 - 1.1 * u, 0, -a0 * 0.85); to('uarmR', -0.05 - 0.9 * u, 0, a0 * 0.85); to('farmL', -0.12 - 0.3 * u, 0, 0); to('farmR', -0.25 - 0.4 * u, 0, 0); to('handL', 0.1, 0, 0); to('handR', 0.1, 0, 0); to('jaw', 0.9 * u, 0, 0);
+    }
+
     // ---------------- death
     if (this.dead) this._deathPose(A, hips);
+    if (this.assets.variant.jaw) B.jaw.rotation.x *= this.assets.variant.jaw;   // sculpted with the jaw already hanging
 
     this.mesh.position.set(this.pos.x, this.pos.y + rootY - (this.corpseT > 18 ? (this.corpseT - 18) * 0.12 : 0), this.pos.z);
     this.mesh.rotation.set(0, this.yaw, 0);

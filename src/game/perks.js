@@ -13,7 +13,7 @@ export function levelFromXp(xp) {
 }
 
 /** weapon -> class that earns XP from it */
-export const WEAPON_CLASS = { smg: 'breacher', rifle: 'vanguard', shotgun: 'enforcer', sniper: 'marksman', pistol: 'marksman', grenade: 'demolisher' };
+export const WEAPON_CLASS = { smg: 'breacher', rifle: 'vanguard', shotgun: 'enforcer', sniper: 'marksman', pistol: 'marksman', revolver: 'marksman', grenade: 'demolisher' };
 
 const pct = (x) => `${Math.round(x * 100)}%`;
 
@@ -56,13 +56,13 @@ export const CLASSES = {
   },
   marksman: {
     rating: { damage: 5, survival: 2, range: 5, crowd: 1 }, blurb: 'Picks targets apart from a distance. One clean shot, one less problem.',
-    name: 'MARKSMAN', role: 'Precision rifle and pistol expert', color: '#e8d25a', weapons: ['sniper', 'pistol'], start: ['sniper'],
+    name: 'MARKSMAN', role: 'Precision rifle and handgun expert', color: '#e8d25a', weapons: ['sniper', 'revolver', 'pistol'], start: ['sniper'],
     icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M12 8a4 4 0 110 8 4 4 0 010-8z',
     passive: (l) => ({ head: 0.03 * l, dmg: 0.02 * l, bolt: 0.02 * l, sway: 0.04 * l }),
-    describe: (p) => [`Headshot damage +${pct(p.head)}`, `Marksman rifle & pistol damage +${pct(p.dmg)}`, `Bolt / reload speed +${pct(p.bolt)}`, `Aim sway -${pct(p.sway)}`],
+    describe: (p) => [`Headshot damage +${pct(p.head)}`, `Marksman rifle & handgun damage +${pct(p.dmg)}`, `Bolt / reload speed +${pct(p.bolt)}`, `Aim sway -${pct(p.sway)}`],
     talents: [
       [{ id: 'quickbolt', name: 'Quick Bolt', desc: 'Bolt cycling 35% faster.' }, { id: 'breath', name: 'Controlled Breathing', desc: 'Near-perfect accuracy while aiming.' }],
-      [{ id: 'deadeye', name: 'Deadeye', desc: 'Headshot damage +30%.' }, { id: 'gunslinger', name: 'Gunslinger', desc: 'Pistol fires 40% faster, +50% magazine.' }],
+      [{ id: 'deadeye', name: 'Deadeye', desc: 'Headshot damage +30%.' }, { id: 'gunslinger', name: 'Gunslinger', desc: 'Pistol and revolver fire 40% faster, pistol magazine +50%.' }],
       [{ id: 'overpen', name: 'Overpenetration', desc: 'Rounds pass through 3 more bodies.' }, { id: 'focus', name: 'Focus', desc: 'Headshot kills can trigger slow motion.' }],
     ],
   },
@@ -118,7 +118,7 @@ export function talentOn(id, tid) {
 export function computeMods(id = progress.selected) {
   const C = CLASSES[id], l = levelOf(id), p = C.passive(l), on = (t) => talentOn(id, t);
   const W = {};
-  for (const k of ['pistol', 'smg', 'shotgun', 'rifle', 'sniper']) W[k] = { dmg: 1, mag: 1, ammo: 1, reload: 1, recoil: 1, spread: 1, pen: 0, pellets: 0, rof: 1, stagger: 1, knock: 1, action: 1 };
+  for (const k of ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'revolver']) W[k] = { dmg: 1, mag: 1, ammo: 1, reload: 1, recoil: 1, spread: 1, pen: 0, pellets: 0, rof: 1, stagger: 1, knock: 1, action: 1 };
   const m = {
     id, level: l, W, head: 1, swap: 1, resist: 0, eresist: 0, maxHp: 100, maxArmor: 100, armorAbsorb: 0.6, startArmor: 25, waveArmor: 0,
     speed: 1, aimMove: 1, stimHeal: 35, stimRecharge: 1, regen: 0, combatStim: false, secondWind: false, sway: 1, focus: false,
@@ -156,12 +156,12 @@ export function computeMods(id = progress.selected) {
       if (on('grenadier')) m.maxNades += 2;
       break;
     case 'marksman':
-      m.head += p.head; W.sniper.dmg += p.dmg; W.pistol.dmg += p.dmg; W.sniper.reload *= 1 + p.bolt; W.sniper.action *= 1 + p.bolt; W.pistol.reload *= 1 + p.bolt; m.sway = 1 - p.sway;
+      m.head += p.head; W.sniper.dmg += p.dmg; W.pistol.dmg += p.dmg; W.sniper.reload *= 1 + p.bolt; W.sniper.action *= 1 + p.bolt; W.pistol.reload *= 1 + p.bolt; W.revolver.dmg += p.dmg; W.revolver.reload *= 1 + p.bolt; m.sway = 1 - p.sway;
       if (on('quickbolt')) W.sniper.action *= 1.35;
-      if (on('breath')) { W.sniper.spread *= 0.2; W.pistol.spread *= 0.4; m.sway *= 0.3; }
+      if (on('breath')) { W.sniper.spread *= 0.2; W.pistol.spread *= 0.4; W.revolver.spread *= 0.4; m.sway *= 0.3; }
       if (on('deadeye')) m.head += 0.3;
-      if (on('gunslinger')) { W.pistol.rof *= 1.4; W.pistol.mag += 0.5; }
-      if (on('overpen')) { W.sniper.pen += 3; W.pistol.pen += 3; }
+      if (on('gunslinger')) { W.pistol.rof *= 1.4; W.pistol.mag += 0.5; W.revolver.rof *= 1.4; }
+      if (on('overpen')) { W.sniper.pen += 3; W.pistol.pen += 3; W.revolver.pen += 3; }
       if (on('focus')) m.focus = true;
       break;
     case 'surgeon':

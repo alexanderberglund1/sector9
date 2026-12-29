@@ -1,8 +1,9 @@
 // St. Aldric: runners from the morgue (basement) and the ambulance bay must reach a player on the roof
 import { chromium } from 'playwright';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 640, height: 360 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 640, height: 360 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+if (process.env.GI) await page.route('**/gi/gi_*.json', (r) => r.fulfill({ path: process.env.GI, contentType: 'application/json' }));   // env GI: reuse one baked file while a layout changes
 await page.goto('http://127.0.0.1:5173/?map=staldric&quality=low');
 await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
 await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true; g.waves.prepT = 1e9;

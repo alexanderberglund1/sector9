@@ -80,7 +80,7 @@
   </div>
 
   <!-- ============ SHOP ============ -->
-  <div id="click-resume" class="hidden"><kbd>CLICK</kbd> TO RESUME</div>
+  <div id="click-resume" class="hidden"><kbd>CLICK</kbd> OR PRESS ANY KEY TO CONTINUE</div>
   <div id="shop" class="panel hidden">
     <div class="panel-inner wide">
       <div class="panel-head"><h2>SUPPLY TERMINAL</h2><button id="btn-shop-class" class="class-btn small">CHANGE CLASS</button><div class="shop-cash">CREDITS <span id="shop-cash">0</span></div></div>
@@ -135,7 +135,7 @@
       <div class="ctl-grid">
         <b>W A S D</b><span>Move</span><b>SHIFT</b><span>Sprint</span><b>CTRL / C</b><span>Crouch</span><b>SPACE</b><span>Jump · vault crawlers</span><b>Q / E</b><span>Lean</span>
         <b>LMB</b><span>Fire</span><b>RMB</b><span>Aim down sights</span><b>R</b><span>Reload</span><b>F</b><span>Flashlight · interact (hold)</span><b>G</b><span>Grenade</span>
-        <b>V</b><span>Melee</span><b>H</b><span>Stim</span><b>1–5 / WHEEL</b><span>Weapons</span><b>B</b><span>Supply terminal (wave breaks)</span><b>ENTER</b><span>Skip radio · start wave</span><b>ESC</b><span>Pause</span>
+        <b>V</b><span>Melee</span><b>H</b><span>Stim</span><b>1–6 / WHEEL</b><span>Weapons</span><b>B</b><span>Supply terminal (wave breaks)</span><b>ENTER</b><span>Skip radio · start wave</span><b>ESC</b><span>Pause</span>
       </div>
     </div>
     <div id="menu-toast" class="menu-toast"></div>
@@ -145,9 +145,10 @@
     <div class="cls-top"><div class="scr-kicker">OPERATORS</div><h2>CLASSES</h2></div>
     <div id="cls-detail"></div>
     <div id="cls-stats"></div>
+    <div id="cls-apply"><button id="btn-cls-apply" class="primary"></button></div>
     <div id="cls-list"></div>
     <button id="btn-cls-back" class="esc-back"><kbd>ESC</kbd>BACK</button>
-    <div class="cls-foot">Only the class you're playing earns XP, from damage and kills with its own weapons. Your pick saves automatically.</div>
+    <div class="cls-foot">Only the class you're playing earns XP, from damage and kills with its own weapons. Talents can be changed at any time.</div>
   </div>
 
   <div id="campaign" class="panel screen hidden">
@@ -169,7 +170,7 @@
   <div id="pause" class="panel hidden">
     <div class="panel-inner">
       <h2>PAUSED</h2>
-      <button id="btn-resume" class="primary">RESUME</button>
+      <button id="btn-resume" class="primary">RESUME<kbd>ESC</kbd></button>
       <button id="btn-settings2">SETTINGS</button>
       <button id="btn-savequit">SAVE &amp; QUIT</button>
       <div class="save-hint">Your run is saved at the start of every wave break.</div>
@@ -221,6 +222,10 @@
       <button id="btn-retry" class="primary">TRY AGAIN</button>
       <button id="btn-menu">MAIN MENU</button>
     </div>
+  </div>
+
+  <div id="travel" class="hidden">
+    <div class="tv-in"><div id="tv-kicker"></div><div id="tv-title"></div><div class="tv-bar"><i id="tv-fill"></i></div></div>
   </div>
 
   <div id="fps"></div>

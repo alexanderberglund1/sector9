@@ -7,17 +7,20 @@ import { Input } from '../core/input.js';
 import { Pipeline } from '../render/pipeline.js';
 import { flashlightCookie, shadowSeesProxies } from '../render/lightpatch.js';
 import { PlanarReflection } from '../render/reflection.js';
+import { keepShared, useShared } from '../render/materials.js';
 import { World } from '../world/world.js';
 import { ZombieManager } from '../zombies/manager.js';
 import { FlowField } from './nav.js';
 import { Player } from '../player/player.js';
 import { WeaponSystem, WEAPONS, WEAPON_ORDER } from '../weapons/weapons.js';
+import { loadModelFiles } from '../weapons/modelfile.js';
 import { Effects, DECAL } from '../fx/effects.js';
 import { Audio } from '../audio/audio.js';
 import { WaveDirector, STANDARD_WAVES } from './waves.js';
 import { rng } from '../world/props.js';
 import { profile, loadProfile, recordRun, loadRun, saveRun, clearRun, exportCode, importCode, campaign, loadCampaign, saveCampaign, SLOTS, campaignSlot, selectSlot, deleteSlot, slotInfo } from './save.js';
 import { Mission, Radio } from '../campaign/mission.js';
+import { Survivor, loadSurvivors } from '../campaign/survivor.js';
 import { MenuStage } from '../ui/menustage.js';
 import { CHAPTERS, chapterById, DIFFICULTY } from '../campaign/chapters.js';
 import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, progress, loadProgress, saveProgress, levelFromXp, levelOf, MAX_LEVEL, computeMods } from './perks.js';
@@ -27,12 +30,18 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _fr = new THREE.Frustum(), _pm = new THREE.Matrix4();
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// what belongs to one map; the rest (zombies, guns, sounds, textures, menus) is shared by all of them
+const PER_MAP = ['map', 'world', 'level', 'scene', 'refl', 'flow', 'player', 'fx', 'waves', 'flash', 'vmBounce', 'flashOn', 'flashI', 'flashDir', '_cast', 'stage'];
+// how many maps stay in memory; the one unused for longest goes first
+const KEEP_MAPS = (navigator.deviceMemory || 8) < 8 ? 2 : 3;
+
 export class Game {
   constructor() {
     this.canvas = $('view');
     this.q = quality();
     this.input = new Input(this.canvas);
-    this.input.wantLock = () => this.state === 'playing' && !this.shopOpen && document.getElementById('classes').classList.contains('hidden');
+    this.input.wantLock = () => (this.state === 'playing' || this._resuming) && !this.shopOpen && document.getElementById('classes').classList.contains('hidden');
     this.mission = null;
     this.audio = new Audio();
     this.state = 'loading';
@@ -48,45 +57,13 @@ export class Game {
     this.pipeline.configure(this.q, pixelRatio());
     this.pipeline.params.bright = settings.brightness;
     this.camera = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.05, 160);
-    this.map = await loadMap(requestedMapId());
-    this.world = new World(this.pipeline, this.q, this.map);
-    const t0 = performance.now();
-    await this.world.build((p, l) => prog(p * 0.78, l));
-    this.level = this.world.level;
-    this.scene = this.world.scene;
-    this.refl = new PlanarReflection(); this.refl.hide = this.world.floorMeshes;
-    this.zombies = new ZombieManager(this.scene, this.q);
-    await this.zombies.build((p, l) => prog(0.78 + p * 0.12, l));
-    prog(0.91, 'Synthesizing audio');
-    await new Promise((r) => setTimeout(r, 0));
-    const tA = performance.now(); this.audio.synthesize(); console.log('load: audio', ((performance.now() - tA) / 1000).toFixed(1), 's');
-    this.audio.level = this.level;
-    prog(0.95, 'Arming');
-    this.flow = new FlowField(this.level);
-    this.player = new Player(this.level, this.camera);
-    this.fx = new Effects(this.scene, this.world.texgen, this.world.mats, this.q, this.level);
-    this.fx.onSound = (n, p, o = {}) => this.audio.play(n, p, { vol: (o.vol ?? 1) * 0.5, ref: 1 });
-    this.weapons = new WeaponSystem({ scene: this.scene, camera: this.camera, texgen: this.world.texgen, level: this.level, zombies: this.zombies, fx: this.fx, audio: this.audio, player: this.player,
-      hooks: { onNoGrenade: () => this.message('', 'NO GRENADES — BUY AT THE TERMINAL', 1.5), onHit: (l) => this._onHits(l), onShot: (p) => this._onShot(p), onExplosion: (p, d) => this._onExplosion(p, d), onWorldHit: (p) => this.mission?.onImpact(p) } });
-    this._flashlight();
-    this.waves = new WaveDirector(this);
-    this._storytelling();
-    this.player.onDamage = (a, from) => this._onPlayerDamage(a, from);
-    this.player.onSecondWind = () => { this.message('SECOND WIND', '', 1.5); this.audio.play('heartbeat', null, { vol: 0.9 }); };
-    loadProgress(); loadProfile(); loadCampaign(); this.applyMods();
+    { const p = this.pipeline.params; this._params0 = { ...p, ambFog: p.ambFog.clone() }; }
+    this._maps = new Map();   // maps built earlier, by id: going back to one is instant
+    this._gunFiles = loadModelFiles(['pistol', 'smg', 'rifle', 'shotgun', 'sniper', 'revolver', 'throw', 'grenade']);   // fetched while the world builds
+    loadProgress(); loadProfile(); loadCampaign();
     this.radio = new Radio($('radio'), this.audio);
-    // zone power changes: breaker sounds where it happens, electrical ambience follows the circuits
-    this.world.lights.onPower = (zi, mode, prev, instant) => {
-      const L = this.world.lights, Z = this.level.map.zones;
-      this.audio.powerAmbience((x, z, y) => { const m = L.zonePower(this.level.zoneAt(x, z, y)); return m === 'normal' ? 1 : m === 'flicker' ? 0.6 : 0; });
-      if (instant || zi < 0) return;
-      const z = Z[zi], here = this.level.zoneAt(this.player.pos.x, this.player.pos.z, this.player.pos.y) === zi;
-      const rank = { normal: 2, flicker: 1, dark: 0, red: 0, off: 0 };
-      const down = rank[mode] < rank[prev] || (mode === 'off' && prev !== 'off'), up = rank[mode] > rank[prev];
-      const at = { x: (z.x0 + z.x1) / 2, y: Math.min(3, z.h - 0.5), z: (z.z0 + z.z1) / 2 };
-      if (down || up) this.audio.play(down ? 'powerDown' : 'powerUp', here ? null : at, { vol: here ? 0.75 : 1, ref: 6, occlude: false, rateVar: 0.03 });
-      if (mode === 'red') this.audio.play('alarm', here ? null : at, { vol: 0.3, ref: 5, delay: 0.5 });
-    };
+    const t0 = performance.now();
+    await this._buildMap(await loadMap(requestedMapId()), prog);
     // Ctrl is crouch, so Ctrl+W (crouch-walk) is the browser's close-tab shortcut, which a page
     // cannot cancel from keydown. During a run, ask before leaving so it can be dismissed; in
     // fullscreen, Keyboard Lock (Chromium) captures the combo outright.
@@ -98,18 +75,13 @@ export class Game {
       if (document.fullscreenElement) navigator.keyboard?.lock?.().catch(() => {});
       else navigator.keyboard?.unlock?.();
     });
-    // warm up shaders: render one frame with everything visible
-    prog(0.97, 'Compiling shaders'); await new Promise((r) => setTimeout(r, 30));
-    this.player.reset(); this.player.applyCamera(0);
-    this._spawnDecor();
-    const tW = performance.now(); this._render(0.016); console.log('load: warm-up frame', ((performance.now() - tW) / 1000).toFixed(1), 's');
     console.log('game loaded in', ((performance.now() - t0) / 1000).toFixed(1), 's');
     prog(1, 'Ready');
     this._wireUI();
     this._buildShop();
     this._wireClasses();
     this.state = 'menu';
-    this.stage = new MenuStage(this); this.stage.enter();
+    this.stage.enter();
     $('loading').classList.add('hidden');
     $('menu-buttons').classList.remove('hidden');
     this._wireMenu();
@@ -122,6 +94,121 @@ export class Game {
     this._resize();
     requestAnimationFrame(() => this._frame());
   }
+
+  // ===================================================================== maps
+  /** build a map and make it the current one; the first one also makes everything the maps share */
+  async _buildMap(map, prog) {
+    this.map = map; this._zctx = null;
+    Object.assign(this.pipeline.params, this._params0, { ambFog: this._params0.ambFog.clone(), bright: settings.brightness }); this.pipeline.outdoor = null;
+    this.world = new World(this.pipeline, this.q, this.map);
+    const extra = loadModelFiles(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => c.models || []));   // the helicopter
+    const people = loadSurvivors(this._people());
+    await this.world.build((p, l) => prog(p * 0.78, l));
+    this.level = this.world.level;
+    this.scene = this.world.scene;
+    this.refl = new PlanarReflection(); this.refl.hide = this.world.water ? [...this.world.floorMeshes, this.world.water.mesh] : this.world.floorMeshes;
+    if (!this.zombies) {
+      this.zombies = new ZombieManager(this.scene, this.q);
+      await this.zombies.build((p, l) => prog(0.78 + p * 0.12, l));
+      prog(0.91, 'Synthesizing audio');
+      await wait(0);
+      const tA = performance.now(); this.audio.synthesize(); console.log('load: audio', ((performance.now() - tA) / 1000).toFixed(1), 's');
+    }
+    this.zombies.scene = this.scene;
+    this.audio.setLevel(this.level);
+    prog(0.95, 'Arming');
+    await this._gunFiles; await extra; await people;
+    this.flow = new FlowField(this.level);
+    this.player = new Player(this.level, this.camera);
+    this.fx = new Effects(this.scene, this.world.texgen, this.world.mats, this.q, this.level);
+    if (this.level.water) { const w = this.level.water; w.fx = this.fx; w.audio = this.audio; w.movers = () => { const l = [this.player.pos]; for (const z of this.zombies.active) if (z.pos.y < w.y) l.push(z.pos); return l; }; this.fx.setWater(w); w.onDrip = (x, y, z) => { if (Math.random() < 0.6) this.audio.play('drop', new THREE.Vector3(x, y, z), { vol: 0.25 + Math.random() * 0.25, ref: 1.6, verb: 1.6 }); }; }
+    this.fx.onSound = (n, p, o = {}) => this.audio.play(n, p, { vol: (o.vol ?? 1) * 0.5, ref: 1 });
+    if (this.weapons) this.weapons.enter({ scene: this.scene, level: this.level, fx: this.fx, player: this.player });
+    else this.weapons = new WeaponSystem({ scene: this.scene, camera: this.camera, texgen: this.world.texgen, level: this.level, zombies: this.zombies, fx: this.fx, audio: this.audio, player: this.player,
+      hooks: { onNoGrenade: () => this.message('', this.mission ? 'NO GRENADES' : 'NO GRENADES — BUY AT THE TERMINAL', 1.5), onHit: (l) => this._onHits(l), onShot: (p) => this._onShot(p), onExplosion: (p, d) => this._onExplosion(p, d), onWorldHit: (p) => this.mission?.onImpact(p) } });
+    this._flashlight();
+    this.waves = new WaveDirector(this);
+    this._storytelling();
+    this.player.onDamage = (a, from) => this._onPlayerDamage(a, from);
+    this.player.onSecondWind = () => { this.message('SECOND WIND', '', 1.5); this.audio.play('heartbeat', null, { vol: 0.9 }); };
+    this.applyMods();
+    // zone power changes: breaker sounds where it happens, electrical ambience follows the circuits
+    this.world.lights.onPower = (zi, mode, prev, instant) => {
+      const L = this.world.lights, Z = this.level.map.zones;
+      this.audio.powerAmbience((x, z, y) => { const m = L.zonePower(this.level.zoneAt(x, z, y)); return m === 'normal' ? 1 : m === 'flicker' ? 0.6 : 0; });
+      if (instant || zi < 0) return;
+      const z = Z[zi], here = this.level.zoneAt(this.player.pos.x, this.player.pos.z, this.player.pos.y) === zi;
+      const rank = { normal: 2, flicker: 1, dark: 0, red: 0, off: 0 };
+      const down = rank[mode] < rank[prev] || (mode === 'off' && prev !== 'off'), up = rank[mode] > rank[prev];
+      const at = { x: (z.x0 + z.x1) / 2, y: Math.min(3, z.h - 0.5), z: (z.z0 + z.z1) / 2 };
+      if (down || up) this.audio.play(down ? 'powerDown' : 'powerUp', here ? null : at, { vol: here ? 0.75 : 1, ref: 6, occlude: false, rateVar: 0.03 });
+      if (mode === 'red') this.audio.play('alarm', here ? null : at, { vol: 0.3, ref: 5, delay: 0.5 });
+    };
+    // warm up shaders: render one frame with everything visible
+    prog(0.97, 'Compiling shaders'); await new Promise((r) => setTimeout(r, 30));
+    this.player.reset(); this.player.applyCamera(0);
+    this._spawnDecor();
+    { const tW = performance.now(); this._render(0.016); prog(0.98); await new Promise((r) => setTimeout(r, 0)); this._warmUp(this._castWarm()); console.log('load: warm-up', ((performance.now() - tW) / 1000).toFixed(1), 's'); }
+    this.stage = new MenuStage(this);
+    prog(1);
+  }
+
+  /** put the current map aside, complete, so that _enterMap can bring it back */
+  _leaveMap() {
+    this.stage.leave();
+    if (this.mission) { this.mission.dispose(); this.mission = null; }
+    this.radio.clear(); this.zombies.clear(); this.boss = null; this.escort = null;
+    const p = this.pipeline, b = { shared: keepShared(), params: { ...p.params, ambFog: p.params.ambFog.clone() }, outdoor: p.outdoor };
+    for (const k of PER_MAP) b[k] = this[k];
+    this._maps.set(this.map.id, b);
+    useShared(null);
+  }
+
+  _enterMap(b) {
+    this._maps.delete(b.map.id);
+    for (const k of PER_MAP) this[k] = b[k];
+    this.level.use(); this.flow.use();
+    useShared(b.shared); this._zctx = null;
+    Object.assign(this.pipeline.params, b.params, { bright: settings.brightness }); this.pipeline.outdoor = b.outdoor;
+    this.zombies.scene = this.scene;
+    this.weapons.enter({ scene: this.scene, level: this.level, fx: this.fx, player: this.player });
+    this.audio.setLevel(this.level); this.world.lights.onPower(-1, 'normal', 'normal', true);
+    this.player.reset(); this.applyMods();
+    this._spawnDecor(false);
+    this.pipeline.resetAdaptation();
+  }
+
+  /** another map without loading the page again. Ends in the state 'menu', with the new map in place. */
+  async _toMap(id, prog = () => {}) {
+    const t0 = performance.now(), q = new URLSearchParams(location.search);
+    q.set('map', id); q.delete('chapter'); q.delete('panel');
+    this._switching = id; this.state = 'loading';
+    try {
+      const have = this._maps.get(id), map = have ? null : await loadMap(id);
+      this._leaveMap();
+      if (have) this._enterMap(have); else await this._buildMap(map, prog);
+      while (this._maps.size >= KEEP_MAPS) {
+        const [k, b] = this._maps.entries().next().value;
+        this._maps.delete(k); b.world.dispose(); b.shared.giT0.dispose(); b.shared.giT1.dispose();
+      }
+      console.log(`map ${id}: ${have ? 'back' : 'built'} in ${((performance.now() - t0) / 1000).toFixed(2)} s`);
+    } catch (e) {   // never play on in a half-built map: start the page afresh on it
+      console.error('map switch failed, loading the page again', e);
+      location.href = `${location.pathname}?${q}`; await new Promise(() => {});
+    }
+    history.replaceState(null, '', `${location.pathname}?${q}`);
+    this._switching = null; this.state = 'menu';
+  }
+
+  /** a title card over everything while the game moves to another map (a chapter, or a saved run) */
+  async _travel(id, kicker, title) {
+    saveProgress();
+    $('tv-kicker').textContent = kicker; $('tv-title').textContent = title; $('tv-fill').style.width = '0%';
+    $('travel').classList.remove('hidden', 'out'); this._switching = id;
+    await wait(420);   // the card fades in over the menu
+    await this._toMap(id, (p) => { $('tv-fill').style.width = (p * 100).toFixed(1) + '%'; });
+  }
+  _arrive() { $('travel').classList.add('out'); setTimeout(() => $('travel').classList.add('hidden'), 700); }
 
   // ===================================================================== setup
   _flashlight() {
@@ -142,7 +229,47 @@ export class Game {
     this.flashOn = true; this.flashI = 0; this.flashDir = new THREE.Vector3(0, 0, -1);
   }
 
-  _spawnDecor() {
+  _people() { return [...new Set(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => Object.values(c.npcs || {}).map((n) => n.variant || 'soldier')))]; }
+
+  /** the living people of this map's chapters: their bodies are built (and their shader compiled) while loading, not at the chapter's first frame */
+  _castWarm() {
+    this._cast = this._people().map((k) => new Survivor(k, {}, { gunMat: this.world.mats.darkSteel }));   // kept: a program lives as long as one material uses it
+    return this._cast.map((n) => n.mesh);
+  }
+
+  /**
+   * Draw everything a run can show once, behind the loading screen (or the chapter title), so that shaders,
+   * textures and meshes reach the graphics card here and not in the middle of a fight. The picture is not changed.
+   * extra: objects that are not in the scene yet (the mission's ring, spill, ...); crowd: also fill the zombie pools
+   */
+  _warmUp(extra = [], crowd = true) {
+    const S = this.scene, cam = this.camera, saved = [], zs = [], P = this.player.pos;
+    this.world.gi.warmPower?.(this.world.lights);
+    if (crowd) {
+      const n = { walker: 14, runner: 7, crawler: 5, brute: 3, riot: (this.map.waveTypes || []).some((t) => t[0] === 'riot') ? 7 : 1, screamer: 2, patient: this.level.beds ? 9 : 1, boss: 1 };
+      for (const [t, k] of Object.entries(n)) for (let i = 0; i < k; i++) zs.push(this.zombies.spawn(t, P.x, P.z, { y: P.y }));
+    }
+    for (const o of extra) S.add(o);
+    S.traverse((o) => {
+      if (o.isLight || o.isCamera) return;
+      saved.push([o, o.visible, o.frustumCulled, o.layers.mask]); o.visible = true; o.frustumCulled = false; if (!o.layers.mask) o.layers.mask = 1;
+    });
+    const st = this.state; this._warming = true; this.state = 'playing';
+    try {
+      this._render(0.016);
+      // the other detail levels of every zombie type
+      for (let l = 1; zs.length && l < 4; l++) { for (const z of zs) z.mesh.geometry = z.assets.lods[l]; this._render(0.016); }
+    } finally {
+      this._warming = false; this.state = st;
+      for (const [o, v, f, m] of saved) { o.visible = v; o.frustumCulled = f; o.layers.mask = m; }
+      for (const z of zs) { z.mesh.geometry = z.assets.lods[z.lod]; this.zombies.release(z); }
+      for (const o of extra) S.remove(o);
+    }
+    this.pipeline.resetAdaptation();
+  }
+
+  /** decals: also the blood under them (once per map: it stays on the floor) */
+  _spawnDecor(decals = true) {
     // environmental corpses with blood pools
     const R = rng(77);
     const spots = this.map.corpses || [];
@@ -153,7 +280,7 @@ export class Game {
       const y = this.level.multi ? this.level.floorH(x, z, f) : 0;
       const c = this.zombies.corpse(t, x, z, R() * 6.28, R() < 0.5 ? 'back' : 'forward', y);
       this.decorCorpses.push(c);
-      this.fx.decals.add(new THREE.Vector3(x + (R() - 0.5) * 0.5, y, z + (R() - 0.5) * 0.5), new THREE.Vector3(0, 1, 0), DECAL.pool, 1.6 + R() * 1.4, { static: true, age: 0.75 });
+      if (decals) this.fx.decals.add(new THREE.Vector3(x + (R() - 0.5) * 0.5, y, z + (R() - 0.5) * 0.5), new THREE.Vector3(0, 1, 0), DECAL.pool, 1.6 + R() * 1.4, { static: true, age: 0.75 });
     }
   }
 
@@ -208,7 +335,9 @@ export class Game {
   _reflect() {
     if (!this.pipeline.reflectRT) return;
     const L = this.level, P = this.player.pos;
-    this.refl.planeY = L.multi ? L.base[L.floorAt(P.x, P.y, P.z)] : 0; this.refl.band = L.multi ? 0.08 : 1e9;
+    const pf = L.multi ? L.floorAt(P.x, P.y, P.z) : 0;
+    this.refl.planeY = L.water && pf === L.water.f ? L.water.y : L.multi ? L.base[pf] : 0; this.refl.band = L.multi ? 0.08 : 1e9;
+    if (!this._warming) this.world.look(this.camera, this.refl.planeY, this.zombies);
     this.refl.render(this.pipeline.renderer, this.scene, this.camera, this.pipeline.reflectRT);
   }
 
@@ -231,8 +360,10 @@ export class Game {
     $('btn-savequit').onclick = () => { saveProgress(); if (!this.mission) saveRun(this._snapshot()); this.toMenu(); };
     $('btn-continue').onclick = () => {
       const r = loadRun(); if (!r) return;
-      if ((r.map || 'sector9') !== this.map.id) { this._switchMap(r.map || 'sector9'); return; }
-      this.startRun(r.mode, r);
+      const id = r.map || 'sector9';
+      if (this._switching) return;
+      if (id === this.map.id) { this.startRun(r.mode, r); return; }
+      this._travel(id, `SURVIVAL · ${r.wave ? `WAVE ${r.wave} CLEARED` : 'WAVE 1'}`, MAP_INFO.find((m) => m.id === id)?.name || '').then(() => { this.startRun(r.mode, r); this._arrive(); });
     };
     $('btn-save-copy').onclick = async () => {
       const code = exportCode(), box = $('save-code'), msg = $('save-msg');
@@ -267,20 +398,29 @@ export class Game {
     bind('set-fps', 'showFps');
     bind('set-voices', 'voices', null, () => { if (!settings.voices) this.radio.hush(); });
     this.input.onLockChange = (locked) => {
-      if (locked) this.show('click-resume', false);
+      if (locked) { this.show('click-resume', false); if (this._resuming) this._goOn(); }
       if (!locked && this.state === 'playing' && !this.testMode && !this.shopOpen) this.pause();
     };
-    this.canvas.addEventListener('click', () => { if (this.state === 'playing' && !this.input.locked && !this.shopOpen) this.input.lock(); });
+    this.canvas.addEventListener('click', () => { if ((this.state === 'playing' || this._resuming) && !this.input.locked && !this.shopOpen) this.input.lock(); });
     addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' && this.shopOpen) { this.closeShop(); }
-      // Esc backs out of any full screen (classes, campaign, settings)
-      else if (e.code === 'Escape') {
-        for (const [p, b] of [['classes', 'btn-cls-back'], ['campaign', 'btn-ch-back'], ['settings', 'btn-set-back']]) {
-          if (!$(p).classList.contains('hidden')) { e.preventDefault(); $(b).click(); break; }
-        }
-      }
+      if (e.code === 'Escape') { if (!e.repeat) this._escape(e); }
+      // waiting for the mouse: any key will do, so walking on simply works
+      else if (!e.repeat && !this.input.locked && !$('click-resume').classList.contains('hidden') && !e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d/.test(e.code)) this.input.lock();
       if (e.code === 'F3') { this.showStats = !this.showStats; e.preventDefault(); }
     });
+  }
+
+  /** Esc: back out of a full screen, close the terminal, open and close the pause menu */
+  _escape(e) {
+    if (this._switching) return;
+    for (const [p, b] of [['classes', 'btn-cls-back'], ['campaign', 'btn-ch-back'], ['settings', 'btn-set-back']]) {
+      if (!$(p).classList.contains('hidden')) { e.preventDefault(); $(b).click(); return; }
+    }
+    if (this.shopOpen) this.closeShop();
+    else if (this.state === 'paused') {
+      if (performance.now() - this._pausedAt < 200) return;   // the same key press that let go of the mouse and paused
+      if (this._resuming) this._askPause(); else this.resume();
+    } else if (this.state === 'playing' && this.input.locked) this.input.unlock();   // fullscreen with captured keys: the browser leaves Esc to us
   }
 
   _syncSettings() {
@@ -364,7 +504,7 @@ export class Game {
     $('btn-sv-class').onclick = () => this.openClasses('menu');
     // keyboard: up/down move, enter picks, escape closes a panel
     addEventListener('keydown', (e) => {
-      if (this.state !== 'menu' || $('menu').classList.contains('hidden')) return;
+      if (this.state !== 'menu' || this._switching || e.defaultPrevented || $('menu').classList.contains('hidden')) return;
       const vis = visible(); let i = vis.findIndex((b) => b.classList.contains('focus') || b === this._hovered);
       if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
         e.preventDefault();
@@ -400,25 +540,33 @@ export class Game {
     $('profile-line').textContent = p.runs ? `${p.runs} RUNS · ${p.wins} WINS · ${p.kills} KILLS` : '';
   }
 
-  /** survival map picker: the loaded map is the selected one; picking another reloads into it */
+  /** survival map picker: the current map is the selected one; picking another changes to it on the spot */
   _renderMapRow() {
     const row = $('map-row'); if (!row) return;
-    row.innerHTML = MAP_INFO.map((m) => `<button data-map="${m.id}" class="${m.id === this.map.id ? 'sel' : ''}">`
+    row.innerHTML = MAP_INFO.map((m) => `<button data-map="${m.id}" class="${m.id === (this._switching || this.map.id) ? 'sel' : ''} ${m.id === this._switching ? 'busy' : ''}">`
       + `<span class="mp-name">${m.name}</span><span class="mp-sub">${m.sub}</span><span class="mp-tag">${m.tag}</span></button>`).join('');
     for (const el of row.querySelectorAll('button')) el.onclick = () => this._switchMap(el.dataset.map);
   }
 
-  _switchMap(id) {
-    if (id === this.map.id) return;
+  async _switchMap(id) {
+    if (id === this.map.id || this._switching) return;
     const info = MAP_INFO.find((m) => m.id === id); if (!info) return;
     saveProgress();
-    $('menu-buttons').classList.add('hidden');
-    $('loading').classList.remove('hidden');
-    $('load-label').textContent = `Loading ${info.name}…`; $('load-fill').style.width = '0%';
-    location.href = `${location.pathname}?map=${id}${this._panel === 'survival' ? '&panel=survival' : ''}`;
+    const menu = $('menu'), go = $('btn-play');
+    this._switching = id; this._renderMapRow();   // the pick shows at once
+    go.disabled = true; go.textContent = `PREPARING ${info.name}`;
+    menu.classList.add('switching'); menu.classList.remove('live');
+    await wait(300);   // the old stage fades to black first
+    const card = $('map-row').querySelector(`[data-map="${id}"]`);
+    await this._toMap(id, (p) => card.style.setProperty('--p', (p * 100).toFixed(1) + '%'));
+    go.disabled = false; go.textContent = 'START NEW RUN';
+    this._refreshMenu();
+    menu.classList.remove('switching'); menu.classList.add('live');
   }
 
   startRun(mode, snap = null) {
+    if (this._switching) return;
+    this._resuming = false;
     this.audio.init(settings.volume);
     this.stage?.leave(); this.audio.menuMusic(false); this._menuPanel(null);
     this._recorded = false;
@@ -442,6 +590,8 @@ export class Game {
     this.killStreak = 0;
     $('wave-max').textContent = mode === 'endless' ? '∞' : STANDARD_WAVES;
     document.querySelector('#hud-top .wave-block').style.display = mode === 'campaign' ? 'none' : '';
+    document.querySelector('#hud-score .cash').style.display = mode === 'campaign' ? 'none' : '';   // credits and the terminal belong to survival
+    for (const [k, m] of Object.entries(this.world.mats.signs || {})) if (k.startsWith('SUPPLY TERMINAL')) m.visible = mode !== 'campaign';
     this.show('objective', mode === 'campaign');
     for (const id of ['menu', 'pause', 'gameover', 'settings', 'shop', 'campaign', 'click-resume']) this.show(id, false);
     this.show('hud', true);
@@ -451,11 +601,17 @@ export class Game {
     else {
       const S = this.map.survivalStart;   // open maps start survival somewhere central, not at the campaign entry
       if (S) { this.player.pos.fromArray(S.pos); this.player.yaw = S.yaw ?? this.player.yaw; this.player.vel.set(0, 0, 0); }
+      // ?map=staldric&beds : look at the Patients, every bed taken, starting in Ward A (a developer shortcut)
+      const b0 = !snap && new URLSearchParams(location.search).has('beds') && this.level.beds?.find((b) => b.y > 4 && b.z < 15);
+      if (b0) { this.fillBeds(99); this.player.pos.set(b0.x + 2.2, b0.y, b0.z + 6); this.player.yaw = 0; this.waves.prepT = 180; this.flashOn = true; }
       if (snap) this._restore(snap);
       else { this.message(this.map.name, this.map.subtitle, 4); saveRun(this._snapshot()); }
     }
     this._refreshMenu();
-    if (!this.testMode) this.input.lock();
+    if (this.testMode) return;
+    this.input.lock();
+    clearTimeout(this._resumeT);   // after a long load the browser wants a new click before it hands over the mouse: wait for it, frozen
+    this._resumeT = setTimeout(() => { if (this.state === 'playing' && !this.input.locked && !this.shopOpen) { this.pause(); this.show('pause', false); this._resuming = true; this.show('click-resume', true); } }, 400);
   }
 
   _restore(s) {
@@ -464,11 +620,11 @@ export class Game {
     P.hp = Math.min(P.maxHp, s.hp ?? P.maxHp); P.armor = Math.min(this.mods.maxArmor, s.armor ?? P.armor);
     W.grenadesN = Math.min(this.mods.maxNades, s.nades ?? W.grenadesN);
     for (const k of Object.keys(W.ammo)) {
-      W.owned[k] = !!s.owned?.[k] || k === 'pistol';
+      W.owned[k] = this.waves.phase === 'campaign' ? this._classOwns(k) : !!s.owned?.[k] || k === 'pistol';
       if (s.ammo?.[k]) { W.ammo[k].mag = Math.min(W.defs[k].mag, s.ammo[k].mag); W.ammo[k].res = Math.min(W.defs[k].maxReserve, s.ammo[k].res); }
     }
     for (const k of Object.keys(W.models)) W.models[k].groups.body.visible = false;
-    W.cur = W.owned[s.cur] ? s.cur : 'pistol'; W.models[W.cur].groups.body.visible = true; W.state = 'draw'; W.t = 0;
+    W.cur = W.owned[s.cur] ? s.cur : (this.waves.phase === 'campaign' && this.mods.extraStart[0]) || 'pistol'; W.models[W.cur].groups.body.visible = true; W.state = 'draw'; W.t = 0;
     if (s.pos && this.waves.phase === 'campaign') { P.pos.fromArray(s.pos); P.yaw = s.yaw || 0; P.vel.set(0, 0, 0); return; }
     this.waves.wave = s.wave || 0; this.waves.phase = 'prep'; this.waves.prepT = 30;
     this.message('RUN RESUMED', s.wave ? `WAVE ${s.wave} CLEARED — PREPARE FOR WAVE ${s.wave + 1}` : 'PREPARE FOR WAVE 1', 4);
@@ -492,7 +648,7 @@ export class Game {
     }).join('');
     for (const el of $('ch-list').querySelectorAll('.ch-card')) el.onclick = () => { this.chSel = el.dataset.id; this._renderCampaign(); };
     const c = chapterById(this.chSel), cp = campaign.checkpoint, hasCp = !!cp && cp.chapter === c.id;
-    const carry = campaign.carry?.[c.id], carryNames = carry ? Object.keys(carry.owned || {}).filter((k) => carry.owned[k] && k !== 'pistol' && this.weapons.defs[k]).map((k) => this.weapons.defs[k].name) : [];
+    const carry = campaign.carry?.[c.id], carryNames = this.mods.extraStart.map((k) => this.weapons.defs[k].name);
     $('ch-detail').innerHTML = `<div class="ch-loc">${esc(c.location)}</div><div class="ch-brief">${esc(c.briefing)}</div>`
       + (carry && !c.planned ? `<div class="ch-carry">Loadout from chapter ${chapterById(carry.from)?.num ?? ''}: ${esc(carryNames.length ? carryNames.join(' · ') : 'SP-9 SERVICE PISTOL')}${carry.nades ? ` · ${carry.nades} GRENADE${carry.nades > 1 ? 'S' : ''}` : ''}</div>` : '')
       + (c.pickups?.some((q) => q.kind === 'intel') ? `<div class="ch-cp" style="color:#9aa39a">Intel found: ${c.pickups.filter((q) => q.kind === 'intel' && campaign.intel[q.id]).length}/${c.pickups.filter((q) => q.kind === 'intel').length}</div>` : '')
@@ -548,11 +704,13 @@ export class Game {
     this._clockMark = t;
   }
 
-  /** a fresh chapter start: the loadout carried from the previous chapter, or the chapter's own */
+  /** the campaign has no shop: you play it with your class's own guns and the sidearm */
+  _classOwns(k) { return k === 'pistol' || this.mods.extraStart.includes(k) || (!!campaign.found?.[k] && WEAPON_CLASS[k] === progress.selected); }
+
+  /** a fresh chapter start: ammo, grenades and armor carried from the previous chapter, or the chapter's own */
   _applyLoadout(l, start = null) {
     const W = this.weapons, P = this.player;
     if (l) for (const k of Object.keys(W.ammo)) {
-      if (l.owned?.[k]) W.owned[k] = true;
       if (W.owned[k] && l.ammo?.[k]) { W.ammo[k].mag = Math.min(W.defs[k].mag, l.ammo[k].mag); W.ammo[k].res = Math.min(W.defs[k].maxReserve, l.ammo[k].res); }
     }
     // a chapter never starts dry: whatever was carried over, every owned gun has a full magazine
@@ -566,15 +724,15 @@ export class Game {
     if (!l) return;
     if (l.nades != null) W.grenadesN = Math.min(this.mods.maxNades, Math.max(W.grenadesN, l.nades));
     if (l.armor != null) P.armor = Math.min(this.mods.maxArmor, Math.max(P.armor, l.armor));
-    if (l.cash != null) this.stats.cash = Math.max(this.stats.cash, l.cash);
-    const cur = W.owned[l.cur] ? l.cur : W.cur;
+    const cur = W.owned[l.cur] && (l.cur !== 'pistol' || !this.mods.extraStart.length) ? l.cur : W.cur;   // the class weapon in hand, not the sidearm
     for (const k of Object.keys(W.models)) W.models[k].groups.body.visible = false;
     W.cur = cur; W.models[cur].groups.body.visible = true; W.state = 'draw'; W.t = 0;
   }
 
   startChapter(id, fromCheckpoint) {
     const ch = chapterById(id); if (!ch || ch.planned) return;
-    if (ch.map !== this.map.id) { location.href = `${location.pathname}?map=${ch.map}&chapter=${ch.id}`; return; }
+    if (this._switching) return;
+    if (ch.map !== this.map.id) { this._travel(ch.map, `CHAPTER ${ch.num}`, ch.title).then(() => { this.startChapter(id, fromCheckpoint); this._arrive(); }); return; }
     const cp = fromCheckpoint && campaign.checkpoint?.chapter === id ? campaign.checkpoint : null;
     this.chapter = ch;
     this._cpDiff = cp?.diff || campaign.difficulty;
@@ -588,6 +746,7 @@ export class Game {
     this._clockMark = this.stats.time;
     this.mission = new Mission(this, ch, cp ? cp.step : 0, cp?.taken || []);
     this.mission.start();
+    this._warmUp(this.mission.warmObjects(), false);
     this._lastObj = null;
     if (cp) this.message('CHECKPOINT', ch.steps[cp.step]?.obj || '', 3);
     else this.message(`CHAPTER ${ch.num}`, ch.title, 4.5);
@@ -599,6 +758,9 @@ export class Game {
     if (step > 0) this.message('', 'CHECKPOINT SAVED', 1.4);
   }
 
+  /** a class weapon found in a chapter: only its own class can take it (and then keeps it for the campaign) */
+  canFind(k) { return !!this.weapons.defs[k] && WEAPON_CLASS[k] === progress.selected && !this.weapons.owned[k]; }
+
   intelFound(id) { return !!campaign.intel[id]; }
 
   /** optional pickups: supply caches and intel documents */
@@ -608,9 +770,12 @@ export class Game {
       for (const k of Object.keys(W.ammo)) if (W.owned[k]) { const d = W.defs[k]; W.ammo[k].res = Math.min(d.maxReserve, W.ammo[k].res + Math.ceil(d.maxReserve * 0.5)); }
       W.grenadesN = Math.min(this.mods.maxNades, W.grenadesN + 1);
       P.armor = Math.min(this.mods.maxArmor, P.armor + 35);
-      this.stats.cash += 100;
       this.audio.play('buy', null, { vol: 0.8 }); this.audio.play('magIn', null, { vol: 0.6 });
-      this.message('', 'SUPPLY CACHE — AMMO · ARMOR · GRENADE · +100 CREDITS', 2.2);
+      this.message('', 'SUPPLY CACHE — AMMO · ARMOR · GRENADE', 2.2);
+    } else if (p.kind === 'guncase') {
+      const W = this.weapons, d = W.defs[p.weapon]; (campaign.found ||= {})[p.weapon] = true; saveCampaign();
+      W.give(p.weapon, false); W.ammo[p.weapon].mag = d.mag; W.ammo[p.weapon].res = d.reserve; W.switchTo(p.weapon);
+      this.audio.play('magIn', null, { vol: 0.8 }); this.message(d.name, 'ADDED TO YOUR CLASS LOADOUT', 3.5);
     } else if (p.kind === 'intel') {
       campaign.intel[p.id] = true; saveCampaign();
       const all = (this.chapter.pickups || []).filter((q) => q.kind === 'intel');
@@ -642,7 +807,7 @@ export class Game {
     const next = CHAPTERS[c.num + 1];
     if (next) {   // what you walk out with is what you start the next chapter with
       const W = this.weapons;
-      campaign.carry[next.id] = { from: c.id, owned: { ...W.owned }, cur: W.cur, nades: W.grenadesN, armor: Math.round(this.player.armor), cash: this.stats.cash,
+      campaign.carry[next.id] = { from: c.id, owned: { ...W.owned }, cur: W.cur, nades: W.grenadesN, armor: Math.round(this.player.armor),
         ammo: Object.fromEntries(Object.entries(W.ammo).map(([k, a]) => [k, { mag: a.mag, res: a.res }])) };
     }
     this._campaignClock(); saveCampaign(); saveProgress();
@@ -670,10 +835,11 @@ export class Game {
       const out = behind || Math.abs(x) > 0.92 || Math.abs(y) > 0.88;
       if (behind) { x = x < 0 ? -0.94 : 0.94; y = clamp(y, -0.15, 0.4); }   // behind you: left/right screen edge, clear of the HUD
       else if (out) { const k = 1 / Math.max(Math.abs(x) / 0.94, Math.abs(y) / 0.8, 1e-3); x *= k; y *= k; if (Math.abs(x) > 0.6) y = Math.max(y, -0.15); }
-      wel.style.left = clamp((x * 0.5 + 0.5) * innerWidth, 100, innerWidth - 100).toFixed(0) + 'px';   // keep the label on screen
       wel.style.top = ((-y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px';
-      const dist = Math.hypot(wp.x - P.x, wp.z - P.z);
+      const dist = M.waypointDist ?? Math.hypot(wp.x - P.x, wp.z - P.z);
       this._set('wp-dist', `${M.waypointLabel ? M.waypointLabel + ' · ' : ''}${dist < 10 ? dist.toFixed(1) : Math.round(dist)}m`);
+      const lt = $('wp-dist').textContent.length, half = Math.max(60, lt * 4.6 + 16);   // keep the whole label on screen (12 px monospace, 1 px spacing)
+      wel.style.left = clamp((x * 0.5 + 0.5) * innerWidth, half, innerWidth - half).toFixed(0) + 'px';
       wel.classList.toggle('close', dist < 2.5);
     }
     const hp = M.holdProgress;
@@ -683,15 +849,26 @@ export class Game {
 
   pause() {
     if (this.state !== 'playing') return;
-    this.show('click-resume', false);
-    this.state = 'paused'; this.show('pause', true); this.audio.suspend(true); this.radio.pauseVoice(true);
+    this.state = 'paused'; this._pausedAt = performance.now(); this.audio.suspend(true); this.radio.pauseVoice(true);
+    this._askPause();
   }
+  _askPause() { this._resuming = false; clearTimeout(this._resumeT); this.show('click-resume', false); this.show('pause', true); }
+
+  /** close the pause menu. The game goes on once the mouse is captured: a browser may refuse that
+   *  after Esc until the next click or key press, and nobody should be bitten in the meantime */
   resume() {
-    this.show('pause', false); this.state = 'playing'; this.audio.suspend(false); this.radio.pauseVoice(false);
-    if (!this.testMode) this.input.lock();
+    this.show('pause', false);
+    if (this.testMode) { this._goOn(); return; }
+    this._resuming = true; this.input.lock();
+    clearTimeout(this._resumeT);
+    this._resumeT = setTimeout(() => { if (this._resuming) this.show('click-resume', true); }, 150);
+  }
+  _goOn() {
+    this._resuming = false; clearTimeout(this._resumeT); this.show('click-resume', false);
+    this.state = 'playing'; this.audio.suspend(false); this.radio.pauseVoice(false);
   }
   toMenu() {
-    this.state = 'menu'; this.zombies.clear();
+    this.state = 'menu'; this._resuming = false; clearTimeout(this._resumeT); this.zombies.clear();
     for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings', 'click-resume']) this.show(id, false);
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
     this.show('classes', false); this.show('campaign', false); this._refreshMenu();
@@ -727,7 +904,7 @@ export class Game {
     if (after > before) {
       const C = CLASSES[id];
       const tier = TIERS.includes(after);
-      this.message(`${C.name} LEVEL ${after}`, tier ? 'NEW TALENT UNLOCKED — CHOOSE IT AT THE SUPPLY TERMINAL' : 'CLASS BONUSES INCREASED', 3);
+      this.message(`${C.name} LEVEL ${after}`, tier ? `NEW TALENT UNLOCKED — CHOOSE IT ${this.mission ? 'IN THE MAIN MENU' : 'AT THE SUPPLY TERMINAL'}` : 'CLASS BONUSES INCREASED', 3);
       this.audio.play('levelup', null, { vol: 0.35, verb: 0.8, rateVar: 0 });
       if (id === progress.selected) this.applyMods();
       saveProgress();
@@ -744,18 +921,42 @@ export class Game {
       if (this.classFrom === 'shop') this._renderShop();
     };
     $('cls-list').addEventListener('click', (e) => {
-      const c = e.target.closest('.cls-card'); if (!c) return;
-      progress.selected = c.dataset.id; this._renderClasses();
+      const c = e.target.closest('.cls-card'); if (!c || c.dataset.id === this._clsView) return;
+      this._viewClass(c.dataset.id);
+    });
+    $('cls-list').addEventListener('dblclick', (e) => { if (e.target.closest('.cls-card')) this._applyClass(); });
+    $('btn-cls-apply').onclick = () => this._applyClass();
+    addEventListener('keydown', (e) => {   // arrows look through the classes, Enter picks
+      if ($('classes').classList.contains('hidden')) return;
+      const d = e.code === 'ArrowRight' ? 1 : e.code === 'ArrowLeft' ? -1 : 0, n = CLASS_ORDER.length;
+      if (d) { e.preventDefault(); this._viewClass(CLASS_ORDER[(CLASS_ORDER.indexOf(this._clsView) + d + n) % n]); }
+      else if (e.code === 'Enter' && !e.repeat) { e.preventDefault(); this._applyClass(); }
     });
     $('cls-detail').addEventListener('click', (e) => {
       const t = e.target.closest('.tal'); if (!t || t.classList.contains('locked')) return;
-      progress.talents[progress.selected][+t.dataset.tier] = +t.dataset.pick; this._renderClasses();
+      const T = progress.talents[this._clsView], i = +t.dataset.tier; if (T[i] === +t.dataset.pick) return;
+      T[i] = +t.dataset.pick; saveProgress(); if (this._clsView === progress.selected) this.applyMods();
+      if (this.audio.ready) this.audio.play('uiTick', null, { vol: 0.5, verb: 0.1, rateVar: 0 });
+      this._renderClasses();
     });
   }
 
   openClasses(from) {
     if (from === 'shop' && !this._shopAllowed()) return;
-    this.classFrom = from; this.show(from, false); this.show('classes', true); this._renderClasses();
+    this.classFrom = from; this.show(from, false); this.show('classes', true);
+    this._clsView = progress.selected; this._renderClasses();
+  }
+
+  /** look at a class; it becomes yours with the button (or Enter, or a double click) */
+  _viewClass(id) { this._clsView = id; if (this.audio.ready) this.audio.play('uiTick', null, { vol: 0.3, verb: 0.1, rateVar: 0.04 }); this._renderClasses(); }
+
+  _applyClass() {
+    const id = this._clsView; if (id === progress.selected) return;
+    progress.selected = id; saveProgress(); this.applyMods();
+    if (this.audio.ready) { this.audio.play('uiSelect', null, { vol: 0.55, verb: 0.4, rateVar: 0 }); this.audio.play('magIn', null, { vol: 0.5 }); }
+    this._renderClasses();
+    const c = $('cls-list').querySelector('.sel'); c.classList.add('took'); $('btn-cls-apply').classList.add('took');
+    setTimeout(() => $('btn-cls-apply').classList.remove('took'), 700);
   }
 
   _renderClasses() {
@@ -763,9 +964,11 @@ export class Game {
     $('cls-list').innerHTML = CLASS_ORDER.map((id) => {
       const C = CLASSES[id], L = levelFromXp(progress.xp[id] || 0);
       const frac = L.need ? L.into / L.need : 1;
-      return `<div class="cls-card ${id === progress.selected ? 'sel' : ''}" data-id="${id}" style="--c:${C.color}"><div class="cc-lv">${L.level}</div><svg viewBox="0 0 24 24"><path d="${C.icon}"/></svg><div class="cls-name">${C.name}</div><div class="cls-xp"><i style="width:${(frac * 100).toFixed(1)}%"></i></div></div>`;
+      return `<div class="cls-card ${id === progress.selected ? 'sel' : ''} ${id === this._clsView ? 'view' : ''}" data-id="${id}" style="--c:${C.color}"><div class="cc-lv">${L.level}</div><svg viewBox="0 0 24 24"><path d="${C.icon}"/></svg><div class="cls-name">${C.name}</div>${id === progress.selected ? '<div class="cc-on">ACTIVE</div>' : ''}<div class="cls-xp"><i style="width:${(frac * 100).toFixed(1)}%"></i></div></div>`;
     }).join('');
-    const id = progress.selected, C = CLASSES[id], L = levelFromXp(progress.xp[id] || 0), sel = progress.talents[id];
+    const id = this._clsView, C = CLASSES[id], L = levelFromXp(progress.xp[id] || 0), sel = progress.talents[id];
+    const mine = id === progress.selected, go = $('btn-cls-apply');
+    go.classList.toggle('mine', mine); go.innerHTML = mine ? `<i>✓</i>${C.name} IS YOUR CLASS` : `PLAY AS ${C.name}<kbd>ENTER</kbd>`;
     // at level 0 every bonus reads +0%: preview what the class grows into instead
     const lines = C.describe(C.passive(L.level || MAX_LEVEL));
     const start = C.start.length ? `Starts with: ${C.start.map((w) => WEAPONS[w].name).join(', ')}` : 'Starts with: extra grenades';
@@ -775,7 +978,7 @@ export class Game {
     const discN = C.weapons.filter((w) => WEAPONS[w]).length ? Math.min(45, L.level * 3) : 0;
     $('cls-detail').innerHTML = `<div class="cx"><div class="cx-h">${icon}<div><div class="cx-name">${C.name}</div><div class="cx-role">${esc(C.role)}</div></div></div><p>${esc(C.blurb || '')}</p></div>
       <div class="cx"><div class="cx-k">${L.level ? `LEVEL ${L.level} BONUSES` : `BONUSES <span>AT LEVEL ${MAX_LEVEL}</span>`}</div>${lines.map((l) => `<div class="cx-line">${esc(l)}</div>`).join('')}</div>
-      <div class="cx"><div class="cx-k">TALENTS <span>ONE PER TIER</span></div>${C.talents.map((pair, i) => `<div class="tier ${L.level < TIERS[i] ? 'lock' : ''}"><div class="tl">LV<b>${TIERS[i]}</b></div>${pair.map((t, j) => `<div class="tal ${L.level < TIERS[i] ? 'locked' : sel[i] === j ? 'on' : ''}" data-tier="${i}" data-pick="${j}"><b>${esc(t.name)}</b>${esc(t.desc)}</div>`).join('')}</div>`).join('')}</div>`;
+      <div class="cx"><div class="cx-k">TALENTS <span>ONE PER TIER</span></div>${C.talents.map((pair, i) => `<div class="tier ${L.level < TIERS[i] ? 'lock' : ''}"><div class="tl">LV<b>${TIERS[i]}</b></div>${pair.map((t, j) => `<div class="tal ${L.level < TIERS[i] ? 'locked' : sel[i] === j ? 'on' : ''}" data-tier="${i}" data-pick="${j}"><b>${esc(t.name)}${L.level >= TIERS[i] && sel[i] === j ? '<em>EQUIPPED</em>' : ''}</b>${esc(t.desc)}</div>`).join('')}</div>`).join('')}</div>`;
     const frac = L.need ? L.into / L.need : 1, R = C.rating || {};
     const segs = 15, seg = Array.from({ length: segs }, (_, k) => `<i class="${k < L.level ? 'f' : k === L.level && L.need ? 'p' : ''}" ${k === L.level && L.need ? `style="--p:${(frac * 100).toFixed(1)}%"` : ''}></i>`).join('');
     const pips = (n) => Array.from({ length: 5 }, (_, k) => `<i class="${k < n ? 'f' : ''}"></i>`).join('');
@@ -829,10 +1032,11 @@ export class Game {
   }
 
   openShop() {
-    if (!this._shopAllowed() || this.shopOpen) { if (this.mission && !this.shopOpen) this.message('', this.mission.step?.safe ? 'CLEAR THE AREA FIRST' : 'SUPPLY TERMINAL OFFLINE', 1.2); return; }
+    if (!this._shopAllowed() || this.shopOpen) return;
     this.shopOpen = true; this._renderShop(); this.show('shop', true); this.input.unlock();
   }
-  _shopAllowed() { return this.mission ? this.mission.safe : this.waves.phase === 'prep'; }
+  /** survival only, between waves */
+  _shopAllowed() { return !this.mission && this.waves.phase === 'prep'; }
 
   closeShop() {
     if (!this.shopOpen) return;
@@ -861,7 +1065,20 @@ export class Game {
     return zb;
   }
 
+  /** Patients lie in wait on free beds (maps with beds): out of sight and not beside the player */
+  fillBeds(n, mods = {}, ok = null) {
+    const L = this.level, P = this.player.pos, out = [];
+    const free = (L.beds || []).filter((b) => (!ok || ok(b)) && Math.hypot(b.x - P.x, b.z - P.z, (b.y - P.y) * 2) > 9 && !this.zombies.active.some((z) => z.alive && z.state === 'lie' && z.ambush?.bed === b)
+      && !(Math.abs(b.y - P.y) < 2 && L.los(P.x, P.z, b.x, b.z, 1.5, P.y, b.y) && this.inView(b.x, b.top + 0.3, b.z)));
+    for (; n > 0 && free.length; n--) {
+      const b = free.splice(Math.floor(Math.random() * free.length), 1)[0];
+      const z = this.spawnZombie('patient', b.x, b.z, { ...mods, ambush: { bed: b, back: b.back, floorY: b.y } }, b.top); z.yaw = b.yaw; out.push(z);
+    }
+    return out;
+  }
+
   onWaveStart(w, boss, intro) {
+    if (this.level.beds) { const lying = this.zombies.active.filter((z) => z.state === 'lie' && z.alive).length; this.fillBeds(Math.min(2 + Math.floor(w / 2), 7) - lying, this.waves.mods); }
     this.message(boss ? 'FINAL WAVE' : `WAVE ${w}`, intro || (boss ? 'ELIMINATE SUBJECT ZERO' : 'HOSTILES INBOUND'), 3.5, boss);
     this.audio.play('alarm', null, { vol: 0.12, verb: 1.2, rateVar: 0 });
     const P = this.player; P.secondWindUsed = false;
@@ -885,7 +1102,7 @@ export class Game {
     this.message('FACILITY SECURED', 'SUBJECT ZERO TERMINATED', 4);
   }
 
-  _onShot() { this.stats.shots++; }
+  _onShot() { this.stats.shots++; this.noise = 0.25; }   // wakes what lies in wait nearby
 
   _onHits(list) {
     let kill = false, head = false;
@@ -940,10 +1157,10 @@ export class Game {
   }
 
   _feed(z, head, cash) {
-    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', riot: 'Riot', boss: 'SUBJECT ZERO' };
+    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', patient: 'Patient', riot: 'Riot', boss: 'SUBJECT ZERO' };
     const el = document.createElement('div');
     if (head) el.className = 'hs';
-    el.innerHTML = `${head ? 'HEADSHOT · ' : ''}${names[z.type]}<b>+${cash}</b>`;
+    el.innerHTML = `${head ? 'HEADSHOT · ' : ''}${names[z.type]}${this.mission ? '' : `<b>+${cash}</b>`}`;
     const kf = $('kill-feed'); kf.prepend(el);
     while (kf.children.length > 6) kf.lastChild.remove();
     setTimeout(() => el.remove(), 3000);
@@ -989,7 +1206,13 @@ export class Game {
       player: { pos: P.pos, damage: (amt, from, knock) => P.damage(amt, from, knock) },
       flow: this.flow, level: this.level, time: 0,
       speedBoost: (z) => (this.mission ? 1 : this.waves.speedBoost(z)),
-      onScreamStart: (z) => A.play('scream', zpos(z), { vol: 1.3, ref: 5, occlude: false }),
+      // the scream calls the horde: everything that hears it comes faster, and more of them come
+      onScreamStart: (z) => {
+        A.play('scream', zpos(z), { vol: 1.3, ref: 5, occlude: false });
+        const d = z.pos.distanceTo(P.pos); if (d < 26) P.shake = Math.max(P.shake, 0.4 * (1 - d / 26));
+        for (const o of this.zombies.active) if (!o.dead && !o.decor && o !== z && o.pos.distanceTo(z.pos) < 24) { o.aggro = Math.max(o.aggro, 3); if (o.state === 'lie' && o.ambush) o.ambush.fuse ||= 0.3 + Math.random() * 1.5; }
+        if (this.mission) this.mission.onScream(z); else this.waves.onScream?.();
+      },
       onScream: (z, dt) => {
         const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z);
         if (d < 11 && this.level.los(z.pos.x, z.pos.z, P.pos.x, P.pos.z, 1.5, z.pos.y, P.pos.y)) {
@@ -1001,6 +1224,8 @@ export class Game {
       onBossRage: (z) => { A.play('roar', zpos(z, 2), { vol: 1.6, ref: 8, occlude: false }); this.message('SUBJECT ZERO IS ENRAGED', '', 2.5, true); },
       onBossCharge: (z) => A.play('roar', zpos(z, 2), { vol: 1.2, ref: 6, rate: 1.15 }),
       onBossSlam: (z) => { A.play('explosion', zpos(z, 1), { vol: 0.7, rate: 1.5 }); const d = z.pos.distanceTo(P.pos); P.shake = Math.max(P.shake, clamp(1.3 - d / 12, 0, 1)); },
+      onWake: (z) => { A.play('snarl', zpos(z, 0.5), { vol: 1.3, ref: 3, rate: 1.12 }); A.play('mech', zpos(z, 0.3), { vol: 0.7, rate: 0.55 }); },
+      onLunge: (z) => A.play('snarl', zpos(z), { vol: 1.0, ref: 2.5, rate: 1.2 }),
       onRage: (z) => A.play('groanDeep', zpos(z), { vol: 1.2, rate: 1.2 }),
       onAttackStart: (z) => A.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', zpos(z), { vol: 0.9, rate: z.type === 'screamer' ? 1.5 : z.type === 'runner' ? 1.15 : 1 }),
       onAttackSwing: (z, close) => A.play('swish', zpos(z, 1.2), { vol: close ? 0.6 : 0.35, rate: z.def.mass > 3 ? 0.6 : 1 }),
@@ -1032,7 +1257,7 @@ export class Game {
       if (z.dead) continue;
       const dist = Math.hypot(z.pos.x - P.x, z.pos.z - P.z);
       z.groanT -= dt;
-      if (z.groanT <= 0 && z.state !== 'rise') {
+      if (z.groanT <= 0 && z.state !== 'rise' && z.state !== 'lie') {
         z.groanT = z.type === 'runner' ? rnd(1.5, 4) : rnd(3.5, 9);
         if (dist < 32) {
           const name = z.def.mass > 3 ? 'groanDeep' : z.type === 'runner' && Math.random() < 0.6 ? 'snarl' : 'groan';
@@ -1100,16 +1325,18 @@ export class Game {
     if (I.hit('Enter')) { if (this.mission) this.radio.skip(); else if (this.waves.phase === 'prep' && this.waves.prepT > 3) this.waves.prepT = 3; }
 
     // ---- player
-    if (alive) {
+    if (alive && this.mission?.riding) this.mission.rideUpdate(dt);   // in the helicopter's door
+    else if (alive) {
       P.update(dt, I, {
         blockSprint: W.state === 'reload' && false, firing: W.firing,
         onStep: (sprint, crouch) => {
           const L = this.level, zd = L.zoneData(P.pos.x, P.pos.z, P.pos.y);
           const fy = L.multi ? L.floorH(P.pos.x, P.pos.z, L.floorAt(P.pos.x, P.pos.y, P.pos.z)) : 0;
+          if (P.wade > 0.06) { this.audio.play('wade', null, { vol: crouch ? 0.16 : sprint ? 0.5 : 0.32, verb: 0.7, rateVar: 0.14 }); return; }
           const surf = P.pos.y - fy > 0.3 ? 'step_metal' : zd?.floor === 'floorDiamond' ? 'step_metal' : (zd?.wet || /Wet/.test(zd?.floor || '')) ? 'step_wet' : 'step_concrete';
           this.audio.play(surf, null, { vol: crouch ? 0.12 : sprint ? 0.42 : 0.26, verb: 0.5, rateVar: 0.1 });
         },
-        onLand: (k) => this.audio.play('step_concrete', null, { vol: 0.3 + k * 0.4, rate: 0.8 }),
+        onLand: (k) => { if (this.level.water?.over(P.pos.x, P.pos.y, P.pos.z) > 0.06) this.level.water.drop(P.pos.x, P.pos.z, 2 + k * 3); else this.audio.play('step_concrete', null, { vol: 0.3 + k * 0.4, rate: 0.8 }); },
       });
     } else {
       // death camera: fall over
@@ -1120,6 +1347,7 @@ export class Game {
       P.bobAmt = 0;
       if (this.state === 'playing') { this.state = 'dead'; this.audio.play('grunt', null, { vol: 0.8, rate: 0.7 }); this.input.unlock(); setTimeout(() => this._endScreen(false), 2600); }
     }
+    this.level.water?.legs(P, dt);
     const bob = P.applyCamera(this.time);
     if (!alive) { this.camera.position.y = Math.max(this.deadY + 0.25, P.eye.y); }
     // fov / zoom
@@ -1132,7 +1360,7 @@ export class Game {
     this.world.pushAt = P.pos;   // grass parts around the player's legs
     this.world.update(dt, this.time, this.camera.position);
     this.flow.update(P.pos.x, P.pos.z, P.pos.y);
-    const zc = this._zombieCtx(); zc.time = this.time;
+    const zc = this._zombieCtx(); zc.time = this.time; zc.noise = this.noise = Math.max(0, (this.noise || 0) - dt);
     zc.escort = this.escort && this.escort.active ? this.escort : null; zc.zombies = this.zombies.active;
     if (!this.freezeAI) this.zombies.update(dt, zc, this.camera);
     if (zc.escort || (this.escort && this.escort.dead && this.escort.active)) {
@@ -1168,6 +1396,7 @@ export class Game {
     const nearK = nt < 1.6 ? clamp(Math.pow(nt / 1.6, 1.2), 0.35, 1) : 1;
     this.flashNear = (this.flashNear ?? 1) + (nearK - (this.flashNear ?? 1)) * Math.min(1, dt * 10);
     this.flash.intensity = this.flashI * 85 * flick * this.flashNear;
+    this.level.water?.beam(this.flash, this.flashDir);
     const bh = this.level.raycast(this.flash.position, this.flashDir, 12);
     const bd = bh ? bh.t : 12;
     this.vmBounceD = (this.vmBounceD ?? bd) + (bd - (this.vmBounceD ?? bd)) * Math.min(1, dt * 12);
@@ -1196,10 +1425,10 @@ export class Game {
     const points = [];
     if (W && W.muzzleI > 0.5) points.push({ pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.02, range: 6 });
     if (W && W.explI > 1) points.push({ pos: W.explLight.position, color: W.explLight.color, intensity: W.explI * 0.004, range: 14 });
-    if (this.fx) this.fx.setFlash(flashVol && { ...flashVol, intensity: this.flash.intensity * 0.05 }, W && W.muzzleI > 0.5 ? { pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.05 } : null);
+    if (this.fx) this.fx.setFlash(flashVol && { ...flashVol, intensity: this.flash.intensity * 0.05 }, W && W.muzzleI > 0.5 ? { pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.05 } : null, W && W.explLight);
     const vm = W && (this.state === 'playing' || this.state === 'dead' || this.state === 'paused' || this.state === 'won') ? { scene: this.scene, camera: W.vmCam } : null;
     this.pipeline.render(this.scene, this.camera, vm, { flash: flashVol, fixtures: this.world.lights.volFixtures, points, moon: this.world.moon && { light: this.world.moon, dir: this.world.sky.moonDir, vol: this.map.atmosphere?.moonVol ?? 1 } }, dt, this.time,
-      () => this._reflect());
+      () => { this._reflect(); if (!this._warming) this.world.look(this.camera, null, this.zombies); });
   }
 
   // ===================================================================== HUD
@@ -1239,10 +1468,10 @@ export class Game {
       const n = Math.min(h.magMax, 40);
       $('ammo-pips').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < h.mag ? '' : 'spent'}"></i>`).join('');
     }
-    const slotKey = WEAPON_ORDER.map((k) => (W.owned[k] ? 1 : 0)).join('') + h.slot;
+    const slotKey = (this.mission ? 'c' : 's') + WEAPON_ORDER.map((k) => (W.owned[k] ? 1 : 0)).join('') + h.slot;
     if (this.hudCache.slots !== slotKey) {
       this.hudCache.slots = slotKey;
-      $('weapon-slots').innerHTML = WEAPON_ORDER.map((k, i) => `<div class="${k === h.slot ? 'active' : ''} ${W.owned[k] ? '' : 'locked'}">${i + 1} ${WEAPONS[k].name.split(' ')[0]}</div>`).join('');
+      $('weapon-slots').innerHTML = WEAPON_ORDER.map((k, i) => (this.mission && !W.owned[k]) ? '' : `<div class="${k === h.slot ? 'active' : ''} ${W.owned[k] ? '' : 'locked'}">${i + 1} ${WEAPONS[k].name.split(' ')[0]}</div>`).join('');
     }
     // crosshair
     const ch = $('crosshair');
@@ -1259,13 +1488,12 @@ export class Game {
     let prompt = '';
     const use = this.mission?.usable;
     if (use) prompt = `[HOLD F] ${this.mission.verbFor(use)} ${use.label}`;
-    else if (this.mission && this.mission.safe && !this.shopOpen) prompt = '[B] SUPPLY TERMINAL';
     else if (Wv.phase === 'prep' && !this.shopOpen) prompt = `[B] SUPPLY TERMINAL   ·   [ENTER] START WAVE NOW`;
     else if (h.mag === 0 && h.res === 0) prompt = 'OUT OF AMMO — SWITCH WEAPON';
     else if (h.mag <= Math.ceil(h.magMax * 0.2) && !h.reloading && h.res > 0) prompt = '[R] RELOAD';
     else if (P.medCharge >= 1 && P.hp < 50) prompt = '[H] INJECT STIM';
     this._set('interact-prompt', prompt);
-    if (this.shopOpen) { this._set('shop-timer', this.mission ? '—' : String(Math.ceil(Wv.prepT))); if (!this._shopAllowed()) this.closeShop(); }
+    if (this.shopOpen) { this._set('shop-timer', String(Math.ceil(Wv.prepT))); if (!this._shopAllowed()) this.closeShop(); }
     // fps / stats
     const fpsEl = $('fps');
     fpsEl.style.display = settings.showFps || this.showStats ? '' : 'none';

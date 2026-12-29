@@ -1,0 +1,28 @@
+// the flooded basement: pictures and checks. node watershot.mjs <prefix>  env: SCENES (tunnel,plant,morgue,stair,walk,shoot,horde,blast,dead), PORT, PROFILE, FLASH=0
+import { chromium } from 'playwright';
+const prefix = process.argv[2] || 'w_', scenes = (process.env.SCENES || 'tunnel,plant,morgue,stair').split(','), flash = process.env.FLASH !== '0';
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(); const errs = [];
+page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (/error|warn/i.test(m.type()) && !/X4000|X3557|X3595|GPU stall|ReadPixels/.test(m.text())) errs.push(m.text().slice(0, 1200)); });
+await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/?map=${process.env.MAP || 'staldric'}&quality=high`);
+await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 240000, polling: 300 });
+await page.addStyleTag({ content: '#hud{display:none!important}' });
+await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true; g.waves.prepT = 1e9; });
+const at = (x, z, yaw, pitch = -0.12, y = -4.65) => page.evaluate(([x, y, z, yaw, pitch, fl]) => { const g = window.__game, P = g.player; for (const q of [...g.zombies.active]) if (!q.decor) q.pos.set(1, -50, 1); P.pos.set(x, y, z); P.vel.set(0, 0, 0); P.yaw = yaw; P.pitch = pitch; g.flashOn = fl; }, [x, y, z, yaw, pitch, flash]);
+const shot = (n) => page.screenshot({ path: `test-shots/${prefix}${n}.png` }), wait = (ms) => page.waitForTimeout(ms);
+const horde = (n, d) => page.evaluate(([n, d]) => { const g = window.__game, P = g.player, T = ['walker', 'runner', 'walker', 'crawler', 'brute', 'walker']; for (let i = 0; i < n; i++) { const a = P.yaw + (i / n - 0.5) * 0.9, r = d + (i % 3) * 1.4; g.zombies.spawn(T[i % T.length], P.pos.x - Math.sin(a) * r, Math.min(25.4, Math.max(22.6, P.pos.z - Math.cos(a) * r)), { y: P.pos.y }); } }, [n, d]);
+const S = {
+  async tunnel() { await at(4, 24, -Math.PI / 2); await wait(1500); await shot('tunnel'); },
+  async plant() { await at(28, 45, 0.9); await wait(1500); await shot('plant'); },
+  async morgue() { await at(50, 39, 0.95); await wait(1500); await shot('morgue'); },
+  async stair() { await at(8, 16, Math.PI / 2, -0.35, -1.9); await wait(1500); await shot('stair'); },
+  async walk() { await at(6, 24, -Math.PI / 2, -0.5); await wait(600); await page.keyboard.down('KeyW'); await wait(1300); await shot('walk'); console.log('walk speed', await page.evaluate(() => { const P = window.__game.player; return [P.speed.toFixed(2), P.wade.toFixed(2)]; })); await page.keyboard.up('KeyW'); await page.evaluate(() => { window.__game.player.pitch = -0.9; }); await wait(250); await shot('walk2'); },
+  async shoot() { await at(6, 24, -Math.PI / 2, -0.3); await wait(900); await page.mouse.down(); await wait(260); await shot('shoot'); await page.mouse.up(); await wait(200); await shot('shoot2'); },
+  async horde() { await at(6, 24, -Math.PI / 2, -0.15); await horde(9, 6); await wait(1600); await shot('horde'); await wait(700); await shot('horde2'); },
+  async blast() { await at(6, 24, -Math.PI / 2, -0.1); await wait(500); await page.evaluate(() => { const g = window.__game, p = g.player.pos.clone(); p.x += 6; p.y += 0.1; g.weapons.explode(p); }); await wait(60); console.log('lit alive', await page.evaluate(() => { const L = window.__game.fx.lit; return JSON.stringify(Object.fromEntries(Object.entries(L).filter(([k, v]) => typeof v === 'number'))); })); await shot('blast'); await wait(200); await shot('blast2'); await wait(300); await shot('blast3'); },
+  async dead() { await at(6, 24, -Math.PI / 2, -0.35); await horde(6, 3.2); await wait(500); await page.evaluate(() => { const g = window.__game; for (const z of [...g.zombies.active]) if (!z.decor && !z.dead && z.pos.y > -10) z.damage(99999, 'torso', z.pos.clone().setY(z.pos.y + 1.2), z.pos.clone().sub(g.player.pos).normalize(), { bone: 'chest' }); }); await wait(4200); await page.evaluate(() => { const g = window.__game, z = g.zombies.active.filter((q) => !q.decor && q.dead && q.pos.y < 0).pop(), p = z.b.chest.getWorldPosition(z.pos.clone()); console.log(p.y); const P = g.player; P.pos.set(p.x - 2.2, -4.65, 24); P.vel.set(0, 0, 0); P.yaw = -Math.PI / 2; P.pitch = -0.5; }); await wait(900); await shot('dead'); console.log('chest above water', await page.evaluate(() => { const g = window.__game; return g.zombies.active.filter((q) => !q.decor && q.dead && q.pos.y < 0).map((z) => (z.b.chest.getWorldPosition(z.pos.clone()).y - g.level.water.y).toFixed(2)).join(' '); })); },
+};
+for (const s of scenes) await S[s]();
+if (process.env.TEX) console.log(await page.evaluate(() => { const g = window.__game, out = {}, gl = g.pipeline.renderer.getContext(); for (const p of g.pipeline.renderer.info.programs) { const n = gl.getProgramParameter(p.program, gl.ACTIVE_UNIFORMS); let k = 0; const names = []; for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(p.program, i); if ([gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_CUBE, gl.SAMPLER_CUBE_SHADOW].includes(u.type)) { k += u.size; names.push(u.name + 'x' + u.size); } } if (k > 15) out[p.cacheKey.slice(0, 60) + p.name + k] = names.join(' '); } return JSON.stringify(out, null, 1); }));
+console.log('fps', await page.evaluate(() => Math.round(window.__game.fps || 0)), 'errors', errs.length); for (const e of [...new Set(errs)].slice(0, 6)) console.log(e);
+await ctx.close();

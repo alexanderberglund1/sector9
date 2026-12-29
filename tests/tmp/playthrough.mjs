@@ -4,16 +4,19 @@
 // Screenshot with HUD at every step. env: Q (quality), CH (chapter id), PICK=1 also take pickups
 import { chromium } from 'playwright';
 const Q = process.env.Q || '';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+// PERF=1: uncapped 1920x1080, records every frame (perfrec.js): slow frames and what happened in them, frame time per step
+const PERF = !!process.env.PERF;
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: PERF ? { width: +(process.env.W || 1920), height: +(process.env.H || 1080) } : { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', ...(PERF ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = [];
 page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 300)); if (/\[mission\]/.test(m.text())) console.log(m.text()); });
 const MAPQ = (process.env.CH || 'ch0') === 'ch1' ? 'map=marrow' : '';
-await page.goto('http://127.0.0.1:5173/?' + [Q ? 'quality=' + Q : '', MAPQ].filter(Boolean).join('&'));
+await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/?` + [Q ? 'quality=' + Q : '', MAPQ].filter(Boolean).join('&'));
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 600000, polling: 500 });
-await page.evaluate((ch) => {
-  const g = window.__game; g.testMode = true; g.startChapter(ch, false); g.player.god = true; g.input.locked = true; g.flashOn = true;
+if (PERF) await page.addScriptTag({ path: new URL('./perfrec.js', import.meta.url).pathname.replace(/^\/(\w:)/, '$1') });
+await page.evaluate(([ch, surv]) => {
+  const g = window.__game; g.testMode = true; if (surv) { g.startRun('standard'); g.waves.wave = 3; g.waves.prepT = 0; } else g.startChapter(ch, false); g.player.god = true; g.input.locked = true; g.flashOn = true;
   const L = g.level;
   // BFS over walkable cells (8-neighbour, no corner cutting) -> list of cell centres
   window.__path = (sx, sz, tx, tz) => {
@@ -46,7 +49,7 @@ await page.evaluate((ch) => {
     }
     return n;
   };
-}, process.env.CH || 'ch0');
+}, [process.env.CH || 'ch0', !!process.env.SURV]);
 const sleep = (ms) => page.waitForTimeout(ms);
 // FROM=step POS=x,z: restart the mission at a later step (as a checkpoint resume would)
 if (process.env.FROM) {
@@ -99,8 +102,14 @@ async function holdF(maxS = 8) {
   await page.evaluate(() => window.__game.input.keys.delete('KeyF'));
   return used;
 }
+// SURV=<seconds>: the same bot in Survival (from wave 4) on this chapter's map, for comparison
+if (process.env.SURV) {
+  const t0 = Date.now(), spots = await page.evaluate(() => window.__game.level.map.spawns.map((s) => [s[0], s[1]]));
+  for (let k = 0; Date.now() - t0 < process.env.SURV * 1000; k++) { const s = spots[(k * 5) % spots.length]; await walkTo(s[0], s[1], 1.5, 20); await page.evaluate(() => { const w = window.__game.waves; if (w.phase === 'prep') w.prepT = 0; }); }
+  console.log(await page.evaluate(() => window.__perfReport())); await ctx.close(); process.exit(0);
+}
 const stepInfo = () => page.evaluate(() => { const g = window.__game, M = g.mission; if (!M || !M.step) return { done: M?.done, state: g.state }; const wp = M.waypoint; return { i: M.i, obj: M.step.obj, type: M.step.type, wp: wp && [wp.x, wp.z], label: M.waypointLabel, state: g.state, hp: g.player.hp, cp: !!g.campaignCheckpoint }; });
-const shot = async (name) => { await page.screenshot({ path: `test-shots/pt_${Q || 'def'}_${name}.png` }); };
+const shot = async (name) => { if (PERF) return; await page.screenshot({ path: `test-shots/pt_${Q || 'def'}_${name}.png` }); };
 
 let guard = 0, lastI = -1;
 while (guard++ < 60) {
@@ -174,5 +183,6 @@ await sleep(4000);
 const end = await page.evaluate(() => ({ state: window.__game.state, title: document.getElementById('go-title')?.textContent, sub: document.getElementById('go-sub')?.textContent, stats: window.__game.stats }));
 console.log('END', JSON.stringify(end));
 await shot('zz_end');
+if (PERF) console.log(await page.evaluate(() => window.__perfReport()));
 console.log(errs.length ? errs.slice(0, 10).join('\n') : 'no console errors');
 await ctx.close();

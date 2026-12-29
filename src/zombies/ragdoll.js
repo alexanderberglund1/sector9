@@ -175,7 +175,7 @@ export class Ragdoll {
     if (this.asleep) return false;
     this.acc += Math.min(dt, 0.1);
     let moved = 0, stepped = false;
-    const p = this.p, o = this.o, V = this.v, c = this.contact, n = PARTS.length;
+    const p = this.p, o = this.o, V = this.v, c = this.contact, n = PARTS.length, W = level.water;
     while (this.acc >= STEP) {
       this.acc -= STEP; this.t += STEP; stepped = true;
       // air drag early, heavier damping as it settles (stops jitter and lets it sleep)
@@ -185,6 +185,11 @@ export class Ragdoll {
         const k = i * 3;
         o[k] = p[k]; o[k + 1] = p[k + 1]; o[k + 2] = p[k + 2];
         V[k] *= damp; V[k + 1] = V[k + 1] * damp + G * STEP; V[k + 2] *= damp;
+        if (W && p[k + 1] < W.y && W.over(p[k], p[k + 1], p[k + 2]) > 0) {      // water: the trunk floats low, limbs hang, everything moves through syrup
+          const sub = Math.min(1, (W.y - p[k + 1]) / 0.16), trunk = i < 5 ? 1.16 : 0.97, q = 1 - 0.09 * sub;
+          if (V[k + 1] < -1.4 && !this.splashed) { this.splashed = true; W.drop(p[k], p[k + 2], 5); }
+          V[k] *= q; V[k + 1] = V[k + 1] * q - G * STEP * sub * trunk; V[k + 2] *= q;
+        }
         p[k] += V[k] * STEP; p[k + 1] += V[k + 1] * STEP; p[k + 2] += V[k + 2] * STEP;
         c[i] = 0;
       }
@@ -274,6 +279,6 @@ export class Ragdoll {
       const qSh = limb('shin' + s, kn, an, qT, rr('kn' + s), rr('an' + s));
       limb('foot' + s, an, to, qSh, rr('an' + s), rr('to' + s));
     }
-    B.jaw.rotation.set(0.35, 0, 0);
+    B.jaw.rotation.set(0.35 * (this.z.assets.variant.jaw || 1), 0, 0);
   }
 }

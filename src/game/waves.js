@@ -111,7 +111,7 @@ export class WaveDirector {
     this.spawnCd -= dt;
     const alive = g.zombies.alive;
     if (this.queue.length && this.spawnCd <= 0 && alive < this.cap) {
-      const burst = Math.random() < 0.3 ? 3 : 1;
+      const burst = Math.max(this.burstN || 0, Math.random() < 0.3 ? 3 : 1); this.burstN = 0;
       for (let i = 0; i < burst && this.queue.length && g.zombies.alive < this.cap; i++) {
         const p = this.spawnPoint();
         if (!p) break;
@@ -127,6 +127,9 @@ export class WaveDirector {
       g.onWaveCleared(this.wave);
     }
   }
+
+  /** a shrieker's scream brings the next ones of the wave in at once, a little over the usual crowd */
+  onScream() { if (this.phase === 'combat' && this.queue.length) { this.spawnCd = 0; this.burstN = Math.min(this.queue.length, 3 + Math.floor(this.wave / 4)); } }
 
   onKill() { this.killed++; }
 

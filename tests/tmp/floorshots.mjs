@@ -3,7 +3,8 @@ import { chromium } from 'playwright';
 const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = []; page.on('pageerror', (e) => errs.push(e.message));
-await page.goto(`http://127.0.0.1:5173/?map=${process.env.MAP || 'floortest'}&quality=high`);
+if (process.env.GI) await page.route('**/gi/gi_*.json', (r) => r.fulfill({ path: process.env.GI, contentType: 'application/json' }));   // env GI: reuse one baked file while a layout changes
+await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/?map=${process.env.MAP || 'floortest'}&quality=high`);
 await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
 await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true; g.waves.prepT = 1e9; document.querySelectorAll('#hud, .hud').forEach((e) => (e.style.opacity = 0)); });
 const Q = Math.PI / 4;

@@ -2,10 +2,11 @@
 import * as THREE from 'three';
 import { buildZombieGeometry, geometryFromData } from './body.js';
 import { createZombieMaterial, randomizeLook } from './zmaterial.js';
+import { loadZombieModel } from './zmodel.js';
 import { rayShield } from './riotgear.js';
 import { Zombie, ZTYPES } from './zombie.js';
 
-const TYPES = Object.keys(ZTYPES);
+const TYPES = Object.keys(ZTYPES), MODELLED = new URLSearchParams(location.search).has('oldz') ? [] : ['walker', 'runner', 'crawler', 'brute', 'riot', 'screamer', 'patient', 'boss'];   // sculpted in Blender
 const _ab = new THREE.Vector3(), _ao = new THREE.Vector3();
 
 /** ray vs capsule (iq). returns t or -1 */
@@ -45,7 +46,8 @@ export class ZombieManager {
     let done = 0;
     const tick = () => progress(done / TYPES.length, `Growing specimens — ${done} / ${TYPES.length}`);
     tick();
-    const queue = [...TYPES], n = Math.max(1, Math.min(TYPES.length, (navigator.hardwareConcurrency || 4) - 1, 4));
+    await Promise.all(MODELLED.map(async (t) => { const a = await loadZombieModel(t); if (a) { this.assets[t] = a; done++; tick(); } }));
+    const queue = TYPES.filter((t) => !this.assets[t]), n = Math.max(1, Math.min(TYPES.length, (navigator.hardwareConcurrency || 4) - 1, 4));
     const runWorker = () => new Promise((resolve) => {
       let w;
       try { w = new Worker(new URL('./bodyworker.js', import.meta.url), { type: 'module' }); } catch { resolve(); return; }
@@ -66,12 +68,13 @@ export class ZombieManager {
     progress(1, 'Specimens ready');
   }
 
-  get alive() { let n = 0; for (const z of this.active) if (z.alive && !z.decor) n++; return n; }
+  get alive() { let n = 0; for (const z of this.active) if (z.alive && !z.decor && z.state !== 'lie') n++; return n; }
 
   spawn(type, x, z, opts = {}) {
     let zb = this.pool[type].find((o) => !o.active);
     if (!zb) {
-      zb = new Zombie(type, this.assets[type], createZombieMaterial());
+      const A = this.assets[type];
+      zb = new Zombie(type, A.alt ? { ...A, lods: A.alt[this.pool[type].length % 2] } : A, A.makeMaterial ? A.makeMaterial() : createZombieMaterial());
       this.pool[type].push(zb);
     }
     randomizeLook(zb.material, type);
@@ -128,7 +131,7 @@ export class ZombieManager {
     this.frame++;
     this._hash();
     ctx.neighbors = (z) => this.neighbors(z);
-    const cam = camera.position;
+    const cam = camera.position, L = ctx.level, sight = L.multi ? L.sightMask : undefined;
     let corpses = 0;
     for (let i = this.active.length - 1; i >= 0; i--) {
       const z = this.active[i];
@@ -138,12 +141,22 @@ export class ZombieManager {
         if (z.corpseT > 21) { this.release(z); continue; }
       }
       z.setLOD(cam.distanceTo(z.pos), this.q.zombieLodBias);
+      // stacked maps: nothing is drawn on a storey the camera cannot see (on stairs: either storey)
+      if (sight !== undefined) z.mesh.visible = ((sight >> L.floorAt(z.pos.x, z.pos.y, z.pos.z) | sight >> L.floorAt(z.pos.x, z.pos.y + 1.6, z.pos.z)) & 1) === 1;
       z.mesh.updateMatrixWorld(true);
     }
     // cap corpses
     if (corpses > 14) {
       const dead = this.active.filter((z) => z.dead && !z.decor).sort((a, b) => b.corpseT - a.corpseT);
-      for (let i = 0; i < corpses - 14; i++) dead[i].corpseT = Math.max(dead[i].corpseT, 18);
+      for (let i = 0; i < dead.length - 14; i++) dead[i].corpseT = Math.max(dead[i].corpseT, 18);
+    }
+  }
+
+  /** before each scene pass: do not draw bodies in rooms this camera cannot see (their shadows stay) */
+  look(vis, seen) {
+    for (const z of this.active) {
+      const h = z.bones[0].position, s = z.mesh.scale.x, c = Math.cos(z.mesh.rotation.y), n = Math.sin(z.mesh.rotation.y), p = z.mesh.position;
+      z.mesh.layers.mask = !seen || vis.seesBody(seen, p.x + (h.x * c + h.z * n) * s, p.y + h.y * s, p.z + (h.z * c - h.x * n) * s, 1.0 * s) ? 1 : 0;
     }
   }
 
@@ -155,7 +168,7 @@ export class ZombieManager {
       if (z.dead && !opts.corpses) continue;
       if (opts.exclude && opts.exclude.has(z)) continue;
       // broad phase: sphere around torso
-      const cx = z.pos.x - o.x, cy = z.pos.y + 1.0 * z.scale - o.y, cz = z.pos.z - o.z;
+      const cx = z.pos.x - o.x, cy = z.pos.y + (z.lie > 0.5 && !z.dead ? 0.35 : 1.0) * z.scale - o.y, cz = z.pos.z - o.z;
       const tca = cx * d.x + cy * d.y + cz * d.z;
       if (tca < -1.5 || tca > maxT + 1.5) continue;
       const d2 = cx * cx + cy * cy + cz * cz - tca * tca;

@@ -1,7 +1,7 @@
 // Combat & environment effects: decals, particles (lit + additive), shell casings,
 // gore chunks, tracers, explosions.
 import * as THREE from 'three';
-import { patchMaterial, SHARED, GI_PARS } from '../render/materials.js';
+import { patchMaterial, SHARED, GI_PARS, FEATURES } from '../render/materials.js';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _z = new THREE.Vector3(0, 0, 1), _e = new THREE.Euler();
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -35,7 +35,7 @@ class Decals {
           if (vCell < 5.5) roughnessFactor = mix(0.1, 0.6, vAge);
           if (vCell > 9.5 && vCell < 10.5) roughnessFactor = 0.02;`);
     };
-    mat.customProgramCacheKey = () => 'decal-v2';
+    mat.customProgramCacheKey = () => 'decal-v2' + (FEATURES.water ? 'w' : '');
     this.mat = mat;
     const geo = new THREE.PlaneGeometry(1, 1);
     this.cell = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
@@ -123,7 +123,7 @@ const PF_LIT = /* glsl */`
 varying vec2 vUv; varying vec4 vCol; varying vec3 vWorld;
 uniform sampler2D uNoise; uniform float uTime;
 uniform vec3 fPos, fDir, fColor; uniform float fCos, fOn;
-uniform vec3 mPos, mColor;
+uniform vec3 mPos, mColor, ePos, eColor;
 ${GI_PARS}
 void main(){
   vec2 c = vUv - 0.5;
@@ -140,6 +140,7 @@ void main(){
     L += fColor * smoothstep(fCos, fCos + 0.08, ca) / (ld * ld + 0.5) * 0.25;
   }
   vec3 mv = vWorld - mPos; L += mColor / (dot(mv, mv) + 0.3) * 0.25;
+  mv = vWorld - ePos; L += eColor / (dot(mv, mv) + 1.0);   // a blast lights its own smoke and spray
   gl_FragColor = vec4(vCol.rgb * L, a);
 }`;
 
@@ -270,6 +271,7 @@ export class Effects {
     this.flashU = {
       fPos: { value: new THREE.Vector3() }, fDir: { value: new THREE.Vector3(0, 0, -1) }, fColor: { value: new THREE.Color() }, fCos: { value: 0.9 }, fOn: { value: 0 },
       mPos: { value: new THREE.Vector3(0, -100, 0) }, mColor: { value: new THREE.Color(0, 0, 0) },
+      ePos: { value: new THREE.Vector3(0, -100, 0) }, eColor: { value: new THREE.Color(0, 0, 0) },
     };
     this.decals = new Decals(scene, texgen, q.decals);
     this.lit = new Particles(scene, q.particles, 'lit', this.flashU);
@@ -291,8 +293,42 @@ export class Effects {
     this.onSound = null; // (name, pos, opts)
   }
 
-  setFlash(fl, muzzle) {
+  /** standing water: droplets and gore stop at the surface, blood spreads in it instead of staining a floor */
+  setWater(w) {
+    this.water = w;
+    const g0 = this.lit.ground, add = this.decals.add.bind(this.decals);
+    this.lit.ground = this.add.ground = (x, y, z) => { const g = g0(x, y, z); return y > w.y - 0.03 && g < w.y && w.at(x, z) ? w.y : g; };
+    this.decals.add = (p, n, cell, size, opts) => {
+      if (p.y < w.y + 0.02 && p.y > w.y - w.depth - 0.3 && w.at(p.x, p.z)) {
+        if (n.y > 0.5 && !opts?.static) { if (cell < 6) { w.blood(p.x, p.z, size); w.poke(p.x, p.z, 0.06, 0.006); } return; }
+        if (cell >= 6 && cell <= 8) return;      // bullet holes and soot under water: nobody sees them
+      }
+      add(p, n, cell, size, opts);
+    };
+  }
+
+  /** something hits the water: a crown of droplets and mist. k = size (1 = a rifle bullet) */
+  splash(x, y, z, k = 1) {
+    const pos = new THREE.Vector3(x, y + 0.01, z), n = Math.round(9 + 9 * Math.min(k, 4));
+    for (let i = 0; i < n; i++) {
+      const a = rand(0, 6.283), o = rand(0.15, 0.75) * Math.sqrt(k), up = rand(1.2, 3.6) * Math.sqrt(k);
+      this.lit.emit({ pos, vel: new THREE.Vector3(Math.cos(a) * o, up, Math.sin(a) * o), life: 1.4, size: rand(0.006, 0.016) * Math.min(1.8, 0.7 + k * 0.3), color: [0.72, 0.76, 0.74], alpha: 0.75, grav: 9.8, stretch: 0.02, onFloor: () => {} });
+    }
+    for (let i = 0; i < 1 + k; i++) this.lit.emit({ pos, vel: new THREE.Vector3(rand(-0.2, 0.2), rand(0.7, 1.7) * Math.sqrt(k), rand(-0.2, 0.2)), life: rand(0.3, 0.6), size: 0.05 * Math.sqrt(k), grow: 0.35 * Math.sqrt(k), color: [0.6, 0.64, 0.62], alpha: 0.34, drag: 3, grav: 3 });
+  }
+
+  /** a charge going off under or on the water: a white column that falls back as rain */
+  waterBlast(x, y, z) {
+    const pos = new THREE.Vector3(x, y + 0.02, z), C = [1.9, 2.0, 1.94];
+    for (let i = 0; i < 60; i++) { const a = rand(0, 6.283), o = rand(0, 0.8), up = rand(2, 5.8); this.lit.emit({ pos, vel: new THREE.Vector3(Math.cos(a) * o, up, Math.sin(a) * o), life: rand(0.7, 1.25), size: rand(0.10, 0.24), grow: 0.7, color: C, alpha: 0.85, grav: 9.8, stretch: 0.05, fade: 1 }); }   // the column
+    for (let i = 0; i < 40; i++) { const a = i / 40 * 6.283 + rand(-0.1, 0.1), o = rand(2, 3.4); this.lit.emit({ pos, vel: new THREE.Vector3(Math.cos(a) * o, rand(1.8, 3.6), Math.sin(a) * o), life: rand(0.5, 0.8), size: rand(0.08, 0.18), grow: 0.8, color: C, alpha: 0.7, grav: 9.8, stretch: 0.04, fade: 1 }); }   // the crown
+    for (let i = 0; i < 14; i++) this.lit.emit({ pos: new THREE.Vector3(x + rand(-0.8, 0.8), y + rand(0.2, 1.4), z + rand(-0.8, 0.8)), vel: new THREE.Vector3(rand(-0.6, 0.6), rand(0.1, 0.8), rand(-0.6, 0.6)), life: rand(1.6, 3), size: 0.5, grow: 0.7, color: [1.2, 1.26, 1.22], alpha: 0.22, drag: 1.5, fade: 2 });   // hanging mist
+    for (let i = 0; i < 90; i++) { const a = rand(0, 6.283), o = rand(0.5, 4.5); this.lit.emit({ pos, vel: new THREE.Vector3(Math.cos(a) * o, rand(2, 8), Math.sin(a) * o), life: 2.2, size: rand(0.012, 0.035), color: [0.72, 0.76, 0.74], alpha: 0.8, grav: 9.8, stretch: 0.02, onFloor: (p) => { if (Math.random() < 0.25) this.water?.poke(p.x, p.z, 0.08, 0.008); } }); }
+  }
+
+  setFlash(fl, muzzle, blast) {
     const u = this.flashU;
+    if (blast && blast.intensity > 1) { u.ePos.value.copy(blast.position); u.eColor.value.copy(blast.color).multiplyScalar(blast.intensity * 0.02); } else u.eColor.value.setRGB(0, 0, 0);
     u.fOn.value = fl && fl.on ? 1 : 0;
     if (fl && fl.on) { u.fPos.value.copy(fl.pos); u.fDir.value.copy(fl.dir); u.fColor.value.copy(fl.color).multiplyScalar(fl.intensity); u.fCos.value = Math.cos(fl.angle); }
     if (muzzle && muzzle.intensity > 0) { u.mPos.value.copy(muzzle.pos); u.mColor.value.copy(muzzle.color).multiplyScalar(muzzle.intensity); }
@@ -451,7 +487,7 @@ export class Effects {
     }
     for (let i = 0; i < 28; i++) {     // ground ring: dust and grit thrown along the forecourt
       const a = rand(0, 6.283), v = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(rand(9, 18) * S);
-      this.lit.emit({ pos: new THREE.Vector3(P.x, 0.4, P.z), vel: v.setY(rand(0.3, 1.2)), life: rand(1.4, 2.6), size: rand(0.8, 1.4) * S, grow: 2.2, color: [0.16, 0.14, 0.12], alpha: 0.6, drag: 2.6, fade: 2 });
+      this.lit.emit({ pos: new THREE.Vector3(P.x, this.groundY(P) + 0.4, P.z), vel: v.setY(rand(0.3, 1.2)), life: rand(1.4, 2.6), size: rand(0.8, 1.4) * S, grow: 2.2, color: [0.16, 0.14, 0.12], alpha: 0.6, drag: 2.6, fade: 2 });
     }
     for (let i = 0; i < 36; i++) {     // burning debris
       const v = new THREE.Vector3(rand(-1, 1), rand(0.6, 1.8), rand(-1, 1)).multiplyScalar(rand(6, 16) * S);

@@ -1,4 +1,5 @@
 // Campaign "Containment Breach": chapter list and mission scripts.
+import { ch2 } from './ch2.js';
 //
 // A chapter is a list of steps run in order by Mission (mission.js). Step fields:
 //   obj        objective text shown in the HUD
@@ -14,7 +15,6 @@
 //   radio      lines played when the step starts: [speaker, text]
 //   done       lines played when the step completes
 //   checkpoint save a checkpoint when the step starts (retry resumes here)
-//   safe       supply terminal (B) usable during this step once no zombies are alive
 //   pause      seconds to wait after completion before the next step starts
 //   power      zone power when the step starts: { zoneKey: 'normal' | 'dark' | 'red' | 'flicker' | 'off' }
 //              (powerDone: when it completes; on a point: when it is used; chapter.power: at the start)
@@ -29,12 +29,21 @@
 //              Zombies go for it when it is the closer target; its death fails the mission.
 //              npc on any other step keeps it with you (following); npcLeave sends it away
 
+//   f          storey of at/zone/to/points on stacked maps (0 = lowest); npcAt and spawn take it as their last entry
+//   beds       [{ zone, n }]: Patients lie down in that room's free beds; wake: zone key — they all get up when the step completes
+//   call       kill/hold: { mix, n } — what every scream of a shrieker brings running; shriek: { at } — a scream when the step completes
+//   lines      [[seconds, speaker, text]] — said that far into the step
+//   heli       { land: [x, z], y, from | landed } — the helicopter; type 'ride' flies you out in it (time, shells)
+
 // voice: placeholder text-to-speech casting (sex, pick = which matching system voice, pitch, rate)
 export const SPEAKERS = {
   VALE: { name: 'DR. INES VALE', color: '#7fd6ff', voice: { sex: 'f', pick: 0, pitch: 1.05, rate: 1.04 } },
   OKOYE: { name: 'CPT. MARA OKOYE', color: '#ffc46b', voice: { sex: 'f', pick: 1, pitch: 0.82, rate: 0.98 } },
   PA: { name: 'FACILITY P.A.', color: '#c8c8c0', voice: { sex: 'm', pick: 0, pitch: 0.7, rate: 0.9 } },
   REYES: { name: 'SGT. ELI REYES', color: '#a6dd8a', voice: { sex: 'm', pick: 1, pitch: 0.92, rate: 1.02 } },
+  HOLLIS: { name: 'TESS HOLLIS', color: '#8fe0d0', voice: { sex: 'f', pick: 2, pitch: 1.12, rate: 1.05 } },
+  PILOT: { name: 'DUSTOFF TWO', color: '#c9d3a0', voice: { sex: 'm', pick: 2, pitch: 1.0, rate: 1.12 } },
+  HARKER: { name: 'COL. A. HARKER', color: '#e0705c', voice: { sex: 'm', pick: 0, pitch: 0.62, rate: 0.92 } },
 };
 
 const GEN_A = [8.45, 1.05, 36.5], GEN_B = [8.45, 1.05, 47.0], BREAKER = [16.45, 1.25, 50.1];
@@ -54,8 +63,9 @@ const ch0 = {
     vaultHall: { cells: [63, 29, 64, 29] },  // corridor -> specimen vault
     vaultLab: { cells: [57, 42, 57, 43] },   // lab B -> specimen vault
   },
-  // optional: supply caches (ammo, armor, a grenade, credits) and intel documents
+  // optional: supply caches (ammo, armor, a grenade) and intel documents
   pickups: [
+    { id: 'c_corridor', kind: 'cache', at: [15.2, 0, 26.5], face: [0, 1], label: 'SUPPLY CACHE' },
     { id: 'c_bay', kind: 'cache', at: [27.85, 0, 16.4], face: [-1, 0], label: 'SUPPLY CACHE' },
     { id: 'c_lockers', kind: 'cache', at: [28.6, 0, 45.8], face: [-1, 0], label: 'SUPPLY CACHE' },
     { id: 'c_pump', kind: 'cache', at: [66.4, 0, 20.6], face: [0, -1], label: 'SUPPLY CACHE' },
@@ -83,7 +93,7 @@ const ch0 = {
       done: [['VALE', 'The lockdown sealed it. Security keeps an override keycard — try the Security Office, it\'s just down the corridor.']],
     },
     {
-      obj: 'FIND THE LOCKDOWN OVERRIDE KEYCARD', type: 'interact', hold: 0.8, verb: 'TAKE', safe: true,
+      obj: 'FIND THE LOCKDOWN OVERRIDE KEYCARD', type: 'interact', hold: 0.8, verb: 'TAKE',
       points: [{ kind: 'keycard', at: [25.95, 0.765, 33.25], zone: 'office', label: 'OVERRIDE KEYCARD' }],
       horde: { mix: { walker: 3, crawler: 1 }, total: 4, rate: [5, 9], cap: 3, minD: 14 },
     },
@@ -136,12 +146,12 @@ const ch0 = {
       horde: { mix: { walker: 4, crawler: 1, runner: 2 }, total: Infinity, rate: [0.8, 2.0], cap: 15, minD: 11, mods: { hpMul: 1.05, speedMul: 1.04, dmgMul: 1.05 } },
       done: [
         ['PA', 'Blast doors sealed. Lab B isolated.'],
-        ['VALE', 'They\'re holding. I owe you my life. Catch your breath — there\'s a supply terminal in the corridor.'],
+        ['VALE', 'They\'re holding. I owe you my life. Catch your breath — there\'s a supply cache in the corridor.'],
       ],
       pause: 3,
     },
     {
-      obj: 'GET INTO LAB B', type: 'reach', zone: 'lab', checkpoint: true, safe: true,
+      obj: 'GET INTO LAB B', type: 'reach', zone: 'lab', checkpoint: true,
       radio: [
         ['VALE', 'One more thing. My research drive is in the Specimen Vault, beside Subject 09\'s tank. Everything we know about this strain is on it.'],
         ['VALE', 'The vault\'s corridor door is locked down for good. There\'s a service door from Lab B — coded. Marsh kept the code in his notebook. He was... careless like that.'],
@@ -178,7 +188,7 @@ const ch0 = {
       pause: 2,
     },
     {
-      obj: 'ESCAPE THROUGH THE LOADING DOCK', type: 'reach', at: [12.8, 2.4], r: 2.6, safe: true,
+      obj: 'ESCAPE THROUGH THE LOADING DOCK', type: 'reach', at: [12.8, 2.4], r: 2.6,
       radio: [
         ['VALE', 'The north dock door is jammed half open. Get out — the army is setting up a quarantine line outside.'],
         ['VALE', 'Find me topside. I\'ll send you a meeting point.'],
@@ -259,7 +269,7 @@ const ch1 = {
       ],
     },
     {
-      obj: 'GET TO THE MARROW CREEK POLICE STATION', type: 'reach', zone: 'police', checkpoint: true, safe: true,
+      obj: 'GET TO THE MARROW CREEK POLICE STATION', type: 'reach', zone: 'police', checkpoint: true,
       radio: [
         ['OKOYE', 'The station is on the south side of Main Street. Be advised: the county sent a riot unit into Main on the first night.'],
         ['OKOYE', 'They\'re still out there. They still have their shields. Don\'t trade rounds with the shields — flank them, or take the legs.'],
@@ -294,7 +304,7 @@ const ch1 = {
       pause: 2,
     },
     {
-      obj: 'TAKE THE SCREENING KITS', type: 'interact', hold: 1.2, verb: 'TAKE', npc: 'reyes', npcAt: [114.6, 106.8], safe: true,
+      obj: 'TAKE THE SCREENING KITS', type: 'interact', hold: 1.2, verb: 'TAKE', npc: 'reyes', npcAt: [114.6, 106.8],
       points: [{ kind: 'case', at: [113.0, 1.31, 105.0], face: [1, 0], label: 'SCREENING KITS' }],
       done: [
         ['REYES', 'That\'s all of them. Okoye won\'t open the gate with half the town on our heels, though.'],
@@ -365,7 +375,7 @@ const planned = (num, id, title, location, briefing) => ({ id, num, title, map: 
 export const CHAPTERS = [
   ch0,
   ch1,
-  planned(2, 'ch2', 'ST. ALDRIC HOSPITAL', 'St. Aldric General · 05:10', 'The first patients came in three weeks ago. All of them worked for Halvard. Find Vale\'s notes in the records wing before the hospital is lost.'),
+  ch2,
   planned(3, 'ch3', 'UNDER THE CITY', 'Line 4 maintenance tunnels · 07:55', 'The streets are gone. The only way across the river is the old subway line — if you can get a train moving.'),
   planned(4, 'ch4', 'SALTWATER', 'Pier 9 container yard · 11:20', 'A boat is waiting at the harbor. It will not wait long. Okoye\'s unit has gone quiet.'),
   planned(5, 'ch5', 'ORIGIN', 'Halvard deep lab · ??:??', 'Beneath the harbor lies the lab where the strain was born — and the first infected, Subject Zero.'),

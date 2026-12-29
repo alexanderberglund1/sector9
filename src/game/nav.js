@@ -13,7 +13,7 @@ let DOFF = new Int32Array(8);   // index offsets per direction (depend on the ma
 export class FlowField {
   constructor(level) {
     this.level = level;
-    DOFF = Int32Array.from(DIRS, ([dx, dz]) => dz * W + dx);
+    this.use();
     this.F = level.F || 1; this.WD = W * D;
     const N = this.F * W * D;
     this.dist = new Float64Array(N).fill(Infinity);  // f64: heap keys are f64, f32 rounding would skip nodes
@@ -27,6 +27,9 @@ export class FlowField {
       this.wallCost[f * this.WD + z * W + x] = n * 0.12;
     }
   }
+
+  /** this field's map is the one being played (several can be in memory) */
+  use() { DOFF = Int32Array.from(DIRS, ([dx, dz]) => dz * W + dx); }
 
   /** py: the target's world height (picks its floor on stacked maps) */
   update(px, pz, py = 0) {
@@ -132,7 +135,9 @@ export class FlowField {
       let b = 0;
       if (wk[c]) for (let i = 0; i < 8; i++) {
         const [dx, dz] = DIRS[i], nx = x + dx, nz = z + dz;
-        if (ok(nx, nz, f) && meets(x, z, f, nx, nz, f)) {
+        if (ok(nx, nz, f) && meets(x, z, f, nx, nz, f) && (dx && dz
+          ? L.passable(x, z, dx, 0, f) && L.passable(x, z, 0, dz, f) && L.passable(nx, z, 0, dz, f) && L.passable(x, nz, dx, 0, f) && L.straight(x, z, nx, nz, f)
+          : L.passable(x, z, dx, dz, f))) {
           if (!(dx && dz && (!ok(x + dx, z, f) || !ok(x, z + dz, f) || !meets(x, z, f, x + dx, z, f) || !meets(x, z, f, x, z + dz, f)))) b |= 1 << i;
         }
         // stairs: a straight step onto the neighbouring cell of the floor above / below
@@ -157,6 +162,20 @@ export class FlowField {
     const cx = Math.floor(x), cz = Math.floor(z);
     if (cx < 0 || cz < 0 || cx >= W || cz >= D) return Infinity;
     return this.dist[f * this.WD + cz * W + cx];
+  }
+
+  /** follow the field from (x, z) on floor f, cell by cell: visit(x, z, f) returns true to stop */
+  trace(x, z, f, visit, max = 500) {
+    let c = f * this.WD + Math.floor(z) * W + Math.floor(x);
+    if (!(c >= 0 && c < this.dist.length)) return;
+    if (!isFinite(this.dist[c])) { let b = Infinity, k = c; for (let i = 0; i < 8; i++) { const n = c + DOFF[i]; if (this.dist[n] < b) { b = this.dist[n]; k = n; } } if (k === c) return; c = k; }
+    for (let n = 0; n < max; n++) {
+      let best = this.dist[c], to = -1; const mk = this.mask[c];
+      for (let i = 0; i < 8; i++) if (mk & (1 << i)) { const q = c + DOFF[i]; if (this.dist[q] < best) { best = this.dist[q]; to = q; } }
+      if (this.linkStart) for (let k = this.linkStart[c]; k < this.linkStart[c + 1]; k++) { const q = this.linkTo[k]; if (this.dist[q] < best) { best = this.dist[q]; to = q; } }
+      if (to < 0) return;
+      c = to; const r = c % this.WD; if (visit(r % W, Math.floor(r / W), Math.floor(c / this.WD))) return;
+    }
   }
 
   /** next waypoint (world coords) for an agent at (x,z) on floor f; out = {x,z,f} */
@@ -195,6 +214,7 @@ export class FlowField {
   }
 }
 
+const _spot = { x: 0, z: 0 };
 FlowField.prototype._waypointMulti = function (x, z, out, f) {
   const L = this.level, WD = this.WD, dist = this.dist, mask = this.mask, ls = this.linkStart, lt = this.linkTo;
   let c = f * WD + Math.floor(z) * W + Math.floor(x);
@@ -220,16 +240,22 @@ FlowField.prototype._waypointMulti = function (x, z, out, f) {
       const d = dist[f * WD + nz * W + nx];
       if (d < best) { best = d; bx = nx; bz = nz; }
     }
-    out.x = bx + 0.5; out.z = bz + 0.5; return best < Infinity;
+    L.spotIn(bx, bz, f, out); return best < Infinity;
   }
-  out.x = cx + 0.5; out.z = cz + 0.5;
+  L.spotIn(cx, cz, f, out);
   for (let step = 0; step < 6; step++) {
     const n = next(c);
     if (n === c) break;
     const nf = (n / WD) | 0, r = n - nf * WD, nx = r % W, nz = (r / W) | 0;
     if (nf !== f) { if (step === 0) { out.x = nx + 0.5; out.z = nz + 0.5; out.f = nf; } break; }   // a stair link: walk onto it, then re-plan
     c = n;
-    if (step === 0 || L.walkLine(x, z, nx + 0.5, nz + 0.5, f)) { out.x = nx + 0.5; out.z = nz + 0.5; } else break;
+    L.spotIn(nx, nz, f, _spot);
+    // a prop between here and the next cell: line up on this cell's own standing point first
+    if (step === 0 && L.fit && !L.walkLine(x, z, _spot.x, _spot.z, f)) {
+      const ox = out.x, oz = out.z;
+      if (Math.hypot(ox - x, oz - z) > 0.15 && L.walkLine(ox, oz, _spot.x, _spot.z, f)) break;
+    }
+    if (step === 0 || L.walkLine(x, z, _spot.x, _spot.z, f)) { out.x = _spot.x; out.z = _spot.z; } else break;
   }
   return true;
 };

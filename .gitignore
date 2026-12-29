@@ -1,6 +1,9 @@
 node_modules
 dist
 test-shots
-test-profile
+test-profile*
 dist-soak
 ROADMAP.md
+tools/blender/work
+tools/blender/__pycache__
+dist-desktop

@@ -1,0 +1,15 @@
+// the production build the way GitHub Pages serves it (under /sector9/), or the live site: URL=https://... . Loads every map, starts Chapter 2, reports failed requests
+import { chromium } from 'playwright';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
+let url = process.env.URL, srv; const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp' };
+if (!url) { srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]), f = path.join('dist', p.replace(/^\/sector9\//, '') || 'index.html'); if (!p.startsWith('/sector9/') || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); }).listen(5199); url = 'http://127.0.0.1:5199/sector9/'; }
+const b = await chromium.launch({ headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] }), page = await b.newPage({ viewport: { width: 1280, height: 720 } }), errs = []; let bytes = 0;
+page.on('response', async (r) => { if (r.status() >= 400) errs.push(r.status() + ' ' + r.url()); bytes += +(r.headers()['content-length'] || 0); }); page.on('requestfailed', (r) => errs.push('failed ' + r.url()));
+page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message)); page.on('console', (m) => { const t = m.text(); if (/^(map |game loaded|load:)/.test(t)) console.log('  ', t); if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall|404/.test(t)) errs.push(t.slice(0, 200)); if (/bak/i.test(t)) console.log('  ', t); });
+const menu = () => page.waitForFunction(() => document.getElementById('loading').classList.contains('hidden') && !document.getElementById('menu').classList.contains('switching') && !document.getElementById('btn-play').disabled, null, { timeout: 400000, polling: 200 });
+let t0 = Date.now(); await page.goto(url); await menu(); console.log('first load, nothing cached:', ((Date.now() - t0) / 1000).toFixed(1), 's'); await page.waitForTimeout(2500); await page.screenshot({ path: 'test-shots/live_menu.png' });
+await page.click('#btn-survival'); await page.waitForTimeout(400);
+for (const m of ['marrow', 'staldric', 'sector9']) { t0 = Date.now(); await page.click(`#map-row [data-map="${m}"]`); await page.waitForTimeout(200); await menu(); console.log(m, ((Date.now() - t0) / 1000).toFixed(1), 's'); await page.waitForTimeout(800); }
+await page.keyboard.press('Escape'); await page.click('#btn-campaign'); await page.waitForTimeout(400); await page.click('.ch-card[data-id="ch2"]'); await page.click('#btn-ch-start'); await page.waitForFunction(() => /EMERGENCY/.test(document.getElementById('ob-text').textContent), null, { timeout: 60000 }); await page.waitForTimeout(3500);
+await page.screenshot({ path: 'test-shots/live_ch2.png' }); console.log('Chapter 2:', await page.textContent('#ob-text'), '| MB received (as sent):', (bytes / 1e6).toFixed(0));
+console.log(errs.length ? [...new Set(errs)].slice(0, 10).join('\n') : 'no errors'); await b.close(); srv?.close();

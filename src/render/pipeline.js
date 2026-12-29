@@ -401,7 +401,10 @@ export class Pipeline {
     const r = this.renderer, q = this.q;
     this.frame++;
     r.info.reset();
+    if (!scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
     beforeMain && beforeMain();
+    // open roof on an indoor map: blend toward the outdoor fog and exposure (World.update sets k)
+    const O = this.outdoor, ok = O ? O.k : 0, grade = (key) => this.params[key] + (ok ? (O[key] - this.params[key]) * ok : 0);
 
     // ---- main scene ----
     r.setRenderTarget(this.sceneRT);
@@ -442,8 +445,8 @@ export class Pipeline {
       u.uInvProjView.value.multiplyMatrices(camera.matrixWorld, invProj);
       u.uCamPos.value.setFromMatrixPosition(camera.matrixWorld);
       u.uTime.value = time; u.uFrame.value = this.frame; u.uSteps.value = q.volSteps;
-      u.uDensity.value = this.params.density * (vol.densityMul ?? 1);
-      u.uAmbFog.value.copy(this.params.ambFog);
+      u.uDensity.value = grade('density') * (vol.densityMul ?? 1);
+      u.uAmbFog.value.copy(this.params.ambFog); if (ok) u.uAmbFog.value.lerp(O.ambFog, ok);
       const f = vol.flash;
       u.fOn.value = f && f.on ? 1 : 0;
       if (f && f.on) {
@@ -468,7 +471,7 @@ export class Pipeline {
         else u.pRange.value[i] = 0;
       }
       const mn = vol.moon, msm = mn && mn.light.shadow.map?.depthTexture;
-      u.mOn.value = msm ? 1 : 0;
+      u.mOn.value = msm && mn.light.intensity > 0 ? 1 : 0;
       if (msm) {
         u.mDir.value.copy(mn.dir); u.mColor.value.copy(mn.light.color).multiplyScalar(mn.light.intensity * (mn.vol ?? 1));
         u.mShadow.value = msm; u.mShadowMat.value.copy(mn.light.shadow.matrix);
@@ -508,7 +511,7 @@ export class Pipeline {
     // ---- final ----
     const fu = this.finalMat.uniforms, p = this.params;
     fu.tSrc.value = this.combRT.texture; fu.tBloom.value = this.up[0].texture; fu.tLum.value = cur.texture;
-    fu.uBloom.value = q.bloom ? p.bloom : 0; fu.uKey.value = p.key; fu.uMinE.value = p.minE; fu.uMaxE.value = p.maxE; fu.uBright.value = p.bright;
+    fu.uBloom.value = q.bloom ? p.bloom : 0; fu.uKey.value = grade('key'); fu.uMinE.value = p.minE; fu.uMaxE.value = grade('maxE'); fu.uBright.value = p.bright;
     fu.uTime.value = time; fu.uDamage.value = this.fx.damage; fu.uLowHP.value = this.fx.lowHP; fu.uScream.value = this.fx.scream; fu.uFlash.value = this.fx.flash;
     fu.uCA.value = p.ca; fu.uGrain.value = p.grain; fu.uRes.value.set(this.w, this.h);
     this._pass(this.finalMat, null);

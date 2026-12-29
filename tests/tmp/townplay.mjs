@@ -1,7 +1,7 @@
 // Outdoor gameplay: a crowd chases the player across sidewalks (zombies must step up on kerbs),
 // kills ragdoll onto kerbs, frame time under load. env: Q
 import { chromium } from 'playwright';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = [];
 page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message));

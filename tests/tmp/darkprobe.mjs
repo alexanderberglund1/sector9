@@ -3,15 +3,16 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 const only = process.argv[2] ? process.argv[2].split(',') : null;
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 640, height: 360 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 640, height: 360 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
-await page.goto(`http://127.0.0.1:5173/${process.env.MAP ? '?map=' + process.env.MAP : ''}`);
+await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/${process.env.MAP ? '?map=' + process.env.MAP : ''}`);
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 500 });
 await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.input.locked = true; g.player.god = true; g.waves.prepT = 1e9; g._bodyBlock = () => {}; g.weapons.inspect = { x: 0, y: -5, z: 0 }; });
 await page.addStyleTag({ content: '#hud{display:none!important}' });
 await page.waitForTimeout(1500);
-const zones = await page.evaluate(() => window.__game.level.map.zones.map((z) => ({ key: z.key, x0: z.x0, z0: z.z0, x1: z.x1, z1: z.z1, y: window.__game.level.base[z.f || 0] + (z.ramp ? 0 : z.lift || 0), ramp: !!z.ramp })));
+const [PI, PN] = (process.env.PART || '0/1').split('/').map(Number);   // PART=0/3: every third zone, to run in parallel
+const zones = (await page.evaluate(() => window.__game.level.map.zones.map((z) => ({ key: z.key, x0: z.x0, z0: z.z0, x1: z.x1, z1: z.z1, y: window.__game.level.base[z.f || 0] + (z.ramp ? 0 : z.lift || 0), ramp: !!z.ramp })))).filter((z, i) => i % PN === PI);
 const rows = [];
 for (const zn of zones) {
   if ((only && !only.includes(zn.key)) || zn.ramp) continue;

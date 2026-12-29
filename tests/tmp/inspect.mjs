@@ -2,8 +2,8 @@
 import { chromium } from 'playwright';
 const prefix = process.argv[2] || 'ins_';
 const weapons = (process.argv[3] || 'pistol,smg,shotgun,rifle,sniper').split(',');
-const LEN = { pistol: 0.32, smg: 0.5, shotgun: 0.75, rifle: 0.75, sniper: 0.85, knife: 0.3 };
-const CEN = { pistol: -0.06, smg: -0.1, shotgun: -0.15, rifle: -0.2, sniper: -0.22, knife: -0.05 };
+const LEN = { revolver: 0.36, pistol: 0.32, smg: 0.5, shotgun: 0.75, rifle: 0.75, sniper: 0.85, knife: 0.3 };
+const CEN = { revolver: -0.07, pistol: -0.06, smg: -0.1, shotgun: -0.15, rifle: -0.2, sniper: -0.22, knife: -0.05 };
 const pose = (w, p) => {
   const d = LEN[w], c = CEN[w];
   if (p === 'hip') return null;

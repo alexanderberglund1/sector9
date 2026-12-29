@@ -33,7 +33,7 @@ export class GIVolume {
       // stacked floors: the volume spans every storey. Rows stay on the 1.55 m lattice from the lowest
       // floor, so with 4.65 m floor-to-floor each storey gets its own rows and the slab row between
       // them is invalid (validity-weighted filtering then never blends light through a floor)
-      let top = 0; for (const zn of ZONES) top = Math.max(top, level.base[zn.f || 0] + zn.h);
+      let top = 0; for (const zn of ZONES) top = Math.max(top, level.base[zn.f || 0] + (zn.sky ? Math.min(zn.h, 5) : zn.h));
       this.origin.y = level.base[0] + 0.35;
       this.ny = Math.ceil((top - level.base[0]) / this.spacing.y) + 1;
     }
@@ -69,11 +69,15 @@ export class GIVolume {
     return out.set(this.origin.x + ix * this.spacing.x, this.origin.y + iy * this.spacing.y, this.origin.z + iz * this.spacing.z);
   }
 
-  _valid(p) {
+  /** open:true ignores props, so a point buried in furniture still counts as room air */
+  _valid(p, open = false) {
     const L = this.level;
     if (L.multi) {
       const x = Math.floor(p.x), z = Math.floor(p.z), s = L.spanAt(x, z, p.y, p.x, p.z);
-      if (!s || p.y > s[1] - 0.12 || L.cell(x, z, s[2]) === WINDOW) return false;   // not in a window opening
+      if (!s || p.y > s[1] - 0.12) return false;
+      if (s[3]) return p.y >= L.base[L.F - 1];   // open air past the parapet: only the rows the roof blends with
+      if (L.cell(x, z, s[2]) === WINDOW) return false;   // not in a window opening
+      if (open) return true;
       for (const b of L.boxesNear(p.x, p.z, 0.6)) {
         if (p.x > b.min.x - 0.08 && p.x < b.max.x + 0.08 && p.z > b.min.z - 0.08 && p.z < b.max.z + 0.08 && p.y > b.min.y - 0.08 && p.y < b.max.y + 0.08) return false;
       }
@@ -83,6 +87,7 @@ export class GIVolume {
     if (c !== AIR && c !== DOOR) return false;
     const top = c === DOOR ? DOOR_H : ZONES[L.zoneOf(x, z)].h;
     if (p.y > top - 0.12) return false;
+    if (open) return true;
     for (const b of L.boxesNear(p.x, p.z, 0.6)) {
       if (p.x > b.min.x - 0.08 && p.x < b.max.x + 0.08 && p.z > b.min.z - 0.08 && p.z < b.max.z + 0.08 && p.y > b.min.y - 0.08 && p.y < b.max.y + 0.08) return false;
     }
@@ -99,7 +104,7 @@ export class GIVolume {
     let s = `v${GI_VERSION}|${this.nx}x${this.ny}x${this.nz}|`;
     for (const f of fixtures) if (f.bake && !f.off) s += (f.bakeOnly ? 'u' : '') + `${f.type}${f.pos.x.toFixed(1)},${f.pos.y.toFixed(1)},${f.pos.z.toFixed(1)},${f.intensity},${f.color.getHex()};`;
     s += this.level.boxes.length;
-    const A = this.level.map.outdoor && this.level.map.atmosphere;   // outdoor: sky and moon are baked too
+    const A = (this.level.map.outdoor || this.level.openSky) && this.level.map.atmosphere;   // outdoor: sky and moon are baked too
     if (A) s += '|sky2' + JSON.stringify([A.sky, A.moonColor, A.moonIntensity]);
     let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return 'gi_' + (h >>> 0).toString(16);
@@ -168,6 +173,7 @@ export class GIVolume {
         this._pW[o * 3] = w * f.color.r; this._pW[o * 3 + 1] = w * f.color.g; this._pW[o * 3 + 2] = w * f.color.b;
       });
     }
+    for (const [i, zone] of this._filled || []) this._pZone[i] = zone;
     this._K = K;
     // standby fittings are not in the bake: their bounce light is added on the fly. The scale
     // comes from the bake itself: the median ratio of baked irradiance to summed light weight
@@ -205,6 +211,9 @@ export class GIVolume {
   }
 
   /** re-tint the volume from each fixture's current circuit power (f.power, set by Lights.update) */
+  /** the sight-line work for zone power, done while loading (it is only needed once the power first changes) */
+  warmPower(lights) { if (this._base && !this._pIdx) this._prepPower(lights); }
+
   applyPower(lights) {
     if (!this._base) return;
     if (!this._pIdx) this._prepPower(lights);
@@ -300,7 +309,8 @@ export class GIVolume {
       // the second capture sees the first bounce; scaling it stands in for the bounces we do not
       // bake (enclosed rooms keep most of their light: sum of r^n ~ 1/(1 - r) for wall albedo r)
       // outdoors most light escapes to the sky, so the second capture is not scaled up
-      SHARED.giStrength.value = bounce === 0 ? 0 : (this.level.map.outdoor ? 1.0 : GI_MULTI_BOUNCE);
+      const open = (zi) => this.level.map.outdoor || (this.level.openSky && (zi < 0 || !!ZONES[zi].sky));
+      SHARED.giStrength.value = 0;
       let curCl = null;
       for (let start = 0; start < probes.length; start += PER_ATLAS) {
         const batch = probes.slice(start, start + PER_ATLAS);
@@ -309,6 +319,7 @@ export class GIVolume {
         batch.forEach((pr, bi) => {
           if (pr.cl !== curCl) {
             curCl = pr.cl;
+            if (bounce) SHARED.giStrength.value = open(pr.zone) ? 1.0 : GI_MULTI_BOUNCE;
             const ls = clusters.get(curCl).lights;
             rig.forEach((l, i) => {
               const f = ls[i];
@@ -395,8 +406,41 @@ export class GIVolume {
   /** the packed L0 texture (debug/tests) */
   get texture0() { return SHARED.giT0.value; }
 
-  _upload(res) {
-    this._base = res;
+  /** Probes buried in tall furniture hold no light. Where a shelf swallows all eight probes round a
+   * surface it would go black, so they take the mean of their neighbours in the same room, at a low
+   * validity: real probes still decide wherever there is one. */
+  _fillCovered(src) {
+    const res = new Float32Array(src), L = this.level, p = new THREE.Vector3(), S = 13, { nx, ny, nz } = this;
+    this._filled = [];
+    let todo = [];
+    for (let iz = 0; iz < nz; iz++) for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
+      const i = ix + iy * nx + iz * nx * ny;
+      if (src[i * S + 12]) continue;
+      this.probePos(ix, iy, iz, p);
+      if (this._valid(p, true)) todo.push([i, ix, iy, iz, L.zoneAt(p.x, p.z, p.y)]);
+    }
+    for (let pass = 0; pass < 3 && todo.length; pass++) {
+      const done = [], left = [];
+      for (const t of todo) {
+        const [, ix, iy, iz, zone] = t, sum = new Float32Array(12); let w = 0;
+        for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const x = ix + dx, y = iy + dy, z = iz + dz;
+          if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz) continue;
+          const o = (x + y * nx + z * nx * ny) * S;
+          if (!res[o + 12] || L.zoneAt(this.origin.x + x * this.spacing.x, this.origin.z + z * this.spacing.z, this.origin.y + y * this.spacing.y) !== zone) continue;
+          const k = 1 / (dx * dx + dy * dy * 2 + dz * dz); w += k;
+          for (let c = 0; c < 12; c++) sum[c] += res[o + c] * k;
+        }
+        if (w) done.push([t, sum.map((v) => v / w)]); else left.push(t);
+      }
+      for (const [t, v] of done) { res.set(v, t[0] * S); res[t[0] * S + 12] = 0.3; this._filled.push([t[0], t[4]]); }
+      todo = left;
+    }
+    return res;
+  }
+
+  _upload(baked) {
+    const res = this._base = this._fillCovered(baked);
     // pack: T0 = L0 irradiance rgb (premultiplied by validity) + validity,
     //       T1 = luminance-normalized L1 direction vector (premultiplied)
     const n = this.count;

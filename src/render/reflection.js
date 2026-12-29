@@ -46,7 +46,8 @@ export class PlanarReflection {
     clip.multiplyScalar(2 / clip.dot(q));
     e[2] = clip.x; e[6] = clip.y; e[10] = clip.z + 1 - 0.003; e[14] = clip.w;
 
-    for (const m of this.hide) m.visible = false;
+    const shown = this.hide.filter((m) => m.visible);   // storey culling may already have hidden some
+    for (const m of shown) m.visible = false;
     SHARED.reflectOn.value = 0;
     const prevAuto = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
@@ -54,7 +55,7 @@ export class PlanarReflection {
     renderer.clear(true, true, false);
     renderer.render(scene, vc);
     renderer.shadowMap.autoUpdate = prevAuto;
-    for (const m of this.hide) m.visible = true;
+    for (const m of shown) m.visible = true;
     SHARED.tReflect.value = rt.texture;
     SHARED.reflectOn.value = 1;
   }

@@ -1,7 +1,7 @@
 // stacked-floor engine test on ?map=floortest: spans, nav links, player on stairs, zombies chasing
 // across floors, ray casts through slabs and shafts, screenshots. env: SHOTS=1 for screenshots
 import { chromium } from 'playwright';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 },
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 },
   args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !/toNonIndexed/.test(m.text())) errs.push(m.text()); });

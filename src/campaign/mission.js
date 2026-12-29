@@ -4,6 +4,7 @@ import { SPEAKERS } from './chapters.js';
 import { settings } from '../core/settings.js';
 
 // placeholder voices: the system's English text-to-speech voices, cast by speaker
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const FEMALE = /zira|female|samantha|susan|hazel|karen|moira|tessa|victoria|fiona|serena|libby|aria|jenny|sonia|catherine|natasha|clara|emma|ava|allison/i;
 const MALE = /david|male|mark|george|daniel|alex|fred|guy|ryan|thomas|james|christopher|eric|brian|oliver/i;
 // English voices only (the lines are English; a system default such as Swedish would read them
@@ -22,6 +23,8 @@ function castVoice(v) {
 import { Shutter, Gate, buildPickup, disposeGroup, ownMat } from './props.js';
 import { patchMaterial } from '../render/materials.js';
 import { Survivor } from './survivor.js';
+import { Helicopter } from './heli.js';
+import { FlowField } from '../game/nav.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const INTERACT_R = 1.7;
@@ -88,7 +91,7 @@ export class Mission {
     const openedBefore = new Set();
     for (let j = 0; j < stepIndex; j++) for (const id of [...(chapter.steps[j].open || []), ...(chapter.steps[j].openStart || [])]) openedBefore.add(id);
     this.doors = {};
-    for (const [id, d] of Object.entries(chapter.doors || {})) if (!openedBefore.has(id)) this.doors[id] = d.style === 'gate' ? new Gate(game.world, id, d.cells, d) : new Shutter(game.world, id, d.cells);
+    for (const [id, d] of Object.entries(chapter.doors || {})) if (!openedBefore.has(id)) this.doors[id] = d.style === 'gate' ? new Gate(game.world, id, d.cells, d) : new Shutter(game.world, id, d.cells, d);
     // scripted blasts that already happened before the resume point: the wreck is burnt and still burning
     this.fires = [];
     for (let j = 0; j < stepIndex; j++) {
@@ -96,10 +99,12 @@ export class Mission {
       if (st.spill) this._makeSpill(st.spill, true);
       if (st.blast) this._blast(st.blast, true);
     }
+    const hs = chapter.steps.find((s) => s.heli);
+    this.heli = hs ? new Helicopter(game, hs.heli.land, hs.heli.y || 0) : null;
     // survivors this chapter escorts: built now, behind the chapter title, not mid-fight
     this.npcs = {};
     for (const [id, n] of Object.entries(chapter.npcs || {})) {
-      const npc = new Survivor(n.variant || 'soldier', n.look, { name: n.name, hp: n.hp, walk: n.walk, jog: n.jog, lead: n.lead, wounded: n.wounded, gunMat: game.world.mats.darkSteel });
+      const npc = new Survivor(n.variant || 'soldier', n.look, { name: n.name, hp: n.hp, walk: n.walk, jog: n.jog, lead: n.lead, wounded: n.wounded, chemlight: n.chemlight, gunMat: n.rifle === false ? null : game.world.mats.darkSteel });
       npc.id = id; npc.def_ = n; this.npcs[id] = npc;
     }
     // authoring check: escort paths must be straight walkable segments (the survivor does not path-find)
@@ -123,8 +128,9 @@ export class Mission {
     for (const p of chapter.pickups || []) {
       if (this.taken.has(p.id) || (p.kind === 'intel' && game.intelFound?.(p.id))) continue;
       const pk = { ...p, used: false, prog: 0, optional: true };
-      pk.model = buildPickup(game.world, p.kind === 'intel' ? 'note' : p.kind, p.at, p.face);
-      pk.marker = this._glow([p.at[0], p.at[1] + (p.kind === 'cache' ? 0.2 : 0), p.at[2]], p.kind === 'cache' ? 0x9dffb0 : 0xfff2d6, 0.35, 1.4, 0.7);
+      if (p.weapon && !game.canFind(p.weapon)) { if (!p.elseCache) continue; pk.kind = 'cache'; pk.weapon = null; pk.label = 'SUPPLY CACHE'; }   // somebody else's class weapon
+      pk.model = buildPickup(game.world, pk.kind === 'intel' ? 'note' : pk.kind, p.at, p.face);
+      pk.marker = this._glow([p.at[0], p.at[1] + (pk.kind === 'cache' ? 0.2 : 0), p.at[2]], pk.kind !== 'intel' ? 0x9dffb0 : 0xfff2d6, 0.35, 1.4, 0.7);
       this.pickups.push(pk);
     }
   }
@@ -159,50 +165,75 @@ export class Mission {
 
   _zoneCenter(key) {
     const z = this.g.level.map.zones.find((q) => q.key === key);
-    return z ? this._wp.set((z.x0 + z.x1) / 2, 1.2, (z.z0 + z.z1) / 2) : null;
+    return z ? this._wp.set((z.x0 + z.x1) / 2, this._fy(z.f) + 1.2, (z.z0 + z.z1) / 2) : null;
+  }
+  _zoneFloor(key) { return this.g.level.map.zones.find((q) => q.key === key)?.f; }
+
+  // stacked maps: a step, point or door names its storey with f (nothing changes on single-floor maps)
+  _fy(f) { const L = this.g.level; return L.multi && f != null ? L.base[f] : 0; }
+  _onFloor(f, p = this.g.player.pos) { const L = this.g.level; return !L.multi || f == null || L.floorAt(p.x, p.y, p.z) === f; }
+
+  /** a goal on another storey: the marker stands at the next stair on the way there and says which way to go */
+  _route(wp, f) {
+    this.waypointDist = null;
+    const g = this.g, L = g.level, P = g.player.pos;
+    if (!wp || !L.multi || f == null) return wp;
+    const pf = L.floorAt(P.x, P.y, P.z);
+    if (pf === f) { this._rt = null; return wp; }
+    const key = `${wp.x.toFixed(1)},${wp.z.toFixed(1)},${f}`;
+    let R = this._rt;
+    if (!R || R.key !== key || g.time > R.next || g.time < R.next - 1) {
+      this.nav || (this.nav = new FlowField(L));
+      this.nav.update(wp.x, wp.z, L.base[f] + 0.1);
+      const ramp = (x, z, q) => { const zi = L.zoneOf(x, z, q); return zi >= 0 && !!L.map.zones[zi].ramp; };
+      const on = ramp(Math.floor(P.x), Math.floor(P.z), pf); let hit = null, n = 0;
+      this.nav.trace(P.x, P.z, pf, (x, z, q) => { n++; if (on ? !ramp(x, z, q) : ramp(x, z, q) || q !== pf) { hit = [x + 0.5, L.floorH(x + 0.5, z + 0.5, q) + 1.2, z + 0.5]; return true; } return n > 300; });
+      R = this._rt = { key, next: g.time + 0.3, hit, d: this.nav.distAt(P.x, P.z, pf) };
+    }
+    const k = Math.abs(f - pf);
+    this.waypointLabel += ` · ${k > 1 ? k + ' FLOORS' : 'ONE FLOOR'} ${f > pf ? 'UP' : 'DOWN'}`;
+    if (isFinite(R.d)) this.waypointDist = R.d;
+    return R.hit ? wp.set(R.hit[0], R.hit[1], R.hit[2]) : wp;
   }
 
   /** world point for the HUD waypoint, or null. Locked onto the exact object to use;
    *  search points show their room until you're inside it. Sets this.waypointLabel. */
   get waypoint() {
-    this.waypointLabel = '';
+    this.waypointLabel = ''; this.waypointDist = null;
     const s = this.step; if (!s || this.complete) return null;
     const P = this.g.player.pos;
     if (s.type === 'reach') {
       const z = s.zone && this.g.level.map.zones.find((q) => q.key === s.zone);
       this.waypointLabel = s.label || (z ? z.name : 'DESTINATION');
-      return s.at ? this._wp.set(s.at[0], 1.2, s.at[1]) : this._zoneCenter(s.zone);
+      return this._route(s.at ? this._wp.set(s.at[0], this._fy(s.f) + 1.2, s.at[1]) : this._zoneCenter(s.zone), s.at ? s.f : z?.f);
     }
     if (s.type === 'interact') {
       const p = this._nearestPoint(Infinity); if (!p) return null;
       if (p.zone && this.g.level.zoneData(P.x, P.z, P.y)?.key !== p.zone) {
         this.waypointLabel = 'SEARCH ' + (this.g.level.map.zones.find((q) => q.key === p.zone)?.name || '');
-        return this._zoneCenter(p.zone);
+        return this._route(this._zoneCenter(p.zone), p.f ?? this._zoneFloor(p.zone));
       }
       this.waypointLabel = p.label;
-      return this._wp.set(p.at[0], p.at[1] + 0.12, p.at[2]);
+      return this._route(this._wp.set(p.at[0], p.at[1] + 0.12, p.at[2]), p.f);
     }
     if (s.type === 'escort' && this.npc && !this.npc.dead) {
       const n = this.npc, far = Math.hypot(P.x - n.pos.x, P.z - n.pos.z) > 9;
-      if (far || !s.to) { this.waypointLabel = n.name; return this._wp.set(n.pos.x, 2.05, n.pos.z); }
+      if (far || !s.to) { this.waypointLabel = n.name; return this._wp.set(n.pos.x, n.pos.y + 2.05, n.pos.z); }
       this.waypointLabel = s.label || 'DESTINATION';
-      return this._wp.set(s.to[0], 1.2, s.to[1]);
+      return this._route(this._wp.set(s.to[0], this._fy(s.f) + 1.2, s.to[1]), s.f);
     }
     if (s.type === 'hold') {
-      if (Math.hypot(P.x - s.at[0], P.z - s.at[1]) < s.r) return null;   // the floor ring is the marker once inside
+      if (Math.hypot(P.x - s.at[0], P.z - s.at[1]) < s.r && this._onFloor(s.f)) return null;   // the floor ring is the marker once inside
       this.waypointLabel = s.label || 'HOLD AREA';
-      return this._wp.set(s.at[0], 1.2, s.at[1]);
+      return this._route(this._wp.set(s.at[0], this._fy(s.f) + 1.2, s.at[1]), s.f);
     }
     if (s.type === 'shoot') { this.waypointLabel = s.label || 'TARGET'; return this._wp.set(s.target.at[0], s.target.at[1], s.target.at[2]); }
     if (s.type === 'kill') {
       const z = this.targets.find((t) => !t.dead);
-      if (z) { this.waypointLabel = 'TARGET'; return this._wp.set(z.pos.x, 2.3 * (z.scale || 1), z.pos.z); }
+      if (z) { this.waypointLabel = 'TARGET'; return this._route(this._wp.set(z.pos.x, z.pos.y + 2.3 * (z.scale || 1), z.pos.z), this.g.level.multi ? this.g.level.floorAt(z.pos.x, z.pos.y, z.pos.z) : null); }
     }
     return null;
   }
-
-  /** supply terminal allowed right now */
-  get safe() { return !!this.step?.safe && this.g.zombies.alive === 0; }
 
   /** the interactable the player can use right now (in range): objective point or optional pickup */
   get usable() {
@@ -219,14 +250,15 @@ export class Mission {
   }
 
   /** verb shown in the interact prompt */
-  verbFor(p) { return p.optional ? (p.kind === 'cache' ? 'OPEN' : 'READ') : (p.verb || this.step.verb || 'USE'); }
+  verbFor(p) { return p.optional ? (p.kind === 'cache' ? 'OPEN' : p.kind === 'guncase' ? 'TAKE' : 'READ') : (p.verb || this.step.verb || 'USE'); }
 
   _nearestPoint(maxD) {
     const s = this.step, P = this.g.player.pos;
     let best = null, bd = maxD;
     for (const p of s.points) {
       if (p.used) continue;
-      const d = Math.hypot(P.x - p.at[0], P.z - p.at[2]);
+      let d = Math.hypot(P.x - p.at[0], P.z - p.at[2]);
+      if (this.g.level.multi) { const dy = Math.abs(P.y + 1 - p.at[1]); if (dy > 1.7) { if (maxD < 1e6) continue; d += dy * 6; } }   // through the floor is not beside you
       if (d < bd) { bd = d; best = p; }
     }
     return best;
@@ -243,11 +275,14 @@ export class Mission {
     if (!s) { this.done = true; this.g.onChapterComplete(); return; }
     this.complete = false; this.pauseT = 0;
     this.spawned = 0; this.spawnCd = 1.2; this.timer = s.time || 0;
-    this.holdT = 0; this._holdState = '';
+    this.holdT = 0; this._holdState = ''; this.stepT = 0; this._said = 0;
     if (s.type === 'hold') this._ring = this._holdRing(s);
     if (s.npc) this._bringNpc(s);
     if (s.npcLeave) this._dismissNpc();
     this._power(s.power);
+    if (s.beds) this._fillBeds(s);
+    if (s.heli?.landed) this.heli.arrive(1, true);
+    if (s.type === 'ride') this._board(s);
     this.used = 0; this.targets = [];
     if (s.points) for (const p of s.points) {
       p.used = false; p.prog = 0;
@@ -273,11 +308,13 @@ export class Mission {
     if (this.npc !== n || !n.active || n.dead) {
       if (this.npc && this.npc !== n) this._dismissNpc();
       const at = s.npcAt || n.def_.at || [g.player.pos.x + 1.5, g.player.pos.z];
-      n.spawn(at[0], at[1], { yaw: n.def_.yaw ?? 0 });
+      // where: [x, z, floor]; without a floor (or a place) it is beside the player
+      const L = g.level, y = !L.multi ? 0 : at[2] != null ? L.floorH(at[0], at[1], at[2]) : g.player.pos.y;
+      n.spawn(at[0], at[1], { yaw: n.def_.yaw ?? 0, y });
       g.scene.add(n.mesh);
       n.onHurt = (npc, amt) => {
         const b = npc.def_.barks || {};
-        g.audio.play('grunt', { x: npc.pos.x, y: 1.5, z: npc.pos.z }, { vol: 0.8, rate: npc.def_.variant === 'survivorM' ? 0.95 : 1.35 });
+        g.audio.play('grunt', { x: npc.pos.x, y: npc.pos.y + 1.5, z: npc.pos.z }, { vol: 0.8, rate: npc.def_.voice ?? 1.35 });
         if (this._barkT <= 0) {
           const low = npc.hp < npc.maxHp * 0.35;
           const line = low ? b.low : b.hurt;
@@ -304,6 +341,17 @@ export class Mission {
     for (const [zone, mode] of Object.entries(map)) this.g.world.lights.setZonePower(zone, mode, { instant });
   }
 
+  /** one of everything the later steps create, so its shaders are ready before the chapter starts (kept until dispose) */
+  warmObjects() {
+    if (this._warm) return this._warm;
+    const L = this._warm = [], hold = this.ch.steps.find((s) => s.type === 'hold' && s.at), take = (m) => { m.removeFromParent(); L.push(m); };
+    if (hold) take(this._holdRing(hold));
+    if (this.ch.steps.some((s) => s.spill) && !this._spill) { this._makeSpill({ at: [0, 0] }); take(this._spill); this._spill = null; }
+    if (this.ch.steps.some((s) => s.blast)) L.push(new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), Mission._burnt || (Mission._burnt = burntMaterial())));
+    for (const n of Object.values(this.npcs)) if (!n.mesh.parent) L.push(n.mesh);
+    return L;
+  }
+
   /** hold-area floor marker: a dashed ring whose arc fills with progress */
   _holdRing(s) {
     const mat = ownMat(new THREE.ShaderMaterial({
@@ -326,7 +374,7 @@ export class Mission {
     }));
     const m = new THREE.Mesh(new THREE.CircleGeometry(s.r + 0.05, 96), mat);
     m.rotation.x = -Math.PI / 2;
-    m.position.set(s.at[0], (s.y ?? 0) + 0.025, s.at[1]);
+    m.position.set(s.at[0], (s.y ?? this._fy(s.f)) + 0.025, s.at[1]);
     m.renderOrder = 4;
     this.g.scene.add(m);
     return m;
@@ -372,7 +420,7 @@ export class Mission {
     const mark = b.mark && g.world.kit.marks?.[b.mark];
     if (mark?.group && !mark.burnt) {
       mark.burnt = true;
-      const burnt = Mission._burnt || (Mission._burnt = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x0c0a09, roughness: 0.92, metalness: 0.2 }), {}));
+      const burnt = Mission._burnt || (Mission._burnt = burntMaterial());
       mark.group.traverse((o) => { if (o.isMesh) { o.userData.mat0 = o.material; o.material = burnt; } });
     }
     if (!instant) {
@@ -404,7 +452,7 @@ export class Mission {
         f.emit--;
         const u = (Math.random() * 2 - 1) * hx, v = (Math.random() * 2 - 1) * hz;
         const at = new THREE.Vector3(f.pos.x + u, f.pos.y - 0.2 + Math.random() * 0.8, f.pos.z + v);
-        fx.add.emit({ pos: at, vel: new THREE.Vector3((Math.random() - 0.5) * 0.6, 1.6 + Math.random() * 2.2, (Math.random() - 0.5) * 0.6), life: 0.5 + Math.random() * 0.6, size: 0.35 + Math.random() * 0.5, grow: 1.1, color: [1, 0.38 + Math.random() * 0.2, 0.08], glow: 5, drag: 1.2 });
+        fx.add.emit({ pos: at, vel: new THREE.Vector3((Math.random() - 0.5) * 0.6, 1.6 + Math.random() * 2.2, (Math.random() - 0.5) * 0.6), life: 0.5 + Math.random() * 0.6, size: (0.35 + Math.random() * 0.5) * (f.k || 1), grow: 1.1 * (f.k || 1), color: [1, 0.38 + Math.random() * 0.2, 0.08], glow: 5, drag: 1.2 });
         if (Math.random() < 0.12) fx.add.emit({ pos: at, vel: new THREE.Vector3((Math.random() - 0.5) * 2, 3 + Math.random() * 4, (Math.random() - 0.5) * 2), life: 1.4 + Math.random(), size: 0.012, color: [1, 0.55, 0.15], glow: 8, drag: 0.6 });
       }
       f.smoke += dt * 7 * fade * f.rate;
@@ -425,7 +473,11 @@ export class Mission {
     if (s.blast) this._blast(s.blast);
     if (s.spill) this._makeSpill(s.spill);
     this.pauseT = Math.min(s.pause || 0.5, 1.5);
+    for (const l of (s.lines || []).slice(this._said)) this.g.radio.say([[l[1], l[2]]]);   // story lines you outran
+    this._said = s.lines?.length || 0;
     if (s.done) this.g.radio.say(s.done);
+    if (s.shriek) this._shriek(s.shriek);
+    if (s.wake) this._wake(s.wake);
     this._openDoors(s.open);
     this._power(s.powerDone);
     if (this._ring) { disposeGroup(this._ring); this._ring = null; }
@@ -435,6 +487,7 @@ export class Mission {
   update(dt, input) {
     const g = this.g, P = g.player.pos;
     for (const d of Object.values(this.doors)) d.update(dt);
+    if (this.heli && !this._ride) { this.heli.update(dt, g.time); this._clearPad(dt); }
     if (this.fires.length) this._updateFires(dt);
     if (this._spill && this._spill.userData.k < 1) { const u = this._spill.userData; u.k = Math.min(1, u.k + dt / 5); const e = Math.sqrt(u.k); this._spill.scale.set(u.r * e * 1.15, u.r * e, 1); }
     const s = this.step; if (!s || this.done) return;
@@ -459,9 +512,13 @@ export class Mission {
       return;
     }
     this._horde(dt, s);
+    // lines and events tied to the clock of this step (a hold: to its progress in seconds)
+    this.stepT += dt; const clock = s.type === 'hold' ? this.holdT : this.stepT;
+    while (s.lines && this._said < s.lines.length && clock >= s.lines[this._said][0]) { const l = s.lines[this._said++]; g.radio.say([[l[1], l[2]]]); }
+    if (s.heli && !s.heli.landed && this.heli.state === 'away' && s.type === 'hold' && this.holdT >= s.time * s.heli.from) this.heli.arrive(Math.min(38, s.time * (1 - s.heli.from) - 2));
     switch (s.type) {
       case 'reach': {
-        const ok = s.at ? Math.hypot(P.x - s.at[0], P.z - s.at[1]) < (s.r || 2) : g.level.zoneData(P.x, P.z, P.y)?.key === s.zone;
+        const ok = s.at ? Math.hypot(P.x - s.at[0], P.z - s.at[1]) < (s.r || 2) && this._onFloor(s.f) : g.level.zoneData(P.x, P.z, P.y)?.key === s.zone;
         if (ok) this._finish();
         break;
       }
@@ -476,8 +533,8 @@ export class Mission {
         // a follower stops ~3 m off your shoulder: with you inside the area it counts once it is close behind
         let there = n.arrived;
         if (!s.path) {
-          const R = s.r || 2.5, nd = Math.hypot(n.pos.x - s.to[0], n.pos.z - s.to[1]), pd = Math.hypot(P.x - s.to[0], P.z - s.to[1]);
-          there = nd < R || (pd < R && nd < R + 3.5 && n.distToPlayer < 4.5);
+          const R = s.r || 2.5, nd = Math.hypot(n.pos.x - s.to[0], n.pos.z - s.to[1]), pd = Math.hypot(P.x - s.to[0], P.z - s.to[1]) + (this._onFloor(s.f) ? 0 : 99);
+          there = (nd < R && this._onFloor(s.f, n.pos)) || (pd < R && nd < R + 3.5 && n.distToPlayer < 4.5);
         }
         if (there) { this._finish(); break; }
         this._barkT -= dt;
@@ -486,8 +543,8 @@ export class Mission {
         break;
       }
       case 'hold': {
-        const inside = Math.hypot(P.x - s.at[0], P.z - s.at[1]) < s.r;
-        const contested = inside && s.contest && g.zombies.active.some((z) => !z.dead && !z.decor && Math.hypot(z.pos.x - s.at[0], z.pos.z - s.at[1]) < s.r);
+        const inside = Math.hypot(P.x - s.at[0], P.z - s.at[1]) < s.r && this._onFloor(s.f);
+        const contested = inside && s.contest && g.zombies.active.some((z) => !z.dead && !z.decor && this._onFloor(s.f, z.pos) && Math.hypot(z.pos.x - s.at[0], z.pos.z - s.at[1]) < s.r);
         if (inside && !contested) this.holdT += dt;
         else if (!inside && s.drain) this.holdT = Math.max(0, this.holdT - dt * s.drain);
         const st = inside ? (contested ? 'contested' : 'hold') : 'out';
@@ -496,10 +553,69 @@ export class Mission {
           this._holdState = st;
         }
         if (this._ring) this._animRing(this._ring, s, st, g.time);
-        if (this.holdT >= s.time) this._finish();
+        if (this.holdT >= s.time && (!s.heli || this.heli.landed)) this._finish();
         break;
       }
     }
+  }
+
+  // ------------------------------------------------------------------ scripted moments
+  /** beds: [{ zone, n }] — Patients lie down in the free beds of a room while you cannot see them */
+  _fillBeds(s) {
+    const L = this.g.level;
+    for (const b of s.beds) this.g.fillBeds(b.n, this._mods(s), (q) => L.zoneData(q.x, q.z, q.y + 0.3)?.key === b.zone);
+  }
+  /** everyone lying in a room gets up, one after the other */
+  _wake(zone) {
+    const L = this.g.level;
+    for (const z of this.g.zombies.active) if (z.state === 'lie' && z.alive && L.zoneData(z.pos.x, z.pos.z, z.ambush.floorY + 0.3)?.key === zone) z.ambush.fuse = 0.15 + Math.random() * 2.2;
+  }
+  _shriek(o) { this.g.audio.play('scream', { x: o.at[0], y: o.at[1] + 1.6, z: o.at[2] }, { vol: 1.5, ref: 9, occlude: false, verb: 2.4, rate: 0.94 }); this.g.player.shake = Math.max(this.g.player.shake, 0.25); }
+
+  /** a shrieker screamed: the step's call brings more of them, running (game.js) */
+  onScream() {
+    const s = this.step, c = s?.call; if (!c || this.complete) return;
+    const g = this.g;
+    for (let i = 0; i < c.n; i++) setTimeout(() => {
+      if (this.done || this.step !== s || g.state !== 'playing' || g.zombies.alive >= Math.min(20, g.q.maxZombies)) return;
+      const p = g.waves.spawnPoint(9); if (p) { const z = g.spawnZombie(pick(c.mix), p.x, p.z, this._mods(s), p.y); z.aggro = 4; }
+    }, 500 + i * 450);
+  }
+
+  // ------------------------------------------------------------------ the ride out
+  get riding() { return !!this._ride; }
+  _board(s) {
+    const g = this.g, H = this.heli; H.arrive(1, true); H.update(1.5, g.time); H.depart(s.time + 3);
+    this._ride = { t: 0, s, i: 0, idle: 9, py: g.player.yaw, pp: g.player.pitch, yaw: H.yaw, god: g.player.god }; g.player.god = true;
+    if (this.npc) { this.npc.mode = 'ride'; }
+    if (!this._fade) { const d = this._fade = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none'; document.getElementById('hud').before(d); }   // under the subtitles and the end screen
+    g.weapons.stow = true; document.body.classList.add('riding');
+  }
+  /** called by the game in place of walking: you sit in the open door and can look (and shoot) around */
+  rideUpdate(dt) {
+    const g = this.g, P = g.player, H = this.heli, R = this._ride, s = R.s; R.t += dt;
+    H.update(dt, g.time);
+    H.seat(P.pos); P.pos.y -= 0.72; P.vel.set(0, 0, 0); P.onGround = true; P.crouching = false; P.bobAmt = 0; P.sprinting = false;
+    P.yaw += H.yaw - R.yaw; R.yaw = H.yaw;
+    const out = H.yaw + Math.PI / 2, d = Math.atan2(Math.sin(P.yaw - out), Math.cos(P.yaw - out));   // out of the left door
+    // left alone, your eyes stay on the hospital; the mouse always wins
+    if (Math.abs(P.yaw - R.py) + Math.abs(P.pitch - R.pp) > 1e-4) R.idle = 0; else R.idle += dt;
+    if (R.idle > 0.9 && s.look) {
+      const [lx, ly, lz] = s.look, wx = lx - P.pos.x, wy = ly - P.pos.y - 1.6, wz = lz - P.pos.z, k = Math.min(1, dt * 1.5) * Math.min(1, R.idle - 0.9);
+      const far = clamp((Math.hypot(wx, wz) - 14) / 16, 0.15, 1), ty = Math.atan2(-wx, -wz), dy = Math.atan2(Math.sin(ty - P.yaw), Math.cos(ty - P.yaw));
+      P.yaw += dy * k * far; P.pitch += (clamp(Math.atan2(wy, Math.hypot(wx, wz)) * 0.8, -0.6, 0.2) - P.pitch) * k * far;
+    }
+    if (Math.abs(d) > 1.25) P.yaw -= (d - Math.sign(d) * 1.25) * Math.min(1, dt * 5);
+    R.py = P.yaw; R.pp = P.pitch;
+    const n = this.npc; if (n?.active) { H.seat2(n.pos); n.pos.y -= 0.42; n.yaw = H.yaw + Math.PI; n.vel.set(0, 0, 0); }
+    while (R.i < s.shells.length && R.t >= s.shells[R.i][0]) {
+      const [, x, y, z, near] = s.shells[R.i++], at = new THREE.Vector3(x, y, z); if (near) at.copy(P.pos).add(new THREE.Vector3(...near));
+      g.weapons.explode(at, false, { R: 12, DM: 4, noCluster: true, big: true, scale: near ? 0.8 : 2.1, light: near ? 2600 : 16000, reach: 60 });
+      if (!near) { this.fires.push({ pos: at.clone(), area: [3.2, 3.2], rate: 1.1, t: 0, life: Infinity, emit: 0, smoke: 0, k: 2.6 }); if (this.fires.length > 5) this.fires.shift(); g.weapons.setFire(at.clone().setY(at.y + 3), 2600, 60); }
+      g.pipeline.fx.flash = Math.max(g.pipeline.fx.flash, near ? 1.2 : 0.35); P.shake = Math.max(P.shake, near ? 1.6 : 0.4); if (near) H.hit = 1;
+    }
+    this._fade.style.opacity = String(Math.min(1, Math.max(0, (R.t - s.time + 0.9) / 0.9)));
+    if (R.t >= s.time && !this.complete) { g.radio.drop('brief'); this._finish(); }
   }
 
   _use(u, s) {
@@ -577,11 +693,41 @@ export class Mission {
     this.markers = [];
   }
 
+  /** the rotor wash drives everybody out from under the skids before they touch down */
+  _clearPad(dt) {
+    const H = this.heli, down = H.state === 'pad' && !this._padClear; if (H.state !== 'in' && !down) return;
+    const h = H.pos.y - H.land.y; if (h > 7) return;
+    // nobody may be under the hull when it sets down: they are walked out sideways, faster the lower it gets
+    const g = this.g, out = (p, r) => {
+      if (Math.abs(p.y - H.land.y) > 2) return;
+      const step = down ? 9 : h < 4.5 ? dt * (2 + 5 * (1 - h / 4.5)) : 0; if (!step) return;
+      const x = p.x - H.land.x, z = p.z - H.land.z;
+      for (const [left, right, z0, z1] of [[1.75, 1.95, -5.1, 2.6], [1.3, 1.0, 2.6, 8.8]]) {   // clear of the hull and of the cells it closes
+        if (x <= -left || x >= right || z < z0 - r || z > z1 + r) continue;
+        const dl = x + left, dr = right - x, nose = z - z0 + r;   // over the nose it is shorter to step out forwards
+        if (z0 < 0 && nose < Math.min(dl, dr)) p.z -= Math.min(step, nose); else p.x += dl < dr ? -Math.min(step, dl) : Math.min(step, dr);
+        return;
+      }
+    };
+    out(g.player.pos, g.player.radius); if (this.npc?.active) out(this.npc.pos, 0.35);
+    for (const z of g.zombies.active) if (!z.dead && !z.decor) out(z.pos, z.radius || 0.35);
+    if (down) { this._padClear = true; return; }
+    const push = (p, v, k) => { const x = p.x - H.land.x, z = p.z - H.land.z, d = Math.hypot(x, z) || 1; if (d < 3.6 && Math.abs(p.y - H.land.y) < 2) { v.x += x / d * k * dt; v.z += z / d * k * dt; } };
+    push(this.g.player.pos, this.g.player.vel, 60); if (this.npc?.active) push(this.npc.pos, this.npc.vel, 40);
+    for (const z of this.g.zombies.active) if (!z.dead && !z.decor) { push(z.pos, z.vel, 45); if (h < 1.2 && Math.hypot(z.pos.x - H.land.x, z.pos.z - H.land.z) < 1.4) z.damage(999, 'torso', z.pos, z.lastHitDir, { explosive: true }); }
+  }
+
   dispose() {
+    if (this._ride) { this.g.player.god = this._ride.god; this._ride = null; }
+    this.g.weapons.stow = false; document.body.classList.remove('riding');
+    this._fade?.remove(); this._fade = null;
+    this.heli?.dispose(); this.heli = null; this.nav = null;
     this.g.world.lights.resetPower();
     this.g.weapons.setFire(null); this.fires = [];
     if (this._spill) { disposeGroup(this._spill); this._spill = null; }
     for (const m of Object.values(this.g.world.kit.marks || {})) if (m.burnt) { m.burnt = false; m.group.traverse((o) => { if (o.isMesh && o.userData.mat0) o.material = o.userData.mat0; }); }
+    for (const m of this._warm || []) if (m.material !== Mission._burnt && !m.isSkinnedMesh) disposeGroup(m);
+    this._warm = null;
     this._dismissNpc();
     for (const n of Object.values(this.npcs)) { n.mesh.removeFromParent(); n.material.dispose(); }
     this.npcs = {};
@@ -597,6 +743,7 @@ export class Mission {
 }
 Mission.prototype._wp = new THREE.Vector3();
 
+const burntMaterial = () => patchMaterial(new THREE.MeshStandardMaterial({ color: 0x0c0a09, roughness: 0.92, metalness: 0.2 }), {});
 const pick2 = (a) => a[Math.floor(Math.random() * a.length)];
 
 function pick(mix) {

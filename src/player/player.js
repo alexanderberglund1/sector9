@@ -57,7 +57,7 @@ export class Player {
     if (wantCrouch) this.crouching = true;
     else if (this.crouching) {
       // stand up only if headroom
-      const ceil = L.ceilAt(this.pos.x, this.pos.z);
+      const ceil = L.ceilAt(this.pos.x, this.pos.z, this.pos.y);
       const box = [...L.boxesNear(this.pos.x, this.pos.z, this.radius)].some((b) => b.solid && b.min.y > this.pos.y + 1.15 && b.min.y < this.pos.y + 1.82 && this._overXZ(b));
       if (this.pos.y + 1.82 < ceil && !box) this.crouching = false;
     }
@@ -99,6 +99,9 @@ export class Player {
     if (this.hp < 25) target *= 0.92;
     target *= 1 - Math.abs(this.lean) * 0.35;
     if (opts.slow) target *= opts.slow;
+    const wade = L.water ? L.water.over(this.pos.x, this.pos.y, this.pos.z) : 0;   // up to the thighs: slow going, and no running start
+    this.wade = wade;
+    if (wade > 0) target *= 1 - 0.42 * Math.min(1, wade / 0.5);
     // stamina
     if (this.sprinting) this.stamina = Math.max(0, this.stamina - dt / 6);
     else this.stamina = Math.min(1, this.stamina + dt / (moving ? 7 : 4));
@@ -153,7 +156,7 @@ export class Player {
         if (!this.onGround && wasGround && this.vel.y <= 0 && this.pos.y - g < 0.45) { this.pos.y = g; this.onGround = true; } // step down
       }
       // ceiling
-      const ceil = L.ceilAt(this.pos.x, this.pos.z);
+      const ceil = L.ceilAt(this.pos.x, this.pos.z, this.pos.y);
       if (this.pos.y + this.height > ceil) { this.pos.y = Math.max(g, ceil - this.height); if (this.vel.y > 0) this.vel.y = 0; }
     }
     if (!this.onGround) this.airTime += dt;

@@ -1,0 +1,19 @@
+// what one frame draws, per pass and object kind: env MAP, VIEWS='[[name,x,y,z,yaw,pitch]]' (defaults for marrow), TOP, PROFILE, PORT
+import { chromium } from 'playwright';
+const MAP = process.env.MAP ?? 'marrow', V = JSON.parse(process.env.VIEWS || 'null') || [['culvert', 23, 0, 5, 3.14, 0], ['elm', 73, 0, 77, 3.14, 0], ['station', 88, 0, 82, 3.6, 0], ['cross', 102, 0, 90, 3.14, 0], ['gate', 130, 0, 133, 0, 0]];
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1920, height: 1080 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit'] });
+const page = ctx.pages()[0] || await ctx.newPage(); page.on('pageerror', (e) => console.log(e.message));
+await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/?map=${MAP}${process.env.ARGS || ''}`); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 120000, polling: 300 });
+await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true; g.flashOn = true; g.waves.prepT = 1e9; g._bodyBlock = () => {};
+  const R = g.pipeline.renderer, o = R.renderBufferDirect; let pass = 'main'; window.__rec = null;
+  const rr = g.refl.render.bind(g.refl); g.refl.render = (...a) => { pass = 'mirror'; const t = performance.now(); rr(...a); if (window.__t) window.__t.mirror += performance.now() - t; pass = 'main'; };
+  const sm = R.shadowMap.render.bind(R.shadowMap); R.shadowMap.render = (...a) => { const p = pass; pass = 'shadow'; const t = performance.now(); sm(...a); if (window.__t) window.__t.shadow += performance.now() - t; pass = p; };
+  R.renderBufferDirect = function (cam, sc, geo, mat, ob, gr) { if (window.__rec) { const n = ob.isInstancedMesh ? ob.count : 1, c = Math.min(geo.index ? geo.index.count : geo.attributes.position.count, gr ? gr.count : geo.drawRange.count) / 3 * n; let p = ob, nm = ob.name; while (!nm && p.parent) { p = p.parent; nm = p.name; } const k = pass + ' | ' + (ob.isInstancedMesh ? 'inst ' : ob.isSkinnedMesh ? 'skin ' : '') + (nm || ob.userData.kind || '?') + ' | ' + (mat.name || mat.type); const e = window.__rec[k] || (window.__rec[k] = [0, 0]); e[0]++; e[1] += c; } return o.apply(this, arguments); };
+});
+for (const [n, x, y, z, yaw, pitch] of V) {
+  const r = await page.evaluate(async ([x, y, z, yaw, pitch]) => { const g = window.__game, P = g.player; P.pos.set(x, y, z); P.vel.set(0, 0, 0); P.yaw = yaw; P.pitch = pitch; const raf = () => new Promise((r) => requestAnimationFrame(r)); for (let i = 0; i < 90; i++) await raf(); const N = 150; window.__t = { mirror: 0, shadow: 0, render: 0 }; const rn = g._render; g._render = function (d) { const t = performance.now(); rn.call(this, d); window.__t.render += performance.now() - t; }; const t0 = performance.now(); for (let i = 0; i < N; i++) await raf(); const ms = (performance.now() - t0) / N; delete g._render; const T = Object.fromEntries(Object.entries(window.__t).map(([k, v]) => [k, +(v / N).toFixed(2)])); window.__t = null; window.__rec = {}; await raf(); const rec = window.__rec; window.__rec = null; return { ms, T, rec }; }, [x, y, z, yaw, pitch]);
+  const E = Object.entries(r.rec), sum = (p) => E.filter(([k]) => k.startsWith(p)).reduce((a, [, v]) => [a[0] + v[0], a[1] + v[1]], [0, 0]).map((q, i) => i ? (q / 1e6).toFixed(2) + 'M' : q).join(' calls ');
+  console.log(`== ${n}: ${r.ms.toFixed(2)} ms/frame, cpu ${JSON.stringify(r.T)} | main ${sum('main')} | mirror ${sum('mirror')} | shadow ${sum('shadow')}`);
+  const T = +(process.env.TOP || 9); console.log('  by calls: ' + E.sort((a, b) => b[1][0] - a[1][0]).slice(0, T).map(([k, v]) => `${k} ${v[0]}`).join(' ; ')); console.log('  by tris:  ' + E.sort((a, b) => b[1][1] - a[1][1]).slice(0, T).map(([k, v]) => `${k} ${(v[1] / 1000).toFixed(0)}k/${v[0]}`).join(' ; '));
+}
+await ctx.close();
