@@ -18,7 +18,6 @@ export const ch2 = {
   briefing: 'The first patients came in three weeks ago, and every one of them worked for Halvard. Vale sent her notes to a doctor here before the phones went dead. Find them, and find out who covered it up. Colonel Harker burns the district at six.',
   start: [10.5, 0, 48.5],
   startYaw: 0,
-  startLoadout: { owned: { pistol: true, smg: true }, ammo: { smg: { mag: 32, res: 160 } } },
   models: ['heli'],
   power: { pad: 'dark', ...all('dark', ...BASEMENT) },
   doors: {

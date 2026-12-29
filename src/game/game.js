@@ -707,20 +707,11 @@ export class Game {
   /** the campaign has no shop: you play it with your class's own guns and the sidearm */
   _classOwns(k) { return k === 'pistol' || this.mods.extraStart.includes(k) || (!!campaign.found?.[k] && WEAPON_CLASS[k] === progress.selected); }
 
-  /** a fresh chapter start: ammo, grenades and armor carried from the previous chapter, or the chapter's own */
-  _applyLoadout(l, start = null) {
+  /** a chapter start or a retry: every gun you own is full, magazine and reserve; l: grenades, armor and the gun in hand carried from the previous chapter */
+  _applyLoadout(l) {
     const W = this.weapons, P = this.player;
-    if (l) for (const k of Object.keys(W.ammo)) {
-      if (W.owned[k] && l.ammo?.[k]) { W.ammo[k].mag = Math.min(W.defs[k].mag, l.ammo[k].mag); W.ammo[k].res = Math.min(W.defs[k].maxReserve, l.ammo[k].res); }
-    }
-    // a chapter never starts dry: whatever was carried over, every owned gun has a full magazine
-    // and a spare, the class weapon its normal starting reserve, and the chapter's own start ammo
-    for (const k of Object.keys(W.ammo)) {
-      if (!W.owned[k]) continue;
-      const d = W.defs[k], a = W.ammo[k], s0 = start?.ammo?.[k];
-      a.mag = d.mag;
-      a.res = Math.min(d.maxReserve, Math.max(a.res, this.mods.extraStart.includes(k) ? d.reserve : d.mag, s0?.res || 0));
-    }
+    // there is no terminal to buy ammo from here, so you set out with all you can carry
+    for (const k of Object.keys(W.ammo)) if (W.owned[k]) { W.ammo[k].mag = W.defs[k].mag; W.ammo[k].res = W.defs[k].maxReserve; }
     if (!l) return;
     if (l.nades != null) W.grenadesN = Math.min(this.mods.maxNades, Math.max(W.grenadesN, l.nades));
     if (l.armor != null) P.armor = Math.min(this.mods.maxArmor, Math.max(P.armor, l.armor));
@@ -741,8 +732,8 @@ export class Game {
     if (!cp) {
       this.player.pos.fromArray(ch.start || this.map.playerStart); this.player.vel.set(0, 0, 0);
       if (ch.startYaw != null) this.player.yaw = ch.startYaw;
-      this._applyLoadout(campaign.carry?.[ch.id] || ch.startLoadout, ch.startLoadout);
-    } else this._applyLoadout(null, null);   // a retry from a checkpoint never starts dry either
+      this._applyLoadout(campaign.carry?.[ch.id]);
+    } else this._applyLoadout(null);
     this._clockMark = this.stats.time;
     this.mission = new Mission(this, ch, cp ? cp.step : 0, cp?.taken || []);
     this.mission.start();
@@ -774,7 +765,7 @@ export class Game {
       this.message('', 'SUPPLY CACHE — AMMO · ARMOR · GRENADE', 2.2);
     } else if (p.kind === 'guncase') {
       const W = this.weapons, d = W.defs[p.weapon]; (campaign.found ||= {})[p.weapon] = true; saveCampaign();
-      W.give(p.weapon, false); W.ammo[p.weapon].mag = d.mag; W.ammo[p.weapon].res = d.reserve; W.switchTo(p.weapon);
+      W.give(p.weapon, false); W.ammo[p.weapon].mag = d.mag; W.ammo[p.weapon].res = d.maxReserve; W.switchTo(p.weapon);
       this.audio.play('magIn', null, { vol: 0.8 }); this.message(d.name, 'ADDED TO YOUR CLASS LOADOUT', 3.5);
     } else if (p.kind === 'intel') {
       campaign.intel[p.id] = true; saveCampaign();

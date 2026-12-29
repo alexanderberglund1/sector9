@@ -210,7 +210,6 @@ const ch1 = {
   briefing: 'You crawled out of Sector 9 through the storm culvert with Vale\'s research drive. The army has sealed Marrow Creek around the complex, and Captain Okoye\'s line on Route 9 shoots anyone who walks up to it unscreened. Her screening team went into town three hours ago and never came back.',
   start: [22.5, 0, 5.0],
   startYaw: Math.PI,
-  startLoadout: { owned: { pistol: true, smg: true }, ammo: { smg: { mag: 32, res: 128 } } },
   power: { police: 'dark', armory: 'dark' },
   doors: {
     armory: { cells: [111, 105, 111, 106] },                       // station armory, sealed by the lockdown
