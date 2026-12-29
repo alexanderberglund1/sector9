@@ -34,7 +34,7 @@ export class Radio {
     this.ready = fetch(VOICES + 'index.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then((x) => { this.index = x; });
   }
   /** queue lines; tag 'brief' lines can be dropped by drop() once their step is over */
-  say(lines, tag = null) { for (const l of lines) { this.queue.push({ l, tag }); this._load(l[0], l[1]); } }
+  say(lines, tag = null) { for (const l of lines) { if (typeof l?.[0] !== 'string' || typeof l[1] !== 'string') { console.error('[radio] not a line: ' + JSON.stringify(l)); continue; } this.queue.push({ l, tag }); this._load(l[0], l[1]); } }
   drop(tag) { this.queue = this.queue.filter((q) => q.tag !== tag); }
   clear() { this.queue = []; this.cur = null; this._render(); this.hush(); }
   skip() { if (this.cur) { this.t = 0; this.hush(); } }
@@ -144,13 +144,20 @@ export class Mission {
       this._power(st.powerDone, true);
     }
     // optional pickups (caches, intel)
-    this.pickups = [];
+    this.pickups = []; const L2 = game.level;
     for (const p of chapter.pickups || []) {
       if (this.taken.has(p.id) || (p.kind === 'intel' && game.intelFound?.(p.id))) continue;
       const pk = { ...p, used: false, prog: 0, optional: true };
       if (p.weapon && !game.canFind(p.weapon)) { if (!p.elseCache) continue; pk.kind = 'cache'; pk.weapon = null; pk.label = 'SUPPLY CACHE'; }   // somebody else's class weapon
       pk.model = buildPickup(game.world, pk.kind === 'intel' ? 'note' : pk.kind, p.at, p.face);
-      pk.marker = this._glow([p.at[0], p.at[1] + (pk.kind === 'cache' ? 0.2 : 0), p.at[2]], pk.kind !== 'intel' ? 0x9dffb0 : 0xfff2d6, 0.35, 1.4, 0.7);
+      const crate = pk.kind !== 'intel', halo = haloTexture();
+      pk.marker = this._glow([p.at[0], p.at[1] + (pk.kind === 'cache' ? 0.2 : 0), p.at[2]], crate ? 0x6dff96 : 0xfff2d6, 0.35, 1.4, crate ? 1.7 : 0.7);
+      if (crate) pk.marker.material.map = halo;
+      // a crate on the floor throws its green light around it
+      if (crate && Math.abs(p.at[1] - (L2.multi ? L2.floorH(p.at[0], p.at[2], p.f || 0) : 0)) < 0.12) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2.7), ownMat(new THREE.MeshBasicMaterial({ map: halo, color: 0x4dff80, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3 })));
+        m.rotation.x = -Math.PI / 2; m.position.set(p.at[0], p.at[1] + 0.015, p.at[2]); m.renderOrder = 4; pk.model.group.add(m);
+      }
       this.pickups.push(pk);
     }
   }
@@ -515,7 +522,12 @@ export class Mission {
     // marker glows: pulse, billboard, fade with distance
     const pulse = 0.5 + Math.sin(g.time * 4.5) * 0.5;
     for (const m of this.markers) this._animGlow(m.glow, m.point.at, m.point.used ? 0 : 0.35 + pulse * 0.45, P);
-    for (const p of this.pickups) if (!p.used) this._animGlow(p.marker, p.at, 0.12 + pulse * 0.12, P, 7);
+    for (const p of this.pickups) if (!p.used) {
+      if (p.kind === 'intel') { this._animGlow(p.marker, p.at, 0.12 + pulse * 0.12, P, 9); continue; }
+      // crates: the glow grows with the distance, so it stays a clear green light across a big room
+      const far = Math.min(1, Math.max(0, (Math.hypot(P.x - p.at[0], P.z - p.at[2]) - 4) / 14));
+      p.marker.scale.setScalar(1.7 + far * 2.1); this._animGlow(p.marker, p.at, 0.42 + pulse * 0.25 + far * 0.5, P, 38);
+    }
     // interaction (objective points and optional pickups share the F key)
     const u = this.complete ? null : this.usable;
     if (u && input.down('KeyF')) {
@@ -783,4 +795,15 @@ function glowTexture() {
   x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
   _glow = new THREE.CanvasTexture(c);
   return _glow;
+}
+let _soft = null;
+/** a wider, softer halo without a visible rim (supply crates) */
+function haloTexture() {
+  if (_soft) return _soft;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d'), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (let i = 0; i <= 12; i++) { const r = i / 12; gr.addColorStop(r, `rgba(255,255,255,${(Math.exp(-r * r * 3.4) * (1 - r * r)).toFixed(3)})`); }
+  x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+  _soft = new THREE.CanvasTexture(c);
+  return _soft;
 }

@@ -1496,14 +1496,14 @@ export class Game {
   }
 
   /** the mission is lost although the player lives (an escorted survivor died) */
-  onMissionFail(reason, line) {
+  onMissionFail(reason, lines) {
     if (this.state !== 'playing') return;
     this.failReason = reason;
     this.state = 'dead';
+    setTimeout(() => { this.input.unlock(); this._endScreen(false); }, 3200);   // first of all: whatever goes wrong below, the way back to the checkpoint comes
     this.message('MISSION FAILED', reason, 3, true);
-    if (line) this.radio.say([line]);
     this.audio.play('alarm', null, { vol: 0.35 });
-    setTimeout(() => { this.input.unlock(); this._endScreen(false); }, 3200);
+    if (lines) { this.radio.clear(); this.radio.say(lines); }   // cuts off whoever was talking
   }
 
   _endScreen(win) {

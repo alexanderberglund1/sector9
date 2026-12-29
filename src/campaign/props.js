@@ -194,6 +194,7 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
   const yaw = Math.atan2(face[0], face[1]);
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const P = (u, v) => [x + u * c + v * s, z - u * s + v * c];   // u: sideways, v: outward from wall
+  const strips = [];
   let accent = null, lying = null;                                             // small emissive part (status LED etc.)
   const g = group(kit, (k, M) => {
     switch (kind) {
@@ -255,6 +256,9 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
         for (const u of [-0.24, 0.24]) { const [lx, lz] = P(u, 0.235); k.box(lx, y + 0.17, lz, 0.06, 0.08, 0.02, M.darkSteel, { rot: yaw, col: false, cast: false }); }
         const [hx, hz] = P(0, 0); k.box(hx, y + 0.29, hz, 0.22, 0.03, 0.05, M.plasticBlack, { rot: yaw, col: false, cast: false });
         const [tx, tz] = P(0, 0.236); k.box(tx, y + 0.05, tz, 0.36, 0.1, 0.004, M.painted.white, { rot: yaw, col: false, cast: false });
+        // light strips: one under the lid at the front, one along each end of the lid, so it can be found across a dark room
+        const [ax, az] = P(0, 0.238); accent = { size: [0.36, 0.02, 0.01], pos: [ax, y + 0.215, az], color: [0.5, 5.5, 1.2], yaw };
+        for (const u of [-0.33, 0.33]) { const [ex, ez] = P(u, 0); strips.push([[0.022, 0.008, 0.34], [ex, y + 0.293, ez]]); }
         break;
       }
       case 'guncase': {
@@ -288,6 +292,7 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
       default: break;            // 'console': existing map geometry, marker only
     }
   });
+  for (const [size, pos] of strips) { const m = new THREE.Mesh(new THREE.BoxGeometry(...size), lampMat(0.4, 4, 0.9)); m.position.set(...pos); m.rotation.y = yaw; g.add(m); }
   let accentMesh = null;
   if (accent) {
     accentMesh = new THREE.Mesh(new THREE.BoxGeometry(...accent.size), lampMat(...accent.color));
