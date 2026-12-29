@@ -332,7 +332,7 @@ export class Level {
       for (let f = 0; f < this.F; f++) {
         const s = this.span(x, z, f); if (!s) continue;
         const zn = ZONES[this.zoneOf(x, z, f)];
-        out.push([this.cell(x, z, f) === AIR && zn?.ramp ? this.base[f] : s[0], s[1]]);   // a stair column is closed by its own steps
+        out.push([this.cell(x, z, f) === AIR && (zn?.ramp || zn?.bare) ? this.base[f] : s[0], s[1]]);   // a stair column is closed by its own steps, a bare zone by its props
       }
       if (this.openSky) { const c = this.capAt(x, z); if (c < Infinity) out.push([c, SKY_TOP]); }
       return out;
@@ -360,7 +360,7 @@ export class Level {
       for (const [dx, dz] of dirs) {
         for (const [y0, y1] of minus(lo, hi, cover(x + dx, z + dz))) face(x + dx, z + dz, -dx, -dz, y0, y1, wm, wt);
       }
-      if (!ramp) {
+      if (!ramp && !(zn.bare && c === AIR)) {   // bare: the props are the floor (a train standing on its track)
         const fm = c === WINDOW ? mats.painted.gray : floorOf(i, zn);
         hface(x, z, s[0], true, fm, c === WINDOW ? 1 : tileOf(fm, zn.floor === 'floorTile' ? 1.2 : zn.floor === 'floorDiamond' ? 1.0 : 4));
       }
@@ -421,12 +421,19 @@ export class Level {
     top(uLo, r.a, y0); top(r.b, uHi, y1);
     for (const ws of [w0, w1]) { side(ws, uLo, r.a, y0); side(ws, r.b, uHi, y1); }
     let prevY = y0;
-    for (const { k, ua, ub, y: ya } of this.stairTreads(zn)) {
+    if (r.smooth) {   // one fallen slab instead of steps
+      const L = Math.abs(r.b - r.a), nl = V(X ? -dir * R : 0, L, X ? 0 : -dir * R).normalize(), at = (u, w) => { const y = y0 + R * (u - r.a) / (r.b - r.a); return X ? V(u, y, w) : V(w, y, u); }, lo = Math.min(r.a, r.b), hi = Math.max(r.a, r.b);
+      if (X) gb.quad(at(lo, w1), at(hi, w1), at(hi, w0), at(lo, w0), nl, m, t); else gb.quad(at(hi, w0), at(hi, w1), at(lo, w1), at(lo, w0), nl, m, t);
+    } else for (const { k, ua, ub, y: ya } of this.stairTreads(zn)) {
       top(ua, ub, ya);
       if (k > 0) riser(ua, Math.min(prevY, ya), Math.max(prevY, ya), R > 0 ? -dir : dir);
       for (const ws of [w0, w1]) side(ws, ua, ub, ya);
       prevY = ya;
     }
+    // a flight that stands free in a room: close its back, under the top step
+    const up = R > 0 ? dir : -dir, uTop = R > 0 ? uHi : uLo, wMid = Math.floor((w0 + w1) / 2), uOut = up > 0 ? uTop : uTop - 1;
+    const back = this.span(X ? uOut : wMid, X ? wMid : uOut, f);
+    if (back) riser(uTop, back[0], Math.max(y0, y1), up);
     void run; void n;
   }
 
@@ -602,6 +609,9 @@ export class Level {
     const c = this.cell(x, z, f), i = f * this.WD + z * W + x;
     return (c === AIR || c === DOOR) && !this.blocked[i] && !this.sealed[i];
   }
+
+  /** is the cell part of a stair or ramp */
+  isRamp(x, z, f = 0) { const zi = this.zoneOf(x, z, f); return zi >= 0 && !!ZONES[zi].ramp; }
 
   /** resolve a vertical cylinder against walls and props. Returns true if collided. */
   collide(pos, radius, height, stepUp = 0.4) {
@@ -830,7 +840,7 @@ export class Level {
     ZONES.forEach((zn, i) => {
       const f = zn.f || 0; let m = 1 << f;
       for (let g = f + 1; g < F && B[g] < top(zn); g++) m |= 1 << g;
-      if (zn.sky) m |= 1 << 30;
+      if (zn.sky) { m |= 1 << 30; for (const S of skies) m |= 1 << (S.f || 0); }   // a crater opens the storey under the street
       for (const P of spans) {
         const pf = P.f || 0; let pt1 = pf; while (pt1 + 1 < F && B[pt1 + 1] < top(P) - 0.05) pt1++;
         if (P !== zn && f >= pf && f <= pt1 && near(zn, P)) { for (let g = pf; g <= pt1; g++) m |= 1 << g; via[i].push(P); continue; }

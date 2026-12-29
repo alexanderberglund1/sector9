@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { patchMaterial } from '../render/materials.js';
 
-const PAD = 6;
+export const PAD = 6;
 class Sheet {
   constructor(size, height, material) { this.size = size; this.high = height; this.c = document.createElement('canvas'); this.c.width = size; this.c.height = height; this.g = this.c.getContext('2d'); this.x = this.y = this.row = 0; this.rects = new Map(); this.mat = material(this); }
   get tex() { if (!this._t) { this._t = new THREE.CanvasTexture(this.c); this._t.colorSpace = THREE.SRGBColorSpace; this._t.anisotropy = 8; } return this._t; }
@@ -29,25 +29,25 @@ export function artSheets(mats) {
 }
 
 // ------------------------------------------------------------------ drawing helpers
-const rnd = (seed) => { let s = seed * 9301 + 49297; return () => (s = (s * 9301 + 49297) % 233280) / 233280; };
-const face = (g, px, wt = 600) => { g.font = `${wt} ${px}px Rajdhani, "Arial Narrow", Arial, sans-serif`; };
+export const rnd = (seed) => { let s = seed * 9301 + 49297; return () => (s = (s * 9301 + 49297) % 233280) / 233280; };
+export const face = (g, px, wt = 600) => { g.font = `${wt} ${px}px Rajdhani, "Arial Narrow", Arial, sans-serif`; };
 const hand = (g, px, wt = 400) => { g.font = `${wt} ${px}px "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive`; };
-const paper = (g, w, h, col = '#d9d4c4') => { g.fillStyle = col; g.fillRect(-PAD, -PAD, w + PAD * 2, h + PAD * 2); };
+export const paper = (g, w, h, col = '#d9d4c4') => { g.fillStyle = col; g.fillRect(-PAD, -PAD, w + PAD * 2, h + PAD * 2); };
 /** stains, handling and fading so nothing looks freshly printed */
-const age = (g, w, h, seed = 1, k = 1) => {
+export const age = (g, w, h, seed = 1, k = 1) => {
   const r = rnd(seed);
   for (let i = 0; i < 14 * k; i++) { const x = r() * w, y = r() * h, q = (0.1 + r() * 0.35) * Math.max(w, h), a = g.createRadialGradient(x, y, 0, x, y, q); a.addColorStop(0, `rgba(58,44,22,${0.03 + r() * 0.06})`); a.addColorStop(1, 'rgba(58,44,22,0)'); g.fillStyle = a; g.fillRect(-PAD, -PAD, w + PAD * 2, h + PAD * 2); }
   g.strokeStyle = 'rgba(40,34,24,0.12)'; for (let i = 0; i < 5 * k; i++) { g.lineWidth = 1 + r(); g.beginPath(); const x = r() * w, y = r() * h; g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * w * 0.5, y + (r() - 0.5) * h * 0.5); g.stroke(); }
 };
-const lines = (g, x, y, w, n, dy, seed, col = 'rgba(40,40,44,0.6)', t = 2) => { const r = rnd(seed); g.fillStyle = col; for (let i = 0; i < n; i++) g.fillRect(x, y + i * dy, w * (i === n - 1 ? 0.5 : 0.8 + r() * 0.2), t); };
-const text = (g, s, x, y, col, max) => { g.fillStyle = col; g.fillText(s, x, y, max); };
+export const lines = (g, x, y, w, n, dy, seed, col = 'rgba(40,40,44,0.6)', t = 2) => { const r = rnd(seed); g.fillStyle = col; for (let i = 0; i < n; i++) g.fillRect(x, y + i * dy, w * (i === n - 1 ? 0.5 : 0.8 + r() * 0.2), t); };
+export const text = (g, s, x, y, col, max) => { g.fillStyle = col; g.fillText(s, x, y, max); };
 /** marker on a board: every word a little off the line */
-const marker = (g, s, x, y, px, col, seed = 1) => { const r = rnd(seed + s.length * 7); hand(g, px); g.fillStyle = col; let cx = x; for (const word of s.split(' ')) { g.save(); g.translate(cx, y + (r() - 0.5) * px * 0.12); g.rotate((r() - 0.5) * 0.05); g.fillText(word, 0, 0); g.restore(); cx += g.measureText(word + ' ').width; } return cx; };
-const cross = (g, x, y, s, col) => { g.fillStyle = col; g.fillRect(x - s / 2, y - s / 6, s, s / 3); g.fillRect(x - s / 6, y - s / 2, s / 3, s); };
+export const marker = (g, s, x, y, px, col, seed = 1) => { const r = rnd(seed + s.length * 7); hand(g, px); g.fillStyle = col; let cx = x; for (const word of s.split(' ')) { g.save(); g.translate(cx, y + (r() - 0.5) * px * 0.12); g.rotate((r() - 0.5) * 0.05); g.fillText(word, 0, 0); g.restore(); cx += g.measureText(word + ' ').width; } return cx; };
+export const cross = (g, x, y, s, col) => { g.fillStyle = col; g.fillRect(x - s / 2, y - s / 6, s, s / 3); g.fillRect(x - s / 6, y - s / 2, s / 3, s); };
 const pin = (g, x, y, col) => { g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.arc(x + 1.5, y + 2, 4, 0, 7); g.fill(); g.fillStyle = col; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); };
 const board = (g, w, h) => { g.fillStyle = '#d6d9d6'; g.fillRect(-PAD, -PAD, w + PAD * 2, h + PAD * 2); const r = rnd(5); for (let i = 0; i < 26; i++) { g.strokeStyle = `rgba(${90 + r() * 60},${100 + r() * 50},${120 + r() * 60},${0.03 + r() * 0.05})`; g.lineWidth = 12 + r() * 30; g.beginPath(); const x = r() * w, y = r() * h; g.moveTo(x, y); g.quadraticCurveTo(x + 60, y + 20, x + 130 * (r() - 0.3), y + 60 * (r() - 0.5)); g.stroke(); } };
 /** wall writing: several thinning passes with drips. pts in 0..1 */
-const daub = (g, s, x, y, px, col, seed, drip = 1) => {
+export const daub = (g, s, x, y, px, col, seed, drip = 1) => {
   const r = rnd(seed); g.textBaseline = 'alphabetic'; hand(g, px, 700); let cx = x;
   for (const ch of s) { const cw = g.measureText(ch).width; g.save(); g.translate(cx, y + (r() - 0.5) * px * 0.13); g.rotate((r() - 0.5) * 0.12); g.lineJoin = 'round'; g.globalAlpha = 0.72 + r() * 0.28; g.fillStyle = g.strokeStyle = col; g.lineWidth = px * (0.035 + r() * 0.045); g.fillText(ch, 0, 0); g.strokeText(ch, 0, 0); g.restore();
     if (ch !== ' ' && r() < 0.42 * drip) { const l = px * (0.2 + r() * 0.9), dx = cx + cw * (0.2 + r() * 0.6); g.globalAlpha = 0.7; g.strokeStyle = col; g.lineCap = 'round'; g.lineWidth = px * 0.035; g.beginPath(); g.moveTo(dx, y - px * 0.1); g.lineTo(dx + (r() - 0.5) * 3, y + l); g.stroke(); g.globalAlpha = 1; }

@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 320, height: 180 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 if (process.env.GI) await page.route('**/gi/gi_*.json', (r) => r.fulfill({ path: process.env.GI, contentType: 'application/json' }));
-await page.goto(`http://127.0.0.1:5173/?map=${process.env.MAP || 'staldric'}&quality=low`);
+await page.goto(`http://127.0.0.1:5173/?map=${process.env.MAP || 'staldric'}&quality=low${process.env.XQ || ""}`);
 await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
 const r = await page.evaluate((R) => {
   const L = window.__game.level, S = 10, out = [], F = L.F || 1;
@@ -37,7 +37,7 @@ const r = await page.evaluate((R) => {
       if (!hit) out.push([f, x, z, dx ? 'E' : 'S', a, b, L.zoneData(x + 0.5, z + 0.5, L.multi ? L.base[f] : 0)?.key]);
     }
   }
-  const F0 = window.__game.flow, s = L.map.playerStart; F0.update(s[0], s[2], s[1]); const lost = []; for (let f = 0; f < F; f++) for (let z = 0; z < L.D; z++) for (let x = 0; x < L.W; x++) if (L.walkable(x, z, f) && !isFinite(F0.distAt(x + 0.5, z + 0.5, f))) lost.push([f, x, z, L.zoneData(x + 0.5, z + 0.5, L.multi ? L.base[f] : 0)?.key].join(',')); const bad = L.map.spawns.filter(([x, z, f = 0]) => !L.walkable(Math.floor(x), Math.floor(z), f) || !isFinite(F0.distAt(x, z, f))); let t = null; if (L._finalizeFit) { t = performance.now(); if (L.multi) L._finalizeFit(); t = performance.now() - t; } return { links, shut, out, lost, bad, ms: t };
+  const F0 = window.__game.flow, s = L.map.playerStart; F0.update(s[0], s[2], s[1]); const lost = []; for (let f = 0; f < F; f++) for (let z = 0; z < L.D; z++) for (let x = 0; x < L.W; x++) if (L.walkable(x, z, f) && !L.map.islands?.includes(L.map.zones[L.zoneOf(x, z, f)]?.key) && !isFinite(F0.distAt(x + 0.5, z + 0.5, f))) lost.push([f, x, z, L.zoneData(x + 0.5, z + 0.5, L.multi ? L.base[f] : 0)?.key].join(',')); const bad = L.map.spawns.filter(([x, z, f = 0]) => !L.walkable(Math.floor(x), Math.floor(z), f) || !isFinite(F0.distAt(x, z, f))); let t = null; if (L._finalizeFit) { t = performance.now(); if (L.multi) L._finalizeFit(); t = performance.now() - t; } return { links, shut, out, lost, bad, ms: t };
 }, +(process.env.R || 0.36));
 const by = {}; for (const o of r.out) (by[o[6]] ||= []).push(`${o[1]},${o[2]}${o[3]}(${o[4]}/${o[5]})`);
 console.log(`${r.links} links, ${r.shut} shut by nav, ${r.out.length} still blocked for a body; ${r.lost.length} cells cut off: ${r.lost.slice(0, 40).join(' ')}; bad spawns ${JSON.stringify(r.bad)}; clearance grid ${r.ms?.toFixed(0)} ms`); for (const k in by) console.log(k.padEnd(9), by[k].join(' '));

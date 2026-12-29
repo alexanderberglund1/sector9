@@ -358,6 +358,41 @@ function machinery() {
     return lp(n) * 1.2 + Math.sin(t * 2 * Math.PI * 47) * 0.35 + bp(n) * thud * 2 + Math.sin(t * 2 * Math.PI * 94) * 0.1;
   });
 }
+/** a fire a few metres off: the low roar, and wood and plastic popping in it */
+function fire() {
+  const lp = biquad('lp', 240), hp = biquad('hp', 1500), pops = Array.from({ length: 46 }, () => [Math.random() * 6.6, rnd(0.15, 1) ** 2, rnd(0.004, 0.016), rnd(900, 3400)]);
+  const d = loopNoise(6.8, (t, n) => lp(n) * (1.5 + 0.5 * Math.sin(t * 6.2832 / 6.8 * 8) + 0.35 * Math.sin(t * 6.2832 / 6.8 * 11)) + hp(n) * 0.035);
+  for (const [at, a, len, f] of pops) { const s = Math.floor(at * SR); for (let i = 0; i < len * 6 * SR && s + i < d.length; i++) { const t = i / SR; d[s + i] += (Math.random() * 2 - 1) * Math.exp(-t / len) * a * 0.55 + Math.sin(6.2832 * f * t) * Math.exp(-t / len * 2) * a * 0.18; } }
+  return normalize(d, 0.6);
+}
+/** inside a subway car at speed: the floor's rumble, both bogies over each rail joint, the motors' whine. Loops on whole rails */
+function trainLoop() {
+  const J = 1.06, N = 6, lp = biquad('lp', 150, 0.8), lp2 = biquad('lp', 900, 0.7), bp = biquad('bp', 1900, 5), T = J * N;
+  const hits = []; for (let j = 0; j < N; j++) for (const [o, a] of [[0.02, 1], [0.15, 0.85], [0.62, 0.5], [0.75, 0.42]]) hits.push([j * J + o, a * rnd(0.8, 1)]);
+  const d = loopNoise(T, (t, n) => {
+    const sway = 0.8 + 0.2 * Math.sin(t / T * 6.2832 * 2) + 0.1 * Math.sin(t / T * 6.2832 * 5);
+    return lp(n) * 2.4 * sway + lp2(n) * 0.24 * sway + bp(n) * 0.05 * (0.6 + 0.4 * Math.sin(t / T * 6.2832 * 3)) + (Math.sin(t * 6.2832 * 292) * 0.018 + Math.sin(t * 6.2832 * 438) * 0.01) * sway;
+  });
+  for (const [at, a] of hits) { const s = Math.floor(at * SR), k = biquad('lp', 1500, 0.8); for (let i = 0; i < 0.16 * SR && s + i < d.length; i++) { const t = i / SR; d[s + i] += (Math.sin(6.2832 * (74 * t - 90 * t * t)) * Math.exp(-t * 34) * 0.95 + k(Math.random() * 2 - 1) * Math.exp(-t * 70) * 0.8) * a * Math.min(1, t * 900); } }
+  return normalize(d, 0.75);
+}
+/** the train stopping hard: steel on steel, three squeals sliding down against each other over the grinding of the shoes */
+function brakes() {
+  const T = 5.6, d = mk(T), bp = biquad('bp', 2100, 6), lp = biquad('lp', 320), ph = [0, 0, 0], F = [2380, 2960, 1610];
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, k = t / T, n = Math.random() * 2 - 1, a = Math.min(1, t / 0.5) * Math.pow(1 - k, 0.8), chat = 0.75 + 0.25 * Math.sin(t * 6.2832 * (23 - 14 * k)); let q = 0;
+    F.forEach((f, j) => { ph[j] += 6.2832 * f * (1 - 0.24 * k + 0.008 * Math.sin(t * (7 + j * 3))) / SR; q += Math.sin(ph[j] + 0.6 * Math.sin(ph[j] * 0.5)) * [0.4, 0.22, 0.3][j] * (0.6 + 0.4 * Math.sin(t * (2.1 + j) + j * 2)); });
+    d[i] = Math.tanh((q * 0.55 + bp(n) * 1.1 + lp(n) * 2.2 * (1 - k * 0.5)) * a * chat);
+  }
+  const s0 = Math.floor((T - 0.35) * SR); for (let i = s0; i < d.length; i++) { const t = (i - s0) / SR; d[i] += Math.sin(6.2832 * 46 * t) * Math.exp(-t * 11) * 0.8; }
+  return normalize(d, 0.6);
+}
+/** mains failing and couplings taking up the slack: one heavy clunk running down the train */
+function clunk() {
+  const d = mk(2.2), lp = biquad('lp', 420), bp = biquad('bp', 760, 4);
+  for (const [at, a] of [[0.02, 1], [0.34, 0.75], [0.52, 0.6], [0.68, 0.45]]) { const s = Math.floor(at * SR); for (let i = 0; i < 0.7 * SR && s + i < d.length; i++) { const t = i / SR, n = Math.random() * 2 - 1; d[s + i] += (Math.sin(6.2832 * (58 * t - 22 * t * t)) * Math.exp(-t * 9) + lp(n) * 2 * Math.exp(-t * 16) + bp(n) * 1.4 * Math.exp(-t * 7)) * a * Math.min(1, t * 700); } }
+  return normalize(d, 0.8);
+}
 function drips() {
   const d = mk(7);
   for (let k = 0; k < 9; k++) {
@@ -490,7 +525,7 @@ export class Audio {
     B.buy = [click({ f: 1800, decay: 0.03, dur: 0.2, vol: 0.4, second: 0.08 })];
     B.powerDown = [powerDown()]; B.powerUp = [powerUp()];
     B.menuDrone = [menuDrone()]; B.uiTick = [uiTick()]; B.uiSelect = [uiSelect()];
-    B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.heli = [rotorLoop()]; B.drips = [drips()];
+    B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.heli = [rotorLoop()]; B.drips = [drips()]; B.fire = [fire()]; B.train = [trainLoop()]; B.brakes = [brakes()]; B.clunk = [clunk()];
     // low warning drone for wave start (not music: a facility alarm tone)
     B.alarm = [loopNoise(2.4, (t) => (Math.sin(2 * Math.PI * 440 * t) * 0.5 + Math.sin(2 * Math.PI * 554 * t) * 0.3) * (Math.sin(t * Math.PI / 1.2) > 0 ? 1 : 0.0) * Math.min(1, (t % 1.2) * 20) * Math.min(1, (1.2 - t % 1.2) * 10))];
   }
@@ -645,6 +680,14 @@ export class Audio {
     const t = this.ctx.currentTime;
     if (on && !this._menuV) { this._menuV = this.play('menuDrone', null, { loop: true, vol: 0, verb: 0.9, rateVar: 0 }); if (this._menuV) { this._menuV.ambient = true; this._menuV.gain.gain.setTargetAtTime(0.42, t, 1.2); } }
     else if (!on && this._menuV) { const v = this._menuV; this._menuV = null; v.gain.gain.setTargetAtTime(0, t, 0.35); setTimeout(() => { try { v.src.stop(); } catch { /* */ } }, 2000); }
+  }
+
+  /** on a moving train: k = speed (0 standing, 1 full), null = not on one */
+  rideBed(k) {
+    if (!this.ready) return;
+    if (k == null) { const v = this._rideV; if (v) { this._rideV = null; v.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25); setTimeout(() => { try { v.src.stop(); } catch { /* */ } }, 1500); } return; }
+    if (!this._rideV) { const v = this.play('train', null, { loop: true, vol: 0, verb: 0.05, rateVar: 0 }); if (!v) return; v.ambient = true; this._rideV = v; }
+    const t = this.ctx.currentTime; this._rideV.gain.gain.setTargetAtTime(0.5 * Math.min(1, k * 1.6) * (0.45 + 0.55 * k), t, 0.2); this._rideV.src.playbackRate.setTargetAtTime(0.45 + 0.55 * k, t, 0.2);
   }
 
   /** random distant metal clanks / creaks */

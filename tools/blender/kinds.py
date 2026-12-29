@@ -13,6 +13,8 @@ KINDS = {
     'screamer': _k(.78, 1.08, .86, 1.02, foot='bare', garments=('shirt',), budget={'body': 18500, 'shirt': 9500}, face=dict(jaw=.62, eyes=(1, -1), holes=(), nose=False), hair=dict(n=1500, seed=31, long=.40), head=(.135, 1.83, .15), fing=1.18),
     'riot': _k(1.1, 1.0, H=1.02, budget={'body': 25500, 'shirt': 3600, 'trousers': 4400}, face=dict(jaw=.21, eyes=(1, -1), holes=(), nose=False), hair=None, head=(.19, 1.93, .22)),
     'patient': _k(.80, 1.05, foot='bare', garments=('shirt',), budget={'body': 20500, 'shirt': 9000}, face=dict(jaw=.36, eyes=(-1,), holes=(), nose=False), hair=dict(n=130, seed=17), head=(.135, 1.83, .15), fing=1.12),
+    # night-shift track worker of Line 4: hi-vis vest over a work shirt, hard hat, the cap lamp still burning (game side: capLamp in src/zombies/caplamp.js)
+    'lineman': _k(1.06, 1.0, budget={'body': 22500, 'shirt': 6800, 'trousers': 5200}, face=dict(jaw=.29, eyes=(-1,), holes=(1,), nose=True), hair=None, head=(.19, 1.93, .22)),
     # not a zombie: Tess Hollis, the nurse you bring out of St. Aldric (human.py)
     'nurse': _k(.86, 1.0, .86, .95, budget={'body': 19000, 'shirt': 6400, 'trousers': 5200}, face=dict(jaw=.235, eyes=(1, -1), holes=(), nose=False), hair=dict(n=66, seed=12), head=(.125, 1.850, .150), fing=.94),
     'boss': _k(1.7, 1.3, foot='bare', garments=('trousers',), mm=1.7, budget={'body': 27500, 'trousers': 6200}, face=dict(jaw=.42, eyes=(-1,), holes=(1,), nose=True), hair=None, head=(.21, 1.86, .19), fing=1.25),
@@ -152,6 +154,9 @@ def wounds(W, G):
         return S, [ell((.004, 1.522, .070), (.0075, .034, .024), rot(0, 0, .12)), ell(at(1, .420, .012, .010), (.011, .050, .018), ax(1))]
     if KIND == 'riot':
         return [ell(at(1, .10, .035), (.040, .045, .035), ax(1)), ell(at(-1, .420, .010, .0), (.020, .050, .026), ax(-1)), ell((-.100, .720, .070), (.035, .060, .035)), ell((.060, 1.500, .035), (.024, .030, .028))], [ell((.062, 1.500, .040), (.014, .018, .020))]
+    if KIND == 'lineman':        # bitten through the shirt into the belly, the throat opened, one forearm chewed to the bone
+        S = [E((-.080, 1.095, .100), (.052, .085, .055), rot(0, 0, .25)), ell((.022, 1.505, .052), (.030, .034, .030), rot(0, 0, .3)), ell(at(1, .400, .012, .010), (.028, .095, .034), ax(1)), ell(at(-1, .330, .020, .0), (.018, .050, .026), ax(-1)), ell((-.105, .515, .062), (.032, .048, .032)), ell((.110, .330, -.030), (.026, .050, .026))]
+        return S, [E((-.080, 1.090, .112), (.036, .062, .046), rot(0, 0, .25)), ell((.024, 1.503, .060), (.017, .022, .022)), ell(at(1, .410, .016, .014), (.017, .062, .026), ax(1))]
     if KIND == 'patient':        # opened from the collarbones down and stapled shut again; it did not hold
         S = [E((0, 1.330, .100), (.0085, .105, .040)), E((0, 1.215, .100), (.020, .040, .040)), E((-.040, 1.428, .080), (.046, .0065, .040), rot(0, 0, -.55)), E((.040, 1.428, .080), (.046, .0065, .040), rot(0, 0, .55)), ell(at(1, .400, .010, .0), (.022, .095, .030), ax(1)), ell(at(-1, .385, .030, .0), (.012, .022, .012), ax(-1)), ell(at(-1, .130, .030, .0), (.022, .045, .026), ax(-1)),
              ell((.110, .540, .058), (.026, .034, .020)), ell((-.112, .505, .056), (.022, .026, .020)), ell((-.114, .270, .030), (.018, .085, .024)), ell((-.052, 1.525, .020), (.026, .036, .030))]
@@ -172,6 +177,7 @@ def face(G):
     if KIND == 'crawler': return [ell((.0420, 1.6500, .0680), (.0380, .0720, .0520), rot(0, .3, -.1)), ell((.0350, 1.7600, .0500), (.0420, .0420, .0420)), G.NOSE, ell((.0100, 1.5650, .0850), (.0300, .0160, .0200)), ell((-.0350, 1.5200, .0250), (.0260, .0220, .0220))], [ell((.0440, 1.6420, .0720), (.0300, .0560, .0440), rot(0, .3, -.1)), ell((.0400, 1.7650, .0520), (.0320, .0340, .0380)), G.NOSE_IN]
     if KIND == 'screamer': return [m((.0400, 1.6000, .0640), (.0170, .0360, .0330), (.35, .55, 0), 1), m((.0400, 1.6000, .0640), (.0170, .0360, .0330), (.35, .55, 0), -1), m((.0180, 1.6620, .1000), (.0026, .0300, .0120), (0, .3, .1), 1), m((.0310, 1.6600, .0920), (.0026, .0340, .0120), (0, .3, .1), 1), m((.0240, 1.6600, .0960), (.0026, .0320, .0120), (0, .3, .1), -1)], [m((.0400, 1.5960, .0680), (.0130, .0270, .0230), (.42, .55, 0), 1), m((.0400, 1.5960, .0680), (.0130, .0270, .0230), (.42, .55, 0), -1)]
     if KIND == 'riot': return [m((.0420, 1.6200, .0640), (.0260, .0330, .0330), (.35, .55, 0), -1), ell((.0200, 1.5750, .0850), (.0200, .0120, .0180)), ell((.0180, 1.6480, .1040), (.0060, .0180, .0140), rot(0, 0, .5))], [m((.0420, 1.6140, .0660), (.0220, .0210, .0240), (.42, .55, 0), -1)]
+    if KIND == 'lineman': return [cheek(1), ell((.0060, 1.5980, .0980), (.0300, .0200, .0240), rot(0, 0, .35)), G.NOSE, ell((.0400, 1.7050, .0800), (.0240, .0260, .0260)), ell((-.0330, 1.5480, .0660), (.0240, .0130, .0220), rot(0, 0, -.3))], [cheeki(1), G.NOSE_IN, ell((.0400, 1.7030, .0840), (.0150, .0160, .0200))]
     if KIND == 'patient': return [cheek(-1), Shape(flap, (.05, 1.775, .02), .12), ell((.0180, 1.5650, .0850), (.0240, .0100, .0200)), ell((-.0200, 1.6480, .1000), (.0050, .0200, .0140), rot(0, 0, -.5))], [cheeki(-1), Shape(lambda x, y, z: flap(x, y, z) + .0022, (.05, 1.775, .02), .12)]
     if KIND == 'boss': return [cheek(1), ell((-.0400, 1.6100, .0700), (.0290, .0330, .0360)), ell((0, 1.6040, .0980), (.0370, .0330, .0300)), G.NOSE, ell((-.0300, 1.7650, .0400), (.0500, .0450, .0550), rot(.1, 0, .4)), ell((.0100, 1.5400, .0700), (.0500, .0220, .0400))], [cheeki(1), cheeki(-1), G.NOSE_IN, ell((-.0320, 1.7800, .0450), (.0340, .0320, .0400), rot(.1, 0, .4))]
 
@@ -212,6 +218,34 @@ def patient_kit(b, W, h):
     A(tube(curve([q, at(.320, .062), r, r + V(-.012, -.050, .012), r + V(.006, -.105, .002), r + V(-.010, -.150, .016)], 26), [.0033] * 26), .0008, 'farmR')
     A(tube([(.0955, .034, .128), (.100, .024, .150), (.110, .010, .166)], (.0016, .0016, .0016)), .0006, 'footL'); A(tube([(.0955 + .0125 * math.cos(a), .0225 + .0125 * math.sin(a), .128) for a in np.linspace(0, 2 * math.pi, 14)], [.0016] * 14), .0006, 'footL'); A(box((.119, .0065, .190), (.0165, .0013, .0270), .001), .0005, 'footL')          # toe tag
 
+HAT = V(0, 1.752, -.006); HAT_R = rot(-.13, 0, .055); LAMP = V(0, .046, .150)          # hat centre and tilt (pushed back, crooked), lamp in hat space
+CABLE = curve([(.020, 1.800, .120), (.085, 1.812, .070), (.112, 1.795, -.010), (.095, 1.750, -.110), (.060, 1.640, -.105), (.052, 1.540, -.098), (.060, 1.440, -.128)], 40)
+def on_cable(x, y, z):        # points on the lamp's cable, for its paint
+    d = np.full(np.shape(x), 9., np.float32)
+    for p, q in zip(np.float32(CABLE)[:-1], np.float32(CABLE)[1:]):
+        e = q - p; t = np.clip(((x - p[0]) * e[0] + (y - p[1]) * e[1] + (z - p[2]) * e[2]) / float(e @ e), 0, 1); d = np.minimum(d, (x - p[0] - t * e[0]) ** 2 + (y - p[1] - t * e[1]) ** 2 + (z - p[2] - t * e[2]) ** 2)
+    return d < .0048 ** 2
+def hard_hat(b):
+    """a ribbed safety helmet with a short peak, a miner's lamp on a rubber strap, the cable down the neck"""
+    A = lambda sh, k, bn='head': b.ops.append(('add', sh, k, bn)); L = loc(HAT, HAT_R); rx, ry, rz = .1160, .1080, .1400
+    def shell(x, y, z):
+        u, v, w = L(x, y, z); r = np.sqrt((u / rx) ** 2 + (v / ry) ** 2 + (w / rz) ** 2) + 1e-6; d = (r - 1) * .1180
+        rib = .0042 * bump(u, 0, .0095) * sstep(-.13, -.09, w) + .0026 * (bump(u, .036, .0060) + bump(u, -.036, .0060)) * sstep(.09, .04, np.abs(w))          # crown ribs
+        dome = np.maximum(np.abs(d - rib * .5) - .0024 - rib * .5, -v - .002)
+        a = np.arctan2(u, w); q = np.sqrt((u / rx) ** 2 + (w / rz) ** 2); peak = .060 + .235 * np.exp(-(a / .62) ** 4); e = (q - 1 - peak) * .1250; dip = v + .0040 + .055 * np.maximum(q - 1, 0) ** 1.0 * .32
+        brim = np.maximum(np.maximum(np.abs(dip) - .0022, e), (.985 - q) * .125); lip = np.sqrt(e ** 2 + (dip + .0012) ** 2) - .0034
+        crack = np.abs(u + .050 + .010 * np.sin(w * 95) + .20 * (v - .06)) - .0011 * sstep(.02, .06, v)          # split over the empty eye
+        return np.maximum(np.minimum(smin(dome, brim, .004), lip), -np.maximum(crack, np.maximum(.025 - v, -.02 - w)))
+    A(Shape(shell, HAT + V(0, .035, .02), .215), .0008)
+    def strap(x, y, z):        # rubber band round the dome, with two hooks
+        u, v, w = L(x, y, z); r = np.sqrt((u / rx) ** 2 + (v / ry) ** 2 + (w / rz) ** 2) + 1e-6; return np.maximum(np.abs((r - 1) * .1180 - .0046) - .0016, np.abs(v - .046 + .10 * (.15 - w) * .35) - .0110)
+    A(Shape(strap, HAT + V(0, .03, 0), .19), .0006)
+    def lamp(x, y, z):
+        u, v, w = L(x, y, z); u, v, w = u - LAMP[0], v - LAMP[1], w - LAMP[2]; r = np.sqrt(u * u + v * v); body = smax(r - .0285, np.abs(w + .006) - .0170, .004); bez = np.maximum(np.abs(r - .0290) - .0035, np.abs(w - .0125) - .0050); fins = np.maximum(np.maximum(np.abs(u) - .0230, np.abs(v) - .0290), np.maximum(np.abs(w + .024) - .008, .0016 - np.abs(np.modf(np.abs(v * 160))[0] - .5) * .0062))
+        lens = np.maximum(r - .0262, np.abs(w - .0098) - .0030); clip = np.maximum(np.maximum(np.abs(u) - .0120, np.abs(v + .034) - .010), np.abs(w + .010) - .0060); return np.minimum.reduce([np.maximum(body, -np.maximum(r - .0255, .0080 - w)), bez, fins, lens, clip])
+    A(Shape(lamp, HAT + V(0, .055, .150), .065), .0010)
+    A(tube(CABLE, [.0034] * 40), .0008)          # cable to the battery
+    b.both('add', lambda s: tube([(s * .092, 1.742, .012), (s * .078, 1.680, .030), (s * .066, 1.622, .046)], (.0032, .0032, .0030)), .0008, 'head')          # chin strap, hanging open
 def tor_(c, n, D, r, w=.0016):
     f = loc(c, axes(n, D, V(0, 0, 1)))
     def g(x, y, z): u, v, t = f(x, y, z); return np.maximum(np.abs(np.sqrt((v / 1.2) ** 2 + t * t) - r * .72) - w, np.abs(u) - .06)
@@ -219,6 +253,7 @@ def tor_(c, n, D, r, w=.0016):
 def gear(b, W, h=None):
     """the riot officer's kit, as hard shapes with their own layer"""
     if KIND == 'patient': return patient_kit(b, W, h)
+    if KIND == 'lineman': return hard_hat(b)
     if KIND != 'riot': return
     A = lambda sh, k, bn: b.ops.append(('add', sh, k, bn)); X = lambda sh, k=.002: b.ops.append(('cut', sh, k, None))
     H = V(0, 1.722, -.012); R = rot(-.16, 0, 0); L = loc(H, R)
@@ -281,6 +316,8 @@ def tear(what, x, y, z, L, th, rg, around, noise, E, W):
             d = np.minimum.reduce([E((.004, 1.300, .10), (.026, .110, .07)), E((.120, .600, .12), (.040, .100, .10)), E((-.160, .600, -.08), (.045, .080, .08)), E((-.130, 1.440, .03), (.030, .035, .05)), E((-.090, 1.030, .09), (.045, .012, .06), .12, rot(0, 0, .4))]); return out | (d < 0)
         if KIND == 'nurse':        # a scrub top: V-neck, short sleeves, straight hem
             ax = np.abs(x); return (y > 1.478 + .075 * sstep(.052, .100, ax)) | ((z > 0) & (y > 1.392 + 1.30 * ax)) | (y < .862) | ((left | right) & (L > .190))
+        if KIND == 'lineman':
+            out = col | (y < .905 + .05 * n1); out |= (left | right) & (L > .455 + .10 * (around(L) - .45)); d = np.minimum.reduce([E((-.085, 1.105, .10), (.045, .080, .08)), E(W.arm(1)[2](.30, .03), (.03, .06, .04)), E((.105, 1.330, .10), (.045, .012, .05), .12, rot(0, 0, .5)), E((.04, 1.15, -.11), (.05, .012, .06), .12, rot(0, 0, -.4))]); return out | (d < 0)
         if KIND == 'riot':
             out = col | (y < .955); out |= (left | right) & (L > .500); d = np.minimum.reduce([E(W.arm(1)[2](.10, .045), (.045, .05, .04)), E(W.arm(-1)[2](.42, .02), (.03, .06, .035)), E(W.arm(1)[2](.40, -.02), (.02, .04, .03))]); return out | (d < 0)
     else:
@@ -289,9 +326,11 @@ def tear(what, x, y, z, L, th, rg, around, noise, E, W):
         if KIND == 'runner': return w | (y < np.where(x < 0, .600, .470) + .30 * leg) | (np.minimum.reduce([E((.115, .700, .06), (.05, .09, .05)), E((-.095, .830, .06), (.05, .05, .05)), E((-.11, .74, -.07), (.04, .07, .05))]) < 0)
         if KIND == 'brute': return (y > .975) | (y < np.where(x < 0, .330, .098) + np.where(x < 0, .30, .08) * leg) | (np.minimum.reduce([E((.14, .52, .09), (.05, .05, .05)), E((-.15, .72, .09), (.05, .015, .06), .15, rot(0, 0, .3)), E((.17, .85, -.05), (.03, .05, .05))]) < 0)
         if KIND == 'crawler': return (y > .985) | (y < np.where(x < 0, .740, .560) + .20 * leg) | ((y > .90) & (z > .02) & (np.abs(x) < .075 + .05 * leg)) | (E((.12, .74, .05), (.04, .06, .04)) < 0)
+        if KIND == 'lineman': return w | (y < np.where(x < 0, .100, .150) + .05 * leg) | (np.minimum.reduce([E((-.105, .520, .07), (.04, .06, .05)), E((.125, .700, .06), (.05, .014, .05), .15, rot(0, 0, .3)), E((.11, .33, -.04), (.03, .06, .04))]) < 0)
         if KIND == 'riot': return w | (y < .100) | (np.minimum.reduce([E((-.100, .720, .08), (.05, .08, .05)), E((.13, .62, -.05), (.03, .05, .04))]) < 0)
         if KIND == 'boss': return (y > .985) | (y < np.where(x < 0, .420, .250) + .34 * leg) | (np.minimum.reduce([E((-.17, .68, .09), (.08, .13, .08)), E((.15, .54, .10), (.06, .05, .05)), E((.19, .80, -.04), (.04, .07, .06)), E((-.10, .60, -.11), (.05, .08, .05))]) < 0)
 LOOK = {'shirt': (.300, .285, .250), 'trousers': (.040, .038, .040)} if KIND != 'nurse' else {'shirt': (.030, .150, .160), 'trousers': (.026, .132, .142)}
+if KIND == 'lineman': LOOK = {'shirt': (.052, .062, .080), 'trousers': (.040, .046, .058)}
 def stains(g):
     """blood on the cloth: (centre, size, strength)"""
     if g == 'shirt': return {'brute': [((.03, 1.04, .24), (.13, .20, .14), 1.2), ((-.11, 1.32, .18), (.10, .09, .08), .9), ((0, 1.44, .10), (.10, .14, .10), 1.), ((.03, .92, .2), (.09, .12, .1), 1.), ((-.05, 1.25, -.17), (.11, .11, .07), .8)],
@@ -299,10 +338,12 @@ def stains(g):
         'screamer': [((0, 1.38, .09), (.075, .20, .09), 1.15), ((.02, 1.14, .10), (.06, .18, .08), .9), ((-.11, .80, .10), (.08, .14, .09), .95), ((.10, .64, .06), (.10, .08, .12), .8), ((.0, 1.30, -.08), (.05, .12, .05), .6)],
         'patient': [((.004, 1.26, .10), (.075, .15, .09), 1.15), ((0, 1.44, .08), (.06, .06, .06), .9), ((-.13, 1.42, .03), (.07, .08, .08), 1.), ((.06, .98, .10), (.07, .09, .08), .7), ((.10, .62, .12), (.09, .09, .10), .85), ((-.04, .84, -.12), (.10, .13, .07), .75)],
         'nurse': [((-.10, 1.02, .10), (.055, .075, .06), .80), ((.12, 1.16, .08), (.030, .045, .05), .70)],
+        'lineman': [((-.085, 1.08, .10), (.085, .13, .09), 1.15), ((.005, 1.42, .09), (.075, .10, .08), 1.05), ((.05, 1.28, .11), (.05, .10, .06), .75), ((.04, 1.17, -.11), (.09, .08, .06), .8), ((.32, 1.12, .02), (.07, .08, .07), .9)],
         'riot': [((.24, 1.36, .03), (.08, .09, .08), 1.), ((-.36, 1.06, .02), (.07, .09, .07), 1.), ((.06, 1.47, .05), (.08, .07, .08), 1.1)]}[KIND]
     return {'runner': [((.115, .70, .06), (.08, .13, .08), 1.05), ((-.09, .90, .06), (.10, .10, .09), .95), ((-.11, .64, 0), (.09, .08, .09), .9), ((.11, .52, 0), (.08, .07, .08), .8)],
         'brute': [((.05, .93, .15), (.14, .10, .12), 1.1), ((-.12, .36, .03), (.08, .10, .08), 1.), ((.14, .52, .09), (.07, .09, .06), .9), ((.02, .80, .13), (.07, .12, .07), .85)],
         'crawler': [((.11, .60, .02), (.10, .10, .10), 1.2), ((-.10, .78, .02), (.10, .10, .10), 1.2), ((0, .95, .08), (.13, .07, .09), 1.2)],
         'nurse': [((-.12, .66, .08), (.045, .09, .06), .75)],
+        'lineman': [((-.105, .52, .07), (.07, .10, .07), 1.), ((-.09, .88, .08), (.09, .10, .08), .95), ((.12, .70, .05), (.06, .08, .06), .8)],
         'riot': [((-.10, .72, .08), (.08, .12, .07), 1.), ((.13, .62, -.05), (.06, .08, .06), .8)],
         'boss': [((-.17, .68, .09), (.12, .17, .12), 1.1), ((-.05, .95, .12), (.16, .08, .10), 1.05), ((.13, .34, .05), (.08, .12, .08), .9), ((.15, .55, .09), (.08, .09, .08), .9)]}[KIND]

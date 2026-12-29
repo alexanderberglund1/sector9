@@ -1,5 +1,6 @@
 // Campaign "Containment Breach": chapter list and mission scripts.
 import { ch2 } from './ch2.js';
+import { ch3 } from './ch3.js';
 //
 // A chapter is a list of steps run in order by Mission (mission.js). Step fields:
 //   obj        objective text shown in the HUD
@@ -33,6 +34,11 @@ import { ch2 } from './ch2.js';
 //   beds       [{ zone, n }]: Patients lie down in that room's free beds; wake: zone key — they all get up when the step completes
 //   call       kill/hold: { mix, n } — what every scream of a shrieker brings running; shriek: { at } — a scream when the step completes
 //   lines      [[seconds, speaker, text]] — said that far into the step
+//   cut        { type: 'cut', time, fade, to: [x, z, f], yaw, clear, powerCut, color, shake } — the picture goes black (or to color) and you are somewhere else; as the last step it stays black
+//   sound      a sound when the step starts
+//   speed      m/s of the moving tunnel from this step on (maps with level.ride)
+//   saves      interact: every point used is kept by its own checkpoint (jobs far apart, any order); burst on a point: { mix, n } come at once
+//   npcTo      [x, z, f] where the survivor stands now; npcStay: stays there; npcDrive: yaw — hands on the controls, looking that way; npcSafe: the infected leave them alone
 //   heli       { land: [x, z], y, from | landed } — the helicopter; type 'ride' flies you out in it (time, shells)
 
 // their voices: tools/voice (cast in refs.py, recorded by record.py into public/voice)
@@ -375,7 +381,7 @@ export const CHAPTERS = [
   ch0,
   ch1,
   ch2,
-  planned(3, 'ch3', 'UNDER THE CITY', 'Line 4 maintenance tunnels · 07:55', 'The streets are gone. The only way across the river is the old subway line — if you can get a train moving.'),
+  ch3,
   planned(4, 'ch4', 'SALTWATER', 'Pier 9 container yard · 11:20', 'A boat is waiting at the harbor. It will not wait long. Okoye\'s unit has gone quiet.'),
   planned(5, 'ch5', 'ORIGIN', 'Halvard deep lab · ??:??', 'Beneath the harbor lies the lab where the strain was born — and the first infected, Subject Zero.'),
 ];

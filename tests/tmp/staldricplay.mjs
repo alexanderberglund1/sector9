@@ -2,7 +2,8 @@
 // in Survival with live waves, steering by a flow field of its own (so stairs are taken like a zombie
 // would). Combat: god mode, and zombies on the same storey within 9 m with line of sight are dropped.
 // Reports per leg: result, seconds, fps (min/avg), kills, stuck zombies; screenshots per leg.
-// env Q (quality, default high)
+// env Q (quality, default high); MAP, ROUTE json [[name, x, z, floor]] and START json [x, y, z] walk another map or half a
+// route; XQ extra URL query; END seconds of the final check
 import { chromium } from 'playwright';
 const Q = process.env.Q || 'high';
 const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
@@ -11,7 +12,7 @@ const errs = [];
 page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 300)); });
 if (process.env.GI) await page.route('**/gi/gi_*.json', (r) => r.fulfill({ path: process.env.GI, contentType: 'application/json' }));   // env GI: reuse one baked file while a layout changes
-await page.goto(`http://127.0.0.1:5173/?map=staldric&quality=${Q}`);
+await page.goto(`http://127.0.0.1:5173/?map=${process.env.MAP || 'staldric'}&quality=${Q}${process.env.XQ || ''}`);
 await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
 await page.evaluate(async () => {
   const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true;
@@ -66,24 +67,25 @@ const legStats = () => page.evaluate(() => {
   return { fps: +avg.toFixed(0), fps5: +p5.toFixed(0), wave: g.waves.wave, alive: live.length, hp: g.player.hp };
 });
 
-const ROUTE = [
+const ROUTE = process.env.ROUTE ? JSON.parse(process.env.ROUTE) : [
   ['er', 24, 33, 1], ['lobby', 43, 32, 1], ['stairTop', 54.5, 28.3, 2], ['wardB', 46, 17, 2], ['wardA', 24, 17, 2],
   ['corridorWest', 4, 24, 2], ['records', 7, 34, 2], ['theatre1', 19, 37, 2], ['scrub', 25, 28.4, 2], ['theatre2', 29, 37, 2],
   ['serviceStairTop', 1.8, 17.5, 2], ['plant', 15, 36, 0], ['morgue', 41, 33, 0], ['roof', 27, 22, 3],
 ];
-const out = [];
+const out = [], PRE = process.env.PRE || 'sap';
+if (process.env.START) await page.evaluate((p) => { window.__game.player.pos.fromArray(p); window.__game.player.vel.set(0, 0, 0); }, JSON.parse(process.env.START));
 await sleep(3000);
 for (const [name, x, z, f] of ROUTE) {
   const r = await walkTo(x, z, f);
   const s = await legStats();
-  await page.screenshot({ path: `test-shots/sap_${String(out.length).padStart(2, '0')}_${name}.png` });
+  await page.screenshot({ path: `test-shots/${PRE}_${String(out.length).padStart(2, '0')}_${name}.png` });
   const row = { leg: name, ...r, ...s };
   console.log(JSON.stringify(row)); out.push(row);
   if (r.res !== true) break;
 }
 // zombie health check after the run: anyone alive that has not moved toward the player for a while
 await page.evaluate(() => { window.__snap = window.__game.zombies.active.filter((z) => !z.dead && !z.decor).map((z) => [z, z.pos.x, z.pos.y, z.pos.z, window.__game.flow.distAt(z.pos.x, z.pos.z, window.__game.level.floorAt(z.pos.x, z.pos.y, z.pos.z))]); });
-await sleep(12000);
+await sleep(+(process.env.END || 12) * 1000);
 const stuck = await page.evaluate(() => {
   const g = window.__game, L = g.level;
   return window.__snap.filter(([z]) => !z.dead && z.active).map(([z, x, y, zz, d0]) => {

@@ -412,6 +412,10 @@ export class WeaponSystem {
       if (z.def.boss && zh.zone === 'head') amt *= 0.6;
       const armored = z.def.armor && zh.zone === 'torso';
       if (armored) { amt *= z.def.armor; this.fx.armorHit(zh.point, dir); this.audio.play('imp_metal', zh.point, { vol: d.pellets ? 0.25 : 0.55, ref: 1.5, rate: 0.7 }); }
+      if (z.hatOn && !z.dead && zh.zone === 'head') {   // a hard hat stops the worst of the first round, and the cap lamp goes with it
+        z.hatOn = false; amt *= z.def.hat; this.fx.armorHit(zh.point, dir); this.audio.play('imp_metal', zh.point, { vol: 0.7, ref: 1.5, rate: 1.25 });
+        if (z.lamp?.smash()) this.audio.play('glassBreak', zh.point, { vol: 0.35, ref: 1.5, rate: 1.5 });
+      }
       const wasAlive = !z.dead;
       const res = z.damage(amt, zh.zone, zh.point, dir, { bone: zh.bone, stagger: !!d.pellets || (d.stagger > 1 && Math.random() < 0.35 * d.stagger), explosive: false });
       if (d.knock > 1 && !z.dead) { z.vel.x += dir.x * amt * 0.02 * (d.knock - 1) / z.def.mass; z.vel.z += dir.z * amt * 0.02 * (d.knock - 1) / z.def.mass; }

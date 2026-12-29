@@ -85,7 +85,7 @@ export class WaveDirector {
     for (const [x, z, f = 0] of this.g.level.map.spawns) {
       const y = L.multi ? L.floorH(x, z, f) : 0;
       const d = Math.hypot(x - P.x, z - P.z, (y - P.y) * 2);
-      if (d < minD) continue;
+      if (d < minD || g.mission?.avoids(x, z, f)) continue;
       const fd = F.distAt(x, z, f);
       if (!isFinite(fd)) continue;
       const vis = d < 40 && L.los(P.x, P.z, x, z, 1.5, P.y, y) && g.inView(x, y + 1, z);

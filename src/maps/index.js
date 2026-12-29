@@ -6,6 +6,7 @@ export const MAPS = {
   marrow: () => import('./marrow/index.js'),
   floortest: () => import('./floortest/index.js'),   // engine test (stacked floors), not in the menu
   staldric: () => import('./staldric/index.js'),     // Chapter 2
+  metro: () => import('./metro/index.js'),           // Chapter 3
 };
 
 /** static facts the menu shows without loading a map module */
@@ -13,6 +14,7 @@ export const MAP_INFO = [
   { id: 'sector9', name: 'SECTOR 9', sub: 'Research facility', tag: 'INDOOR · CLOSE QUARTERS' },
   { id: 'marrow', name: 'MARROW CREEK', sub: 'Quarantined town', tag: 'OUTDOOR · OPEN STREETS' },
   { id: 'staldric', name: 'ST. ALDRIC', sub: 'City hospital', tag: 'FOUR FLOORS · STAIRS AND ROOF' },
+  { id: 'metro', name: 'HARBOUR STREET', sub: 'Subway station', tag: 'PLATFORM · TUNNELS · TRACK WORKERS' },
 ];
 
 export async function loadMap(id) {

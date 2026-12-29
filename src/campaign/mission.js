@@ -93,13 +93,14 @@ export class Radio {
 }
 
 export class Mission {
-  constructor(game, chapter, stepIndex = 0, taken = []) {
+  constructor(game, chapter, stepIndex = 0, taken = [], used = []) {
     this.g = game;
     this.ch = chapter;
     this.i = stepIndex - 1;
     this.markers = [];          // markers for the current step's points
     this._fixtures = [];        // cabinets/panels from finished steps
     this.done = false;
+    this._usedAt = used;         // points of the resumed step that were done before its checkpoint (step.saves)
     this.taken = new Set(taken); // optional pickups already used (caches; intel lives in campaign save)
     this.diff = game.campaignDiff || { hpMul: 1, dmgMul: 1, speedMul: 1 };
     this._glowGeo = new THREE.PlaneGeometry(0.55, 0.55);
@@ -143,6 +144,10 @@ export class Mission {
       for (const p of st.points || []) this._power(p.power, true);
       this._power(st.powerDone, true);
     }
+    // things of the map a point sets off (point.event): already done on a resume
+    chapter.steps.forEach((st, j) => (st.points || []).forEach((p, k) => { if (p.event) game.level.events?.[p.event]?.(j < stepIndex || (j === stepIndex && used.includes(k)), true); }));
+    for (const k of used) this._power(chapter.steps[stepIndex].points?.[k]?.power, true);
+    const RD = game.level.ride; this._speed0 = RD?.speed; this._speed = RD ? chapter.steps.slice(0, stepIndex).reduce((v, q) => q.speed ?? v, RD.speed) : 0; if (RD) RD.speed = this._speed;
     // optional pickups (caches, intel)
     this.pickups = []; const L2 = game.level;
     for (const p of chapter.pickups || []) {
@@ -175,7 +180,7 @@ export class Mission {
     else if (s.type === 'kill') prog = this.targets.length > 1 ? `${this.targets.filter((z) => z.dead).length}/${this.targets.length}` : '';
     else if (s.type === 'clear') prog = String(this.g.zombies.alive);
     let sub = '', warn = false;
-    if (s.npc && this.npc && !this.npc.dead) {
+    if (s.npc && this.npc && !this.npc.dead && !this.npc.safe) {
       const hp = Math.max(0, Math.round(this.npc.hp / this.npc.maxHp * 100));
       sub = `${this.npc.name} · ${hp}%${this.npc.waiting ? ' · WAITING FOR YOU' : ''}`; warn = hp < 35;
     }
@@ -281,12 +286,12 @@ export class Mission {
 
   _nearestPoint(maxD) {
     const s = this.step, P = this.g.player.pos;
-    let best = null, bd = maxD;
+    let best = null, bd = maxD > 1e6 ? maxD : 9;   // a point may be used from a little farther away than usual (r): a desk in a tight cab
     for (const p of s.points) {
       if (p.used) continue;
       let d = Math.hypot(P.x - p.at[0], P.z - p.at[2]);
       if (this.g.level.multi) { const dy = Math.abs(P.y + 1 - p.at[1]); if (dy > 1.7) { if (maxD < 1e6) continue; d += dy * 6; } }   // through the floor is not beside you
-      if (d < bd) { bd = d; best = p; }
+      if (d < bd && (maxD > 1e6 || d < (p.r || maxD))) { bd = d; best = p; }
     }
     return best;
   }
@@ -306,13 +311,17 @@ export class Mission {
     if (s.type === 'hold') this._ring = this._holdRing(s);
     if (s.npc) this._bringNpc(s);
     if (s.npcLeave) this._dismissNpc();
+    if (s.speed != null) this._speed = s.speed;
+    if (s.sound) this.g.audio.play(s.sound, null, { vol: 0.8, rateVar: 0 });
+    if (s.type === 'cut') { this._cut = { t: 0, moved: false, god: this._cut ? this._cut.god : this.g.player.god }; document.body.classList.add('riding'); }
     this._power(s.power);
     if (s.beds) this._fillBeds(s);
     if (s.heli?.landed) this.heli.arrive(1, true);
     if (s.type === 'ride') this._board(s);
     this.used = 0; this.targets = [];
-    if (s.points) for (const p of s.points) {
-      p.used = false; p.prog = 0;
+    const before = this._usedAt; this._usedAt = [];   // only the step a checkpoint resumes
+    if (s.points) for (const [k, p] of s.points.entries()) {
+      p.used = before.includes(k); p.prog = 0; if (p.used) { this.used++; continue; }
       const m = { point: p, model: buildPickup(this.g.world, p.kind || 'console', p.at, p.face) };
       if (!p.kind || p.kind === 'console') { m.model.accent = this._consoleStrip(p.at, p.face); m.model.group.add(m.model.accent); }
       m.glow = this._glow(p.at, 0xffb040, 0.6);
@@ -324,7 +333,7 @@ export class Mission {
     // unplayed instructions from the previous step are stale now; story lines from 'done' stay
     this.g.radio.drop('brief');
     if (s.radio) this.g.radio.say(s.radio, 'brief');
-    if (s.checkpoint) this.g.saveCheckpoint(this.i, [...this.taken]);
+    if (s.checkpoint && !before.length) this.g.saveCheckpoint(this.i, [...this.taken]);
     this.g.onObjective(s);
   }
 
@@ -351,7 +360,10 @@ export class Mission {
       n.onDeath = (npc) => g.onMissionFail(`${npc.name} IS DEAD`, npc.def_.deathLine);
     }
     this.npc = n; g.escort = n;
-    n.mode = s.path ? 'path' : s.hold ? 'hold' : 'follow';
+    // npcTo: she has gone ahead while you were elsewhere; npcSafe: behind a door, the infected leave her alone
+    if (s.npcTo) { n.pos.set(s.npcTo[0], g.level.floorH(s.npcTo[0], s.npcTo[1], s.npcTo[2] || 0), s.npcTo[1]); n.vel.set(0, 0, 0); }
+    n.safe = !!s.npcSafe; n.drive = s.npcDrive ?? null;
+    n.mode = s.path ? 'path' : s.hold || s.npcStay ? 'hold' : 'follow';
     n.path = s.path || null; n.pathI = 0; n.arrived = false;
     if (s.npcHp) n.hp = Math.min(n.maxHp, n.hp + n.maxHp * s.npcHp);
   }
@@ -518,6 +530,9 @@ export class Mission {
     if (this.fires.length) this._updateFires(dt);
     if (this._spill && this._spill.userData.k < 1) { const u = this._spill.userData; u.k = Math.min(1, u.k + dt / 5); const e = Math.sqrt(u.k); this._spill.scale.set(u.r * e * 1.15, u.r * e, 1); }
     const s = this.step; if (!s || this.done) return;
+    if (g.level.ride) { const R = g.level.ride; R.speed += (this._speed - R.speed) * Math.min(1, dt * 0.55); }
+    // after a cut the light comes back
+    if (this._cut && s.type !== 'cut') { document.body.classList.remove('riding'); this._cut.back = (this._cut.back || 0) + dt; const k = 1 - this._cut.back / 1.6; this._veil(Math.max(0, k)); if (this._cut.back > 0.8) g.player.god = this._cut.god; if (k <= 0) this._cut = null; }
     this._hold = 0;
     // marker glows: pulse, billboard, fade with distance
     const pulse = 0.5 + Math.sin(g.time * 4.5) * 0.5;
@@ -555,6 +570,7 @@ export class Mission {
         break;
       }
       case 'interact': if (this.used >= s.points.length) this._finish(); break;
+      case 'cut': this._cutUpdate(dt, s); break;
       case 'survive': this.timer -= dt; if (this.timer <= 0) this._finish(); break;
       case 'kill': if (this.targets.every((z) => z.dead)) this._finish(); break;
       case 'clear': if (g.zombies.alive === 0 && this.spawned >= (s.horde?.total ?? 0)) this._finish(); break;
@@ -579,6 +595,11 @@ export class Mission {
         const contested = inside && s.contest && g.zombies.active.some((z) => !z.dead && !z.decor && this._onFloor(s.f, z.pos) && Math.hypot(z.pos.x - s.at[0], z.pos.z - s.at[1]) < s.r);
         if (inside && !contested) this.holdT += dt;
         else if (!inside && s.drain) this.holdT = Math.max(0, this.holdT - dt * s.drain);
+        // guard: { at, r } — the door of whoever you protect: the infected who get that far hurt them
+        if (s.guard && this.npc && !this.npc.dead) for (const z of g.zombies.active) {
+          if (z.dead || z.decor || Math.hypot(z.pos.x - s.guard.at[0], z.pos.z - s.guard.at[1]) > s.guard.r || !this._onFloor(s.f, z.pos)) continue;
+          z.guardT = (z.guardT || 0) + dt; if (z.guardT > 1.3) { z.guardT = 0; this.npc.hurt(z.def.dmg || 10, z.pos, z); g.audio.play('imp_flesh', { x: z.pos.x, y: z.pos.y + 1.2, z: z.pos.z }, { vol: 0.6 }); }
+        }
         const st = inside ? (contested ? 'contested' : 'hold') : 'out';
         if (st !== this._holdState) {
           if (this._holdState && st === 'out') g.audio.play('dry', null, { vol: 0.6, rate: 0.6 });
@@ -607,11 +628,36 @@ export class Mission {
   /** a shrieker screamed: the step's call brings more of them, running (game.js) */
   onScream() {
     const s = this.step, c = s?.call; if (!c || this.complete) return;
-    const g = this.g;
+    this._burst(c);
+  }
+  /** { mix, n, minD, at }: a group of them at once, already awake, from wherever you are not looking (or from the places in at) */
+  _burst(c) {
+    const g = this.g, s = this.step;
     for (let i = 0; i < c.n; i++) setTimeout(() => {
-      if (this.done || this.step !== s || g.state !== 'playing' || g.zombies.alive >= Math.min(20, g.q.maxZombies)) return;
-      const p = g.waves.spawnPoint(9); if (p) { const z = g.spawnZombie(pick(c.mix), p.x, p.z, this._mods(s), p.y); z.aggro = 4; }
+      if (this.done || g.state !== 'playing' || (this.step !== s && this.step?.type === 'cut') || g.zombies.alive >= Math.min(20, g.q.maxZombies)) return;
+      const a = c.at && c.at[i % c.at.length], p = a ? { x: a[0], z: a[1], y: g.level.floorH(a[0], a[1], a[2] || 0) } : g.waves.spawnPoint(c.minD || 9); if (p) { const z = g.spawnZombie(pick(c.mix), p.x, p.z, this._mods(s), p.y); z.aggro = 4; }
     }, 500 + i * 450);
+  }
+  /** chapter.avoid: [[x, z, floor, r]] — spawn points a chapter has put somebody else in */
+  avoids(x, z, f) { return (this.ch.avoid || []).some((a) => a[2] === f && Math.hypot(a[0] - x, a[1] - z) < a[3]); }
+
+  // ------------------------------------------------------------------ a cut: the picture goes black and you are somewhere else
+  /** { type: 'cut', time, fade, to: [x, z, floor], yaw, clear } — end: it stays black (the chapter is over) */
+  _cutUpdate(dt, s) {
+    const C = this._cut, g = this.g, P = g.player; C.t += dt; P.god = true;
+    this._veil(Math.min(1, C.t / (s.fade || 0.25)), s.color);
+    if (s.shake) P.shake = Math.max(P.shake, s.shake * Math.max(0, 1 - C.t / 5));
+    if (C.t < (s.fade || 0.25)) return;
+    if (s.to) {   // held there while it is dark
+      P.pos.set(s.to[0], g.level.floorH(s.to[0], s.to[1], s.to[2] || 0), s.to[1]); P.vel.set(0, 0, 0);
+      if (!C.moved) { P.yaw = s.yaw ?? P.yaw; P.pitch = 0; }
+    }
+    if (!C.moved) { C.moved = true; this._power(s.powerCut, true); if (s.clear) g.zombies.clear(); }
+    if (C.t >= s.time) this._finish();
+  }
+  _veil(k, color = '#000') {
+    if (!this._fade) { const d = this._fade = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none'; document.getElementById('hud').before(d); }   // under the subtitles
+    this._fade.style.background = color; this._fade.style.opacity = String(k);
   }
 
   // ------------------------------------------------------------------ the ride out
@@ -620,7 +666,7 @@ export class Mission {
     const g = this.g, H = this.heli; H.arrive(1, true); H.update(1.5, g.time); H.depart(s.time + 3);
     this._ride = { t: 0, s, i: 0, idle: 9, py: g.player.yaw, pp: g.player.pitch, yaw: H.yaw, god: g.player.god }; g.player.god = true;
     if (this.npc) { this.npc.mode = 'ride'; }
-    if (!this._fade) { const d = this._fade = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none'; document.getElementById('hud').before(d); }   // under the subtitles and the end screen
+    this._veil(0);
     g.weapons.stow = true; document.body.classList.add('riding');
   }
   /** called by the game in place of walking: you sit in the open door and can look (and shoot) around */
@@ -671,6 +717,10 @@ export class Mission {
     g.message('', u.msg || `${u.label} — ${takes ? 'ACQUIRED' : 'ONLINE'}`, 1.8);
     if (u.radio) g.radio.say(u.radio);
     this._power(u.power);
+    if (u.burst) this._burst(u.burst);
+    if (u.event) g.level.events?.[u.event]?.(true, false, g.audio);
+    // jobs that can be done in any order, far apart: each one is kept
+    if (s.saves && this.used < s.points.length) g.saveCheckpoint(this.i, [...this.taken], s.points.flatMap((p, k) => (p.used ? [k] : [])));
   }
 
   /** hold progress 0..1 for the HUD bar (0 when not holding) */
@@ -751,6 +801,9 @@ export class Mission {
 
   dispose() {
     if (this._ride) { this.g.player.god = this._ride.god; this._ride = null; }
+    if (this._cut) { this.g.player.god = this._cut.god; this._cut = null; }
+    if (this.g.level.ride) this.g.level.ride.speed = this._speed0;
+    for (const f of Object.values(this.g.level.events || {})) f(false, true);
     this.g.weapons.stow = false; document.body.classList.remove('riding');
     this._fade?.remove(); this._fade = null;
     this.heli?.dispose(); this.heli = null; this.nav = null;

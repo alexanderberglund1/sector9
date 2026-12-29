@@ -293,6 +293,12 @@ export class Effects {
     this.onSound = null; // (name, pos, opts)
   }
 
+  /** a short electric arc: a white flash and a shower of falling sparks */
+  sparks(pos) {
+    this.add.emit({ pos, life: 0.07, size: 0.5, color: [0.6, 0.8, 1], glow: 5 });
+    for (let i = 0; i < 16; i++) this.add.emit({ pos, vel: new THREE.Vector3(rand(-1.6, 1.6), rand(-0.6, 2.2), rand(-1.6, 1.6)), life: rand(0.35, 1.0), size: 0.011, color: [1, 0.72, 0.36], glow: 9, grav: 9.8, stretch: 0.022, bounce: 0.35 });
+  }
+
   /** standing water: droplets and gore stop at the surface, blood spreads in it instead of staining a floor */
   setWater(w) {
     this.water = w;

@@ -570,6 +570,48 @@ export class MaterialLib {
   }
 
   /**
+   * Subway set (maps with metro: true, on top of the hospital set): glazed station tile, precast tunnel
+   * lining, ballast, terrazzo, and M.metro: what the names in tools/blender/metrocar.py and metroset.py mean here.
+   */
+  buildMetro() {
+    const M = this.mats, T = (m, tile) => { m.userData.tile = tile; return m; };
+    const simple = (params, patch = {}) => patchMaterial(new THREE.MeshStandardMaterial(params), patch);
+    const tile = (band) => T(this._std('subway', {}, { grime: 'wall', paint: { lower: 0x2c6d57, upper: 0xe9e3d1, stripe: 0xb98a2a, band } }), 1.2);
+    M.walls.metroTile = tile(2.1);     // station: seen across the track, the band is 1.05 m above the platform
+    M.walls.metroHall = tile(1.14);    // ticket hall and galleries
+    M.walls.lining = T(this._std('lining', {}, { grime: 'wall' }), 2.4);
+    M.walls.metroPlant = this._std('blockWall', {}, { antiTile: false, grime: 'wall', paint: { lower: 0x47524a, upper: 0x94958a, stripe: 0xb08a1c, band: 1.2 } });
+    M.walls.earth = T(this._std('earth', { normalScale: new THREE.Vector2(1.5, 1.5) }, { antiTile: true, grime: 'metal' }), 3);   // broken ground: the sides of the crater
+    M.brokenConcrete = T(this._std('concreteFloor', { color: 0x8f8a80 }, { antiTile: true, grime: 'metal' }, 1), 2);
+    M.lining = T(this._std('lining', {}, {}), 2.4);
+    M.ballast = T(this._std('ballast', {}, { antiTile: true }), 1.6);
+    M.liningRide = this._std('lining', {}, {}); M.ballastRide = this._std('ballast', {}, {});   // the moving tunnel: nothing in them may hang on world position
+    M.heliOlive = this._std('paintedMetal', {}, { grime: 'metal', tint: 0x454b38 }, 3); M.heliOlive2 = this._std('paintedMetal', {}, { grime: 'metal', tint: 0x2f3427 }, 3);
+    M.terrazzo = T(this._std('terrazzo', {}, { grime: 'floor', planar: true, wet: 0.45 }), 1.2);
+    M.castConcrete = T(this._std('concreteFloor', {}, { antiTile: true, grime: 'metal' }, 1), 3);
+    M.asphalt = T(this._std('asphalt', {}, { antiTile: true, grime: 'floor', planar: true, wet: 1.4 }), 6);
+    M.sidewalk = T(this._std('sidewalk', {}, { antiTile: true, grime: 'floor', wet: 0.25 }), 3);
+    const metal = (tint) => this._std('paintedMetal', {}, { grime: 'metal', tint }, 3);
+    // tactile paving: 25 mm domes, 0.5 m per repeat
+    const S = 256, n = 10, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), d = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const u = (x + 0.5) / S * n % 1 - 0.5, v = (y + 0.5) / S * n % 1 - 0.5, r = Math.hypot(u, v), k = r > 0.18 && r < 0.34 ? 1.1 * Math.sin((r - 0.18) / 0.16 * Math.PI) : 0, i = (y * S + x) * 4;
+      const nx = r ? u / r * k : 0, ny = r ? -v / r * k : 0, l = Math.hypot(nx, ny, 1);
+      d.data[i] = (nx / l * 0.5 + 0.5) * 255; d.data[i + 1] = (ny / l * 0.5 + 0.5) * 255; d.data[i + 2] = (1 / l * 0.5 + 0.5) * 255; d.data[i + 3] = 255;
+    }
+    g.putImageData(d, 0, 0); const nt = new THREE.CanvasTexture(c); nt.wrapS = nt.wrapT = THREE.RepeatWrapping; nt.anisotropy = 8;
+    M.tactile = T(simple({ color: 0xa87c18, roughness: 0.62, metalness: 0, normalMap: nt }, { grime: 'metal' }), 0.5);
+    M.carGlass ||= simple({ color: 0x0a0d0f, roughness: 0.05, metalness: 0 }); M.winBack ||= { dark: simple({ color: 0x07080a, roughness: 0.4, metalness: 0 }) };   // for the wrecks on the street
+    M.winLit = simple({ color: 0x2a2010, roughness: 0.3, metalness: 0, emissive: 0xd89a4a, emissiveIntensity: 0.5 });
+    M.metro = {
+      steel: M.stainless, dark: M.painted.dark, green: metal(0x24584a), cream: metal(0xc6bea4), chrome: M.chrome, rubber: M.rubber, glass: M.glass, iron: M.darkSteel, rust: M.rusty, wood: M.wood, red: M.plasticRed, yellow: metal(0xc08f1f),
+      brass: M.brass, copper: simple({ color: 0x9a5a34, roughness: 0.35, metalness: 1 }, { grime: 'metal' }), concrete: M.castConcrete, teal: M.painted.teal, sign: simple({ color: 0x0b0c0d, roughness: 0.14, metalness: 0 }), cloth: simple({ color: 0x2c3240, roughness: 0.95, metalness: 0 }),
+      leather: simple({ color: 0x4a2c1a, roughness: 0.55, metalness: 0 }, { grime: 'metal' }), grey: M.painted.gray, paper: M.paper, floor: T(this._std('vinyl', {}, { antiTile: true, grime: 'floor', planar: true, wet: 0.3, tint: 0x767c7c }), 2.4),
+      seat: simple({ color: 0x9a4a22, roughness: 0.38, metalness: 0 }, { grime: 'metal' }), lamp: M.lampWhite, lampR: M.lampRed, headlamp: M.lampOff, taillamp: M.lampOff,
+    };
+  }
+
+  /**
    * Outdoor set (town maps only, so indoor maps don't pay for the textures). userData.tile is the
    * metres per texture repeat the level builder uses for these surfaces.
    */

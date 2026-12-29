@@ -4,8 +4,10 @@ import { SHADOW_PROXY_LAYER } from '../render/lightpatch.js';
 const SHADOW_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 import { createSkeleton, BONE_INDEX, armAngle } from './body.js';
 import { MAX_HITS } from './zmaterial.js';
+import { SOLID } from '../world/level.js';
 import { Ragdoll } from './ragdoll.js';
 import { RiotKit, SHIELD_HP } from './riotgear.js';
+import { CapLamp } from './caplamp.js';
 
 export const ZTYPES = {
   walker:   { hp: 110, speed: [0.85, 1.35], dmg: 11, reach: 1.15, atkTime: 1.15, scale: [0.94, 1.06], score: 10, cash: 14, gait: 'walk', stride: 1.15, mass: 1, radius: 0.32 },
@@ -15,6 +17,8 @@ export const ZTYPES = {
   screamer: { hp: 150, speed: [1.9, 2.3], dmg: 10, reach: 1.1, atkTime: 1.0, scale: [1.0, 1.04], score: 45, cash: 40, gait: 'walk', stride: 1.3, mass: 1, radius: 0.3, scream: true },
   // the ward's patients: weak, but they lie still on their beds until you are close (opts.ambush), and they lunge
   patient:  { hp: 90, speed: [1.8, 2.4], lunge: 5.4, dmg: 12, reach: 1.15, atkTime: 0.85, scale: [0.96, 1.04], score: 25, cash: 24, gait: 'walk', stride: 1.25, mass: 0.8, radius: 0.3 },
+  // Line 4's night shift: strong and steady; hat: the hard hat takes the first round to the head (damage multiplier), and the cap lamp breaks with it
+  lineman:  { hp: 165, speed: [1.25, 1.75], dmg: 15, reach: 1.2, atkTime: 1.0, scale: [1.0, 1.05], score: 25, cash: 24, gait: 'walk', stride: 1.22, mass: 1.3, radius: 0.33, hat: 0.45, lamp: true },
   // armor: torso damage multiplier (plate carrier); shield: carries a riot shield that blocks from the front
   riot:     { hp: 230, speed: [0.95, 1.25], dmg: 17, reach: 1.25, atkTime: 1.25, scale: [1.0, 1.05], score: 45, cash: 40, gait: 'walk', stride: 1.2, mass: 1.7, radius: 0.36, armor: 0.4, shield: true },
   boss:     { hp: 9000, speed: [2.0, 2.1], rage: 3.4, dmg: 38, reach: 2.4, atkTime: 1.5, scale: [1.5, 1.5], score: 1500, cash: 600, gait: 'heavy', stride: 2.0, mass: 30, radius: 0.85, boss: true },
@@ -60,6 +64,7 @@ export class Zombie {
       this.kit.shield.position.set(0.075 - cr.x, 1.04 * H - cr.y, 0.44 - cr.z);
       this.kit.baton.position.set(-0.005, -0.06, 0.01); this.kit.baton.rotation.set(0.95, 0, 0);
     }
+    if (this.def.lamp) this.lamp = new CapLamp(this);
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.alive = false;
@@ -100,7 +105,7 @@ export class Zombie {
     this.chargeCd = 6; this.charging = 0;
     this.enraged = false;
     this.pauseT = 0;
-    this.lastProgress = 0; this.stuckT = 0; this.bestDist = Infinity;
+    this.lastProgress = 0; this.stuckT = 0; this.bestDist = Infinity; this.safeX = this.safeZ = NaN; this.squeeze = Infinity;
     this.deathT = 0; this.corpseT = 0;
     this.headless = false; this.armless = {}; this.rag = null;
     this.hitN = 0;
@@ -113,12 +118,15 @@ export class Zombie {
       this.kit.reset(); this.kit.reattach(this.b.chest, this.b.handR);
       this.shieldMax = this.shieldHp = SHIELD_HP * Math.sqrt(opts.hpMul || 1); this.shieldUp = true;
     }
+    this.lamp?.reset(); this.hatOn = !!d.hat;
     this.riseDur = opts.riseDur ?? 1.2;
     this.footT = 0;
     this.groanT = 1 + Math.random() * 5;
   }
 
   get radius() { return this.def.radius * this.scale; }
+  /** how close to walls it can get: the boss is wider than a service door, so it turns a shoulder and squeezes through */
+  get wallR() { return Math.min(this.radius, this.squeeze); }
 
   // ================================================================== AI
   update(dt, ctx) {
@@ -164,6 +172,8 @@ export class Zombie {
 
     // ---------------- lying in wait on a bed, then up and off it
     if (this.state === 'lie' || this.state === 'wake') { this._ambush(dt, ctx, dist, sameLevel); return; }
+
+    if (this.state === 'climb') { this._climb(dt, ctx); return; }
 
     // ---------------- rise from spawn
     if (this.state === 'rise') {
@@ -228,7 +238,7 @@ export class Zombie {
       this.wpT -= dt;
       if (this.wpT <= 0) {
         this.wpT = 0.25 + Math.random() * 0.15;
-        ctx.flow.waypoint(this.pos.x, this.pos.z, _wp, ctx.level.multi ? ctx.level.floorAt(this.pos.x, this.pos.y, this.pos.z) : 0);
+        ctx.flow.waypoint(this.pos.x, this.pos.z, _wp, ctx.level.multi ? ctx.level.floorAt(this.pos.x, this.pos.y, this.pos.z) : 0, Math.max(0, this.wallR - 0.4) * 2);
         this.waypoint.x = _wp.x; this.waypoint.z = _wp.z;
       }
       tx = this.waypoint.x; tz = this.waypoint.z;
@@ -247,6 +257,9 @@ export class Zombie {
       if (this.pauseT < -6 - Math.random() * 6 && dist > 8) this.pauseT = 0.6 + Math.random() * 0.8;
       if (this.pauseT > 0) speed *= 0.1;
     }
+
+    // ---------------- a ledge in the way (a station platform seen from its track): up and over it
+    if (this.hitWall && ctx.level.map.climb && this.atk < 0 && this.stagger <= 0 && dist > 1.1 && this._ledge(tx, tz, ctx)) return;
 
     // ---------------- attack
     const reach = d.reach * this.scale;
@@ -341,13 +354,56 @@ export class Zombie {
     this._animate(dt, 0, ctx);
   }
 
+  /** pressed against a ledge on the way to (tx, tz): start climbing if it is low enough and there is room on top */
+  _ledge(tx, tz, ctx) {
+    const L = ctx.level, dx = tx - this.pos.x, dz = tz - this.pos.z;
+    // square to the edge: along the axis that leads there
+    const X = Math.abs(dx) > Math.abs(dz), ux = X ? Math.sign(dx) : 0, uz = X ? 0 : Math.sign(dz), go = this.radius + 0.5;
+    const x = this.pos.x + ux * go, z = this.pos.z + uz * go, f = L.floorAt(this.pos.x, this.pos.y, this.pos.z);
+    if (!L.walkable(Math.floor(x), Math.floor(z), f) || L.fits(x, z, f) === 0) return false;
+    const y = L.floorH(x, z, f), rise = y - this.pos.y;
+    if (rise < 0.4 || rise > L.map.climb) return false;
+    if (this.target === ctx.player && ctx.flow.distAt(x, z, f) >= ctx.flow.distAt(this.pos.x, this.pos.z, f)) return false;   // shoved off the edge with an old waypoint: the way is not up here
+    const g = this.def.gait;
+    this.climb = { x0: this.pos.x, y0: this.pos.y, z0: this.pos.z, x, y, z, yaw: Math.atan2(ux, uz), len: (g === 'sprint' ? 0.6 : g === 'crawl' ? 1.5 : g === 'heavy' ? 1.35 : 1.1) * (0.9 + Math.random() * 0.25) };
+    this.state = 'climb'; this.stateT = 0; this.vel.set(0, 0, 0); this.lunge = 0;
+    ctx.onClimb && ctx.onClimb(this);
+    return true;
+  }
+  /** hands on the edge, chest over it, a knee up: rises first, then rolls forward onto the top */
+  _climb(dt, ctx) {
+    const C = this.climb, t = clamp(this.stateT / C.len, 0, 1), up = ease(clamp((t - 0.12) / 0.6, 0, 1)), on = ease(clamp((t - 0.45) / 0.55, 0, 1));
+    this.pos.set(C.x0 + (C.x - C.x0) * on, C.y0 + (C.y - C.y0) * up, C.z0 + (C.z - C.z0) * on);
+    this._face(C.yaw, dt, 12);
+    if (t >= 1) { this.state = 'chase'; this.stateT = 0; this.climb = null; this.hitWall = false; this.stuckT = 0; this.wpT = 0; this.losT = 0; ctx.level.collide(this.pos, this.wallR, 1.6, 0.25); }
+    this._animate(dt, 0, ctx);
+  }
+
   _face(target, dt, rate) { this.yaw += angDiff(this.yaw, target) * Math.min(1, rate * dt); }
+
+  /** never inside solid ground: collision pushes a body that starts in a wall out the wrong way, metre by metre, off the map */
+  _keepIn(L) {
+    const p = this.pos, f = L.floorAt(p.x, p.y, p.z), cx = Math.floor(p.x), cz = Math.floor(p.z);
+    if (L.cell(cx, cz, f) !== SOLID) { this.safeX = p.x; this.safeZ = p.z; return; }   // (a position that is not a number reads as solid too)
+    if (!isFinite(this.safeX)) {
+      const sx = isFinite(p.x) ? cx : 0, sz = isFinite(p.z) ? cz : 0;
+      let best = Infinity;
+      for (let r = 1; r < 40 && best === Infinity; r++) for (let z = sz - r; z <= sz + r; z++) for (let x = sx - r; x <= sx + r; x++) {
+        if (Math.max(Math.abs(x - sx), Math.abs(z - sz)) !== r || !L.walkable(x, z, f)) continue;
+        const d = (x + 0.5 - p.x) ** 2 + (z + 0.5 - p.z) ** 2; if (d < best || best === Infinity) { best = isFinite(d) ? d : 0; this.safeX = x + 0.5; this.safeZ = z + 0.5; }
+      }
+      if (best === Infinity) return;
+    }
+    p.x = this.safeX; p.z = this.safeZ; this.vel.set(0, 0, 0);
+  }
 
   _integrate(dt, ctx) {
     const ox = this.pos.x, oz = this.pos.z;
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
-    this.hitWall = ctx.level.collide(this.pos, this.radius, 1.6, 0.25);
+    this.hitWall = ctx.level.collide(this.pos, this.wallR, 1.6, 0.25);
+    if (this.radius > 0.6) this.squeeze = this.hitWall ? Math.max(0.33, Math.min(this.squeeze, 1) - dt * 1.1) : Math.min(1, this.squeeze + dt * 0.25);
     if (this.hitWall) { this.vel.x = (this.pos.x - ox) / Math.max(dt, 1e-4); this.vel.z = (this.pos.z - oz) / Math.max(dt, 1e-4); }
+    this._keepIn(ctx.level);
     // walkable ground props (kerbs, sidewalks, steps): follow their top, eased so a kerb is a step not a pop
     if (ctx.level.hasGround) {
       const g = ctx.level.groundAt(this.pos.x, this.pos.z, this.radius, this.pos.y + 0.001, 0.32);
@@ -604,6 +660,20 @@ export class Zombie {
         A('spine', 0.6 * (1 - p), 0, 0); A('head', 0.5 * (1 - p), 0, 0);
         A('uarmL', -0.6 * (1 - p), 0, 0); A('uarmR', -0.6 * (1 - p), 0, 0);
       }
+    }
+
+    // ---------------- over a ledge: arms reach for the edge and push down, one knee comes up, then the other
+    if (this.state === 'climb' && this.climb && !this.dead) {
+      const t = clamp(this.stateT / this.climb.len, 0, 1), bell = (a, b, c) => ease(clamp((t - a) / (b - a), 0, 1)) * (1 - ease(clamp((t - b) / (c - b), 0, 1)));
+      const grab = bell(0, 0.22, 0.95), fold = bell(0.1, 0.55, 1), kl = bell(0.25, 0.55, 0.85), kr = bell(0.45, 0.72, 1);
+      if (gait === 'crawl') { A('hips', -0.75 * bell(0, 0.35, 0.9), 0, 0); }
+      else {
+        A('spine', 0.55 * fold, 0, 0); A('chest', 0.35 * fold, 0, 0); A('neck', -0.4 * fold, 0, 0); A('head', -0.35 * fold, 0, 0);
+        for (const [L, sg] of [['L', 1], ['R', -1]]) { A('uarm' + L, (-1.75 + 1.35 * ease(clamp((t - 0.3) / 0.5, 0, 1))) * grab, 0, sg * 0.18 * grab); A('farm' + L, -0.45 * grab, 0, 0); A('hand' + L, 0.8 * grab, 0, 0); }
+        A('thighL', -1.55 * kl, 0, 0.25 * kl); A('shinL', 1.7 * kl, 0, 0); A('thighR', -1.45 * kr, 0, -0.25 * kr); A('shinR', 1.6 * kr, 0, 0);
+        hips.position.y -= 0.22 * fold;
+      }
+      A('jaw', 0.3 * fold, 0, 0);
     }
 
     // ---------------- winding up for a lunge

@@ -1,8 +1,8 @@
 // recorded voices in the real game: every line of the chapter has its file, the voice can be heard, someone present speaks from
 // where they stand, pausing stops the clock, the setting turns it off, and a browser with old saved settings gets voices too.
-// env CH (ch0, ch1, ch2), OUT=<folder>: also writes what radio, loudspeaker and direct speech sound like (32-bit float files, 24 kHz)
+// env CH (ch0 to ch3), OUT=<folder>: also writes what radio, loudspeaker and direct speech sound like (32-bit float files, 24 kHz)
 import { chromium } from 'playwright'; import fs from 'node:fs';
-const CH = process.env.CH || 'ch0', MAP = { ch0: 'sector9', ch1: 'marrow', ch2: 'staldric' }[CH], URL_ = process.env.URL || 'http://127.0.0.1:5173/';
+const CH = process.env.CH || 'ch0', MAP = { ch0: 'sector9', ch1: 'marrow', ch2: 'staldric', ch3: 'metro' }[CH], URL_ = process.env.URL || 'http://127.0.0.1:5173/';
 const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 640, height: 360 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 const page = ctx.pages()[0] || await ctx.newPage(), errs = [];
 page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message)); page.on('response', (r) => { if (r.status() >= 400 && /voice/.test(r.url())) errs.push(r.status() + ' ' + r.url()); });

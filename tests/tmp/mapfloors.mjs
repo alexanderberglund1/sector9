@@ -8,7 +8,7 @@ const errs = [], warns = [];
 page.on('pageerror', (e) => errs.push(e.message));
 page.on('console', (m) => { if (m.type() === 'warning' || m.type() === 'error') warns.push(m.text()); });
 if (process.env.GI) await page.route('**/gi/gi_*.json', (r) => r.fulfill({ path: process.env.GI, contentType: 'application/json' }));   // env GI: reuse one baked file while a layout changes
-await page.goto(`http://127.0.0.1:5173/?map=${MAP}&quality=low`);
+await page.goto(`http://127.0.0.1:5173/?map=${MAP}&quality=low${process.env.XQ || ""}`);
 await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
 const r = await page.evaluate(() => {
   const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true; g.waves.prepT = 1e9;
@@ -22,7 +22,7 @@ const r = await page.evaluate(() => {
       for (let x = 0; x < L.W; x++) {
         const c = L.cell(x, z, f), zi = L.zoneOf(x, z, f), zn = zi >= 0 ? L.map.zones[zi] : null;
         row += c === 0 ? '#' : c === 2 ? 'D' : c === 3 ? 'W' : c === 4 ? ' ' : zn?.ramp ? '/' : '.';
-        if (L.walkable(x, z, f)) { wc++; if (isFinite(F.distAt(x + 0.5, z + 0.5, f))) rc++; else if (lost.length < 30) lost.push([x, z, f, zn?.key]); }
+        if (L.walkable(x, z, f) && !L.map.islands?.includes(zn?.key)) { wc++; if (isFinite(F.distAt(x + 0.5, z + 0.5, f))) rc++; else if (lost.length < 30) lost.push([x, z, f, zn?.key]); }
       }
       rows.push(row);
     }

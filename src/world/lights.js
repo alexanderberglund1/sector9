@@ -18,12 +18,14 @@ const TYPES = {
   beacon:    { color: 0xff6a00, intensity: 90,  angle: 0.45, penumbra: 0.5, range: 14, vol: 1.6,  mat: 'lampSodium' },
   street:    { color: 0xffa24c, intensity: 680, angle: 1.15, penumbra: 0.7, range: 22, vol: 0.75, mat: 'lensSodium' },  // HPS cobra-head street light
   padflood:  { color: 0xdde6ff, intensity: 900, angle: 0.72, penumbra: 0.6, range: 28, vol: 0.8, mat: 'lampCold' },   // the helipad's own floodlight: on the mains, unlike a mast
+  fire:      { color: 0xff7a26, intensity: 260, angle: 1.5,  penumbra: 1.0, range: 17, vol: 0.5,  mat: 'lampSodium' },   // open flames (world/fire.js moves and flickers it)
+  caplamp:   { color: 0xffdca4, intensity: 90,  angle: 0.36, penumbra: 0.75, range: 17, vol: 0.9, mat: 'lampWhite' },   // a track worker's helmet lamp (zombies/caplamp.js)
   mast:      { color: 0xdde6ff, intensity: 1500, angle: 0.62, penumbra: 0.55, range: 46, vol: 0.9, mat: 'lampCold' },  // generator light tower (metal halide)
 };
 
 // Power circuits. Mains fixtures die with the zone's power; battery units (emergency
 // lights, the twin-head floods, warning beacons) keep running on their own cells.
-const BATTERY = new Set(['emergency', 'flood', 'beacon', 'mast']);   // mast: its own generator
+const BATTERY = new Set(['emergency', 'flood', 'beacon', 'mast', 'caplamp', 'fire']);   // mast: its own generator
 export const POWER_MODES = ['normal', 'dark', 'red', 'flicker', 'off'];
 const MODE = {   // steady multipliers: mains, battery, emergency boost
   normal:  [1, 1, 1],
@@ -134,6 +136,7 @@ export class Lights {
     };
     if (f.off) f.level = 0;
     f.bakeOnly = !!opts.bakeOnly;
+    f.fill = !!opts.fill;   // baked like any lamp, but never a real light in play: only what it throws back counts (skylight in a street)
     // standby (non-maintained) emergency fitting: dark on mains power, lights when its zone's mains fail.
     // Not baked; the GI adds its bounce light on the fly (GIVolume.applyPower)
     f.standby = !!opts.standby && BATTERY.has(type);
@@ -252,7 +255,7 @@ export class Lights {
     const scored = [];
     const camZone = this.level.zoneAt(cam.x, cam.z, cam.y - 1.5);
     for (const f of this.fixtures) {
-      if ((f.off && !f.flicker) || f.bakeOnly || f.live === false) continue;
+      if ((f.off && !f.flicker) || f.bakeOnly || f.fill || f.live === false) continue;
       const dx = f.pos.x - cam.x, dz = f.pos.z - cam.z, dy = f.pos.y - cam.y;
       const d2 = dx * dx + dz * dz + dy * dy * 0.3;
       const far = f.type === 'street' || f.type === 'mast' || f.type === 'padflood';

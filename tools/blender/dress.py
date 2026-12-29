@@ -27,10 +27,18 @@ def make(g, body_field, levels=2, gear=None):
     line = lambda t, w=.0016: np.exp(-(t / w) ** 2)
     if g == 'shirt': seam = np.maximum.reduce([line(L - .004) * (ax > .12) * (y > 1.25), line(z_ + .004) * (ax > .10) * (y < 1.38), line(z_ + .016) * (y > 1.40) * (ax < .17)]); plk = front * (y < 1.44); seam = np.maximum(seam, np.maximum(line(np.abs(x) - .0165, .0011), 0) * plk * (KIND != 'nurse')); seam = np.maximum(seam, line(y - .878, .0010) + line(L - .176, .0010) * (ax > .12) + line(y - 1.392 - 1.30 * ax + .020, .0012) * front * (ax < .10)) if KIND == 'nurse' else seam; btn = 0 * x if plain else sum(np.exp(-(((x - .001) ** 2 + (y - b) ** 2) / .0048 ** 2) ** 3) for b in np.arange(.95, 1.44, .082)) * front; lift = .0012 * plk * (not plain) * sstep(.0175, .0160, ax); pk = np.maximum(np.abs(x - .078) - .040, np.abs(y - 1.330) - .046) * 1.; seam = np.maximum(seam, line(pk, .0012) * front); lift = lift + .0009 * front * sstep(.0, -.0015, pk)
     else: seam = np.maximum.reduce([line(z_ + .002) * ((ax > .15) | (y < .82) & (ax < .11)), line(ax, .0016) * (y > .86) * front, line(y - .962, .0014)]); btn = np.exp(-((x ** 2 + (y - .980) ** 2) / .0075 ** 2) ** 3) * front; lift = .0014 * sstep(.960, .964, y); pk = np.abs((ax - .105) - (.985 - y) * .55); seam = np.maximum(seam, line(pk, .0014) * front * (y > .84) * (y < .95))
+    vest = 0 * x
+    if KIND == 'lineman' and g == 'shirt':          # the hi-vis vest is worn over the shirt: a raised layer of its own, with piping along its edges
+        dv = np.minimum.reduce([np.where(ax > .14, .026 - L, .05), np.where(front, 1.318 + 1.30 * ax - y, 1.478 - y), y - (.925 + .012 * np.sin(x * 21))]); vest = sstep(0, .0016, dv); lift = lift * (1 - vest) + .0024 * vest + .0010 * line(dv - .004, .0032) * vest; seam = seam * (1 - vest); btn = btn * (1 - vest); zip_ = line(ax, .0042) * front * vest; lift = lift + .0008 * zip_
+        band = np.minimum(np.minimum(np.abs(y - 1.010), np.abs(y - 1.140)), np.where(y > 1.140, np.abs(ax - .092 - .10 * np.maximum(y - 1.38, 0)), 9)); lift = lift + .0006 * vest * sstep(.0270, .0262, band)
     P += N * (.0006 * (fib - .5) + .0009 * (fuzz - .5) - .0010 * seam + lift + .0016 * btn)[:, None]
     P += np.random.RandomState(3).normal(0, .0016 if KIND != 'nurse' else .0002, P.shape) * sstep(.25, 1, r)[:, None]          # frayed rim
     base = np.tile(np.float32(LOOK[g]), (n, 1)) * (.62 + .30 * fib + .40 * F_(22, 3, 4.))[:, None]; mix = lambda a, b, t: a + (np.asarray(b, np.float32) - a) * np.clip(np.asarray(t), 0, 1)[:, None]
     if KIND == 'patient': u_ = (x + .5 * y) / .021 + (np.floor(y / .0182) % 2) * .5; base *= (1 - .55 * sstep(.0052, .0034, np.hypot((u_ % 1 - .5) * .021, (y / .0182 % 1 - .5) * .0182)))[:, None]          # the ward's printed dots
+    if vest.any():
+        hv = np.float32([.600, .112, .014]) * (.70 + .26 * fib + .30 * F_(22, 3, 4.))[:, None]; hv = mix(hv, np.float32([.50, .235, .115]) * (.8 + .3 * fib)[:, None], .55 * sstep(.46, .70, F_(9, 3, 12.)))          # faded by years of washing
+        hv = mix(hv, np.float32([.330, .420, .022]) * (.7 + .4 * fib)[:, None], sstep(.0270, .0262, band)); tape = sstep(.0172, .0166, band) * (1 - .85 * sstep(.60, .72, F_(30, 3, 77.))); hv = mix(hv, np.float32([.370, .380, .375]) * (.86 + .22 * (np.sin((x + y) * 1900) * np.sin((x - y) * 1900) > 0))[:, None], tape)
+        hv = mix(hv, (.030, .030, .030), np.maximum(zip_, sstep(.0075, .0068, dv) * .9)); base = mix(base, hv, vest)
     base *= (1 - .45 * seam)[:, None]; base = mix(base, base.mean(1, keepdims=True) * np.float32([1.25, 1.2, 1.12]), .5 * sstep(.45, .7, F_(8, 3, 9.)))                                   # faded where it rubs
     clean = .38 if KIND == 'nurse' else 1.
     dirt = clean * np.clip(sstep(.40, .68, F_(7, 4, 21.)) * .75 + sstep(.60, .05, y) * .75 + sstep(1.0, .86, y) * .25 * (g == 'shirt') + sstep(.4, 1, r) * .45, 0, 1); base = mix(base, base * np.float32([.36, .28, .19]), dirt); base = mix(base, (.045, .036, .022), .55 * sstep(.58, .74, F_(15, 4, 51.)))
@@ -44,4 +52,4 @@ def make(g, body_field, levels=2, gear=None):
     # ---- thickness: a back layer, joined along the rim
     ed = np.sort(np.vstack([q[:, [0, 1]], q[:, [1, 2]], q[:, [2, 3]], q[:, [3, 0]]]), 1); od = np.vstack([q[:, [0, 1]], q[:, [1, 2]], q[:, [2, 3]], q[:, [3, 0]]]); u, iv, ct = np.unique(ed, axis=0, return_inverse=True, return_counts=True); b = od[ct[iv.ravel()] == 1]
     N = nrm(P); T = .0011 * (1 - .4 * r); P2 = np.vstack([P, P - N * (2 * T)[:, None]]); q2 = np.vstack([q, q[:, ::-1] + n, np.column_stack([b[:, 1], b[:, 0], b[:, 0] + n, b[:, 1] + n])])
-    return P2, q2, np.vstack([C, C * .75]), np.concatenate([R, R]), np.concatenate([1 - bl, 1 - bl]).astype(np.float32), np.vstack([O, O]), np.concatenate([r, r])
+    return P2, q2, np.vstack([C, C * .75]), np.concatenate([R, R]), np.concatenate([(1 - bl) * (1 - vest)] * 2).astype(np.float32), np.vstack([O, O]), np.concatenate([r, r])

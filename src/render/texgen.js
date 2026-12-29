@@ -663,6 +663,115 @@ Surf gravelRoof(vec2 uv){
   return s;
 }
 
+// ---- subway set
+// glazed 150 x 75 mm wall tile in running bond, 1.2 m per repeat. mask = glaze (the paint bands colour it)
+Surf subway(vec2 uv){
+  Surf s;
+  vec2 b = uv*vec2(8., 16.); float row = floor(b.y); b.x += mod(row, 2.)*.5;
+  vec2 bi = vec2(mod(floor(b.x), 8.), mod(row, 16.)), bf = fract(b), d = min(bf, 1.-bf)*vec2(.15, .075);
+  float ed = min(d.x, d.y), id = hash(bi + 1.7), id2 = hash(bi + 23.1), id3 = hash(bi + 41.3);
+  float grout = 1. - smoothstep(.0013, .0025, ed), bevel = smoothstep(.0016, .010, ed);
+  float lost = 0. * id3;
+  vec2 corner = (bf - step(.5, vec2(id, id2)))*vec2(.15, .075);
+  float chip = step(.86, id2) * (1. - smoothstep(.010, .014, length(corner) + .012*(fbm(uv, 48., 3, .5)-.5)));
+  float craze = step(.72, id) * (1. - smoothstep(0., .0011, voronoiEdge(warp(uv+id, 10., .015), 20.))), crack = step(.93, id2) * (1. - smoothstep(0., .0014, voronoiEdge(warp(uv+id2, 6., .03), 5.)));
+  float dirt = fbm(uv, 5., 6, .55), film = fbm(uv+.5, 28., 3, .5), wave = fbm(uv+id, 14., 2, .5);
+  vec3 glaze = vec3(.86,.86,.83) * (.90 + .13*id) * (.97 + .05*film);
+  vec3 gc = vec3(.20,.18,.15) * (.6 + .7*dirt), body = vec3(.44,.36,.28)*(.8 + .4*film), bed = vec3(.26,.25,.23)*(.7 + .6*film);
+  vec3 col = mix(glaze, gc, grout);
+  col = mix(col, col*vec3(.66,.60,.47), smoothstep(.5, .8, dirt)*.65);
+  col *= 1. - .22*craze - .55*crack;
+  col = mix(col, body, chip*(1.-grout)); col = mix(col, bed, lost);
+  s.albedo = col; s.mask = (1.-grout)*(1.-chip)*(1.-lost);
+  s.height = .5 + .26*bevel*(1.-chip*.7) - .22*grout + .02*(wave-.5) + .035*(id-.5) - .10*crack;
+  s.height = mix(s.height, .22 + .10*film, lost);
+  s.rough = mix(.10 + .30*smoothstep(.42, .85, dirt) + .06*film, .93, max(max(grout, chip), lost));
+  s.metal = 0.; s.ao = 1. - .45*grout - .2*crack - .35*lost;
+  return s;
+}
+
+// precast tunnel lining, 2.4 m per repeat: two rings, staggered cross joints, bolt pockets, soot and lime
+Surf lining(vec2 uv){
+  Surf s;
+  vec2 b = vec2(uv.x*2., uv.y); float ring = floor(b.x); b.y += mod(ring, 2.)*.5;
+  vec2 bf = vec2(fract(b.x), fract(b.y)); vec2 d = min(bf, 1.-bf)*vec2(1.2, 2.4);
+  float ed = min(d.x, d.y), joint = 1. - smoothstep(.005, .010, ed), lip = 1. - smoothstep(.010, .045, ed);
+  vec2 q = abs(bf-.5)*vec2(1.2, 2.4); vec2 pq = min(abs(q - vec2(.47, .35)), abs(q - vec2(.47, .95)));
+  float pocket = 1. - smoothstep(.030, .042, max(pq.x*1.25, pq.y));
+  float bolt = 1. - smoothstep(.012, .017, length(pq));
+  float n = fbm(uv, 4., 7, .56), fine = fbm(uv+.2, 60., 3, .5), form = fbm(vec2(uv.x*1., uv.y*10.)+.3, 5., 3, .5);
+  float bug = smoothstep(.22, .05, voronoi(uv+.4, 70.).x) * step(.80, voronoi(uv+.4, 70.).z);
+  float run = smoothstep(.55, .78, fbm(vec2(uv.x*6., uv.y*.5)+.15, 4., 5, .55)), lime = run * smoothstep(.45, .7, fbm(uv+.6, 9., 5, .6));
+  float rust = smoothstep(.62, .8, fbm(vec2(uv.x*8., uv.y*.7)+.55, 3., 5, .55)) * .8;
+  vec3 col = vec3(.215,.205,.19) * (.62 + .75*n) * (.9 + .2*fine) * (.94 + .12*form) * (.94 + .12*hash(vec2(mod(ring, 2.), floor(b.y))));
+  col = mix(col, vec3(.045,.042,.040), smoothstep(.45, .75, fbm(uv+.8, 3., 6, .6))*.6);
+  col = mix(col, vec3(.46,.44,.39)*(.8+.4*fine), lime*.55);
+  col = mix(col, vec3(.20,.085,.035), rust*.45);
+  col *= 1. - .75*joint - .55*pocket - .3*bug;
+  col = mix(col, vec3(.13,.07,.045), bolt);
+  s.albedo = col; s.mask = 0.;
+  s.height = .5 + .06*(n-.5) + .05*(fine-.5) + .03*(form-.5) - .35*joint - .07*lip - .42*pocket + .34*bolt - .14*bug + .05*lime;
+  s.rough = clamp(.88 - .34*run + .1*(fine-.5), .25, 1.); s.metal = 0.; s.ao = 1. - .7*joint - .5*pocket*(1.-bolt) - .2*bug;
+  return s;
+}
+
+// crushed track ballast, 1.6 m per repeat
+Surf ballast(vec2 uv){
+  Surf s;
+  vec2 w = warp(uv, 12., .02); vec3 a = voronoi(w, 30.), b2 = voronoi(w+.43, 52.);
+  float sa = smoothstep(.02, .30, a.y), sb = smoothstep(.02, .26, b2.y);
+  float ha = (1. - a.x*a.x*1.1) * sa, hb = (.62 - b2.x*b2.x*.8) * sb, top = step(hb, ha - .1*step(.55, a.z));
+  float id = mix(b2.z, a.z, top), ht = mix(hb, ha - .1*step(.55, a.z), top), fine = fbm(uv+.2, 90., 3, .5), fac = fbm(uv+id, 40., 3, .5);
+  vec3 col = mix(vec3(.15,.14,.13), vec3(.33,.31,.285), id) * (.7 + .5*fine) * (.85 + .3*fac);
+  col = mix(col, vec3(.21,.115,.06), smoothstep(.45, .75, fbm(uv, 5., 5, .55))*.5);
+  col = mix(col, vec3(.04,.037,.034), smoothstep(.5, .8, fbm(uv+.7, 4., 5, .55))*.55);
+  s.albedo = col * mix(.25, 1., smoothstep(.05, .5, ht)); s.mask = 0.;
+  s.height = .1 + .8*clamp(ht, 0., 1.) + .05*fac; s.rough = .88 - .1*fine; s.metal = 0.; s.ao = mix(.35, 1., smoothstep(0., .5, ht));
+  return s;
+}
+
+// terrazzo paving: 600 mm slabs, marble chips in dark cement, worn and stained; 1.2 m per repeat
+Surf terrazzo(vec2 uv){
+  Surf s;
+  vec2 t = uv*2., tf = fract(t); float ed = min(min(tf.x, 1.-tf.x), min(tf.y, 1.-tf.y))*.6, joint = 1. - smoothstep(.0018, .0034, ed), id = hash(mod(floor(t), 2.)+4.2);
+  vec3 a = voronoi(uv, 120.), b = voronoi(uv+.37, 210.);
+  float ca = step(.34, a.z)*smoothstep(.03, .10, a.y), cb = step(.5, b.z)*smoothstep(.04, .14, b.y);
+  float n = fbm(uv, 4., 6, .56), fine = fbm(uv+.3, 50., 3, .5), stain = smoothstep(.52, .78, fbm(uv+.6, 3., 6, .6));
+  vec3 cement = vec3(.27,.255,.225)*(.85+.3*fine);
+  vec3 chipA = mix(mix(vec3(.33,.31,.27), vec3(.42,.39,.33), hash(vec2(a.z, 3.))), vec3(.15,.18,.16), step(.80, a.z)), chipB = mix(vec3(.34,.31,.26), vec3(.17,.17,.15), step(.8, b.z));
+  vec3 col = mix(mix(cement, chipB, cb), chipA, ca) * (.86 + .16*id) * (.75 + .5*n);
+  float crack = step(.55, id)*(1. - smoothstep(0., .0016, voronoiEdge(warp(uv, 5., .05), 3.)));
+  col = mix(col, col*vec3(.42,.38,.31), stain*.75); col *= 1. - .7*joint - .55*crack;
+  s.albedo = col; s.mask = 0.; s.height = .5 - .3*joint - .22*crack + .015*ca + .02*(fine-.5) + .02*(id-.5);
+  s.rough = clamp(.30 + .35*n*n + .28*stain + .5*max(joint, crack) - .04*ca, .12, 1.); s.metal = 0.; s.ao = 1. - .5*joint - .4*crack;
+  return s;
+}
+
+// broken ground seen from the side: packed clay and fill in loose layers, sparse buried stones, roots; 3 m per repeat
+Surf earth(vec2 uv){
+  Surf s;
+  vec2 w = warp(uv, 4., .05);
+  float big = fbm(w, 3., 7, .55), mid = fbm(w+.31, 11., 6, .58), fine = fbm(uv+.17, 60., 4, .55);
+  float layer = fbm(vec2(uv.x*1., uv.y*7.) + vec2(0., .5*big), 2., 5, .55);
+  vec2 q = warp(warp(uv+.13, 9., .03), 40., .006);
+  vec3 a = voronoi(q*vec2(1., 1.), 9.), b = voronoi(q+.41, 30.);
+  float ra = .14 + .34*fract(a.z*7.), stA = step(.80, a.z) * smoothstep(.10, .16, a.y) * (1. - smoothstep(ra-.03, ra, a.x)), domeA = stA * (1. - .55*smoothstep(ra*.45, ra, a.x)) * (.8 + .3*fbm(uv+a.z, 24., 3, .5));
+  float stB = step(.84, b.z) * (1. - smoothstep(.24, .34, b.x)) * (1. - stA), domeB = stB * (1. - b.x*1.6);
+  float clod = 1. - voronoi(warp(uv+.6, 20., .02), 22.).x;
+  float gouge = smoothstep(.56, .74, fbm(vec2(uv.x*5., uv.y)+.7, 3., 5, .55));
+  vec3 soil = mix(vec3(.150,.104,.070), vec3(.300,.222,.155), smoothstep(.3, .7, layer));
+  soil = mix(soil, vec3(.17,.155,.135), smoothstep(.55, .75, fbm(vec2(uv.x, uv.y*4.)+.45, 3., 5, .5))*.7);
+  soil *= (.55 + .8*mid) * (.8 + .4*fine) * (1. - .3*gouge);
+  vec3 stone = mix(vec3(.17,.16,.15), vec3(.33,.31,.28), fract(a.z*13.)) * (.8 + .4*fine);
+  vec3 col = mix(soil, stone, stA*.9); col = mix(col, mix(vec3(.15,.14,.13), vec3(.29,.27,.24), fract(b.z*11.)), stB*.85);
+  float rim = step(.80, a.z) * smoothstep(ra+.12, ra, a.x) * (1. - stA);
+  col *= 1. - .55*rim;
+  s.albedo = col; s.mask = 0.;
+  s.height = .30 + .34*(big-.5) + .20*(mid-.5) + .10*(clod-.5) + .05*(fine-.5) - .10*gouge - .06*rim + .11*domeA + .045*domeB;
+  s.rough = clamp(.94 - .16*stA + .06*(fine-.5), .3, 1.); s.metal = 0.; s.ao = clamp(1. - .5*rim - .5*smoothstep(.55, .3, mid) - .2*gouge, .3, 1.);
+  return s;
+}
+
 Surf decalCell(vec2 uv){
   Surf s; s.metal = 0.; s.ao = 1.;
   vec2 cell = floor(uv*4.); vec2 lp = fract(uv*4.)*2. - 1.;
@@ -772,6 +881,16 @@ Surf pick(vec2 uv){
   return leather(uv);
   #elif MAT == 23
   return walnut(uv);
+  #elif MAT == 24
+  return subway(uv);
+  #elif MAT == 25
+  return lining(uv);
+  #elif MAT == 26
+  return ballast(uv);
+  #elif MAT == 27
+  return terrazzo(uv);
+  #elif MAT == 28
+  return earth(uv);
   #else
   return decalCell(uv);
   #endif
@@ -813,9 +932,10 @@ export const MAT_IDS = {
   diamondPlate: 5, wood: 6, ceiling: 7, corrugated: 8, decals: 9,
   asphalt: 10, sidewalk: 11, brick: 12, siding: 13, shingles: 14, lawn: 15, gravelRoof: 16, plaster: 17,
   vinyl: 18, dropTile: 19, fabric: 20, brushed: 21, leather: 22, walnut: 23,
+  subway: 24, lining: 25, ballast: 26, terrazzo: 27, earth: 28,
 };
 
-const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6, vinyl: 4, dropTile: 7, fabric: 3, brushed: 3, leather: 6, walnut: 6 };
+const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6, vinyl: 4, dropTile: 7, fabric: 3, brushed: 3, leather: 6, walnut: 6, subway: 8, lining: 9, ballast: 11, terrazzo: 5, earth: 9 };
 
 export class TexGen {
   constructor(renderer, size, aniso) {

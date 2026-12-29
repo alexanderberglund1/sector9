@@ -39,7 +39,7 @@ def decimate(o, tris, dens=None):
     n = sum(len(p.vertices) - 2 for p in o.data.polygons) if len(o.data.polygons) < 200000 else len(o.data.loops) - 2 * len(o.data.polygons); m = o.modifiers.new('d', 'DECIMATE'); m.ratio = min(1, tris / n)
     if dens is not None: m.vertex_group = 'd'; m.invert_vertex_group = True; m.vertex_group_factor = 1.
     me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); old = o.data; o.modifiers.clear(); o.vertex_groups.clear(); o.data = me; o.vertex_groups.clear(); bpy.data.meshes.remove(old); return o
-GEAR = KIND == 'riot'
+GEAR = KIND in ('riot', 'lineman')
 def kit(P): return (G.gear.at(np.asarray(P, np.float32)) < .004) if GEAR else np.zeros(len(P), bool)      # hard, flat armour needs few triangles; the face needs them
 low = {}; whole = b['P'][bs] if False else None
 Pw, qw = cut(b['P'], b['q'], bs); lo = mk('body', Pw, qw)
@@ -108,7 +108,7 @@ for g, o in low.items():
         if (new == lab).all(): break
         lab = new
     isl = lab[vid[:, 0]]; cen = P[tri].mean(1); dens = np.ones(len(tri))
-    if g == 'body': dens = np.where((cen[:, 1] > 1.53) & (np.abs(cen[:, 0]) < .105) & ((KIND != 'riot') | (np.linalg.norm(cen - np.array([0, 1.69, .01]), axis=1) < .118)), np.where(cen[:, 2] > .02, 3.3, 1.9), np.where(hands(cen), 1.45, 1.05))
+    if g == 'body': dens = np.where((cen[:, 1] > 1.53) & (np.abs(cen[:, 0]) < .105) & ((not GEAR) | (np.linalg.norm(cen - np.array([0, 1.69, .01]), axis=1) < .118)), np.where(cen[:, 2] > .02, 3.3, 1.9), np.where(hands(cen), 1.45, 1.05))
     if g == 'hair': dens[:] = .12
     u, iv = np.unique(isl, return_inverse=True); s = np.bincount(iv, dens) / np.bincount(iv); bad = 0; T3 = P[tri]; NN = np.cross(T3[:, 1] - T3[:, 0], T3[:, 2] - T3[:, 0]); ln = lambda X: np.linalg.norm(X - np.roll(X, -1, 1), axis=2)
     for k in range(len(u)):                                                              # true size (metres) times the wanted density; hopeless pieces are projected flat

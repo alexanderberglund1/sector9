@@ -4,6 +4,8 @@
 // Stacked maps run the same search over one W*D layer per floor (node f*W*D + z*W + x): a move
 // needs the floor heights to meet at the shared edge (no stepping off a stair's side), and
 // stair tops link to the landing on the next floor, so the field flows up and down stairs.
+// With { climb } a map's low ledges (map.climb: the highest one in metres, a station platform over its
+// track) link too: hands and knees up, a drop down. Only the infected use those.
 import { W, D } from '../world/level.js';
 
 const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [1, -1, 1.4142], [-1, 1, 1.4142], [-1, -1, 1.4142]];
@@ -11,8 +13,8 @@ const COST = Float64Array.from(DIRS, (d) => d[2]);
 let DOFF = new Int32Array(8);   // index offsets per direction (depend on the map width)
 
 export class FlowField {
-  constructor(level) {
-    this.level = level;
+  constructor(level, { climb = false } = {}) {
+    this.level = level; this.climb = climb && level.multi ? level.map.climb || 0 : 0;
     this.use();
     this.F = level.F || 1; this.WD = W * D;
     const N = this.F * W * D;
@@ -129,7 +131,7 @@ export class FlowField {
       return Math.abs(L.floorH(ax, az, f) - L.floorH(bx, bz, g)) < 0.35;
     };
     const m = this.mask || (this.mask = new Uint8Array(N));
-    const links = [];
+    const links = [], costs = [];
     for (let f = 0; f < F; f++) for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
       const c = f * WD + z * W + x;
       let b = 0;
@@ -143,7 +145,12 @@ export class FlowField {
         // stairs: a straight step onto the neighbouring cell of the floor above / below
         if (i < 4) for (const g of [f - 1, f + 1]) {
           if (g < 0 || g >= F || !ok(nx, nz, g) || !meets(x, z, f, nx, nz, g)) continue;
-          links.push(c, g * WD + nz * W + nx);
+          links.push(c, g * WD + nz * W + nx); costs.push(1);
+        }
+        // a ledge: the field runs from the goal outward, so the link c -> n is walked from n to c
+        if (this.climb && i < 4 && wk[c] && ok(nx, nz, f) && !meets(x, z, f, nx, nz, f) && L.passable(x, z, dx, dz, f) && !L.isRamp(x, z, f) && !L.isRamp(nx, nz, f)) {
+          const rise = L.floorH(x + 0.5, z + 0.5, f) - L.floorH(nx + 0.5, nz + 0.5, f);
+          if (Math.abs(rise) <= this.climb) { links.push(c, f * WD + nz * W + nx); costs.push(rise > 0 ? 5 : 1.6); }
         }
       }
       m[c] = b;
@@ -152,7 +159,7 @@ export class FlowField {
     for (let k = 0; k < links.length; k += 2) cnt[links[k]]++;
     for (let i = 0; i < N; i++) ls[i + 1] = ls[i] + cnt[i];
     const lt = new Int32Array(links.length / 2), lc = new Float32Array(links.length / 2), fill = ls.slice(0, N);
-    for (let k = 0; k < links.length; k += 2) { const j = fill[links[k]]++; lt[j] = links[k + 1]; lc[j] = 1; }
+    for (let k = 0; k < links.length; k += 2) { const j = fill[links[k]]++; lt[j] = links[k + 1]; lc[j] = costs[k >> 1]; }
     this.linkStart = ls; this.linkTo = lt; this.linkCost = lc;
     this.links = links.length / 2;
     this.maskVer = L.navVersion;
@@ -178,9 +185,12 @@ export class FlowField {
     }
   }
 
-  /** next waypoint (world coords) for an agent at (x,z) on floor f; out = {x,z,f} */
-  waypoint(x, z, out, f = 0) {
-    if (this.F > 1) return this._waypointMulti(x, z, out, f);
+  /**
+   * next waypoint (world coords) for an agent at (x,z) on floor f; out = {x,z,f}. slack: how far a wide
+   * body may stay from a cell's standing point (a brute beside a column never gets onto it)
+   */
+  waypoint(x, z, out, f = 0, slack = 0) {
+    if (this.F > 1) return this._waypointMulti(x, z, out, f, slack);
     let cx = Math.floor(x), cz = Math.floor(z);
     const L = this.level;
     if (!L.walkable(cx, cz) || this.dist[cz * W + cx] === Infinity) {
@@ -215,7 +225,7 @@ export class FlowField {
 }
 
 const _spot = { x: 0, z: 0 };
-FlowField.prototype._waypointMulti = function (x, z, out, f) {
+FlowField.prototype._waypointMulti = function (x, z, out, f, slack = 0) {
   const L = this.level, WD = this.WD, dist = this.dist, mask = this.mask, ls = this.linkStart, lt = this.linkTo;
   let c = f * WD + Math.floor(z) * W + Math.floor(x);
   out.f = f;
@@ -253,7 +263,7 @@ FlowField.prototype._waypointMulti = function (x, z, out, f) {
     // a prop between here and the next cell: line up on this cell's own standing point first
     if (step === 0 && L.fit && !L.walkLine(x, z, _spot.x, _spot.z, f)) {
       const ox = out.x, oz = out.z;
-      if (Math.hypot(ox - x, oz - z) > 0.15 && L.walkLine(ox, oz, _spot.x, _spot.z, f)) break;
+      if (Math.hypot(ox - x, oz - z) > 0.15 + slack && L.walkLine(ox, oz, _spot.x, _spot.z, f)) break;
     }
     if (step === 0 || L.walkLine(x, z, _spot.x, _spot.z, f)) { out.x = _spot.x; out.z = _spot.z; } else break;
   }

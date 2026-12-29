@@ -9,6 +9,7 @@ import { Level } from './level.js';
 import { PropKit } from './props.js';
 import { BuildKit } from './buildings.js';
 import { Grass } from './grass.js';
+import { CapBeams } from '../zombies/caplamp.js';
 import { Lights } from './lights.js';
 import { NightSky } from '../render/sky.js';
 import { City } from './city.js';
@@ -41,6 +42,7 @@ export class World {
     if (this.map.outdoor) { await step(0.07, 'Synthesizing town materials'); this.matLib.buildOutdoor(); this._outdoor(); }
     else if (this.map.atmosphere) { this.matLib.buildRoof(); this._outdoor(); }   // an indoor map with an open roof
     if (this.map.set === 'hospital') { await step(0.07, 'Synthesizing hospital materials'); this.matLib.buildHospital(); }
+    if (this.map.metro) this.matLib.buildMetro();
     await step(0.12, 'Constructing facility');
     this.level = new Level(this.map);
     { const b = this.level.base; SHARED.uFloors.value.set(b[0], b[1] ?? 1e5, b[2] ?? 1e5, b[3] ?? 1e5); }   // per-storey paint bands and grime
@@ -75,6 +77,7 @@ export class World {
     // ---- GI bake
     this.gi = new GIVolume(this.level);
     await this.gi.bake(r, this.scene, this.lights, this.mats, (p, label) => progress(0.22 + p * 0.7, label));
+    if ((this.map.waveTypes || []).some((t) => t[0] === 'lineman')) this.capBeams = new CapBeams(this.lights);   // real beams for the nearest cap lamps
     // grass after the bake: probes should see the ground, not a field of blades
     if (this.map.outdoor && this.q.grass) {
       await step(0.94, 'Growing grass');

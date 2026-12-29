@@ -6,7 +6,7 @@ import { loadZombieModel } from './zmodel.js';
 import { rayShield } from './riotgear.js';
 import { Zombie, ZTYPES } from './zombie.js';
 
-const TYPES = Object.keys(ZTYPES), MODELLED = new URLSearchParams(location.search).has('oldz') ? [] : ['walker', 'runner', 'crawler', 'brute', 'riot', 'screamer', 'patient', 'boss'];   // sculpted in Blender
+const TYPES = Object.keys(ZTYPES), MODELLED = new URLSearchParams(location.search).has('oldz') ? [] : ['walker', 'runner', 'crawler', 'brute', 'riot', 'screamer', 'patient', 'lineman', 'boss'];   // sculpted in Blender
 const _ab = new THREE.Vector3(), _ao = new THREE.Vector3();
 
 /** ray vs capsule (iq). returns t or -1 */
@@ -144,6 +144,7 @@ export class ZombieManager {
       // stacked maps: nothing is drawn on a storey the camera cannot see (on stairs: either storey)
       if (sight !== undefined) z.mesh.visible = ((sight >> L.floorAt(z.pos.x, z.pos.y, z.pos.z) | sight >> L.floorAt(z.pos.x, z.pos.y + 1.6, z.pos.z)) & 1) === 1;
       z.mesh.updateMatrixWorld(true);
+      z.lamp?.update(dt, cam);
     }
     // cap corpses
     if (corpses > 14) {

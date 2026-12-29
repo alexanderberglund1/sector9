@@ -74,6 +74,7 @@ export class Survivor extends Zombie {
     survivorLook(this.material, this.look);
     this.maxHp = this.hp = this.opts.hp;
     this.state = 'idle'; this.stateT = 0;
+    this.drive = null;
     this.mode = opts.mode || 'follow';     // 'follow' the player | 'path' lead along waypoints | 'hold' stay put
     this.path = opts.path || null; this.pathI = 0;
     this.hurtT = 0; this.fear = 0; this.look_ = 0; this.lookT = 0;
@@ -176,6 +177,7 @@ export class Survivor extends Zombie {
     if (thr && td < 6 && vlen < 1.8) face = Math.atan2(thr.pos.x - me.x, thr.pos.z - me.z);
     else if (vlen > 0.25) face = Math.atan2(this.vel.x, this.vel.z);
     else if (pd < 6 && same) face = Math.atan2(pdx, pdz);
+    if (this.drive != null) face = this.drive;   // at the controls: eyes on the line, whoever stands behind
     this.yaw += angDiff(this.yaw, face) * Math.min(1, (vlen > 2 ? 7 : 3.2) * dt);
     // glance: head turns toward threats or the player, idle looks around
     this.lookT -= dt;
@@ -244,6 +246,9 @@ export class Survivor extends Zombie {
         A('farm' + L, -0.22 - run * 1.05 - 0.18 * Math.max(0, -sw), 0, 0);
         A('hand' + L, 0.08, 0, 0);
       }
+    }
+    if (this.drive != null && !(fear > 0.8)) {   // one hand on the handle, the other on the edge of the desk
+      B.uarmR.rotation.x = -0.62; B.farmR.rotation.x = -0.75; B.uarmL.rotation.x = -0.5; B.farmL.rotation.x = -0.6; B.uarmL.rotation.z += 0.12; A('spine', 0.08, 0, 0);
     }
     if (this.sit > 0) {   // on a bench: thighs level, feet down, hands on the edge
       const k = this.sit; A('spine', 0.1 * k, 0, 0); for (const L of ['L', 'R']) { A('thigh' + L, -1.5 * k, 0, 0); A('shin' + L, 1.45 * k, 0, 0); A('uarm' + L, -0.35 * k, 0, 0); A('farm' + L, -0.7 * k, 0, 0); }

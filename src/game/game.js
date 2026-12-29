@@ -101,6 +101,7 @@ export class Game {
     this.map = map; this._zctx = null;
     Object.assign(this.pipeline.params, this._params0, { ambFog: this._params0.ambFog.clone(), bright: settings.brightness }); this.pipeline.outdoor = null;
     this.world = new World(this.pipeline, this.q, this.map);
+    await loadModelFiles(this.map.models || []);   // built into the level, so needed first
     const extra = loadModelFiles(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => c.models || []));   // the helicopter
     const people = loadSurvivors(this._people());
     await this.world.build((p, l) => prog(p * 0.78, l));
@@ -118,9 +119,13 @@ export class Game {
     this.audio.setLevel(this.level);
     prog(0.95, 'Arming');
     await this._gunFiles; await extra; await people;
-    this.flow = new FlowField(this.level);
+    this.flow = new FlowField(this.level, { climb: true });
     this.player = new Player(this.level, this.camera);
     this.fx = new Effects(this.scene, this.world.texgen, this.world.mats, this.q, this.level);
+    for (const f of this.world.lights.fixtures) if (f.sparks) f.onSpark = () => {   // a live cable end spits
+      if (f.pos.distanceTo(this.camera.position) > 30) return;
+      this.fx.sparks(f.pos); this.audio.play('imp_metal', f.pos, { vol: 0.22, ref: 1.6, rate: 2.2 + Math.random() * 0.8 });
+    };
     if (this.level.water) { const w = this.level.water; w.fx = this.fx; w.audio = this.audio; w.movers = () => { const l = [this.player.pos]; for (const z of this.zombies.active) if (z.pos.y < w.y) l.push(z.pos); return l; }; this.fx.setWater(w); w.onDrip = (x, y, z) => { if (Math.random() < 0.6) this.audio.play('drop', new THREE.Vector3(x, y, z), { vol: 0.25 + Math.random() * 0.25, ref: 1.6, verb: 1.6 }); }; }
     this.fx.onSound = (n, p, o = {}) => this.audio.play(n, p, { vol: (o.vol ?? 1) * 0.5, ref: 1 });
     if (this.weapons) this.weapons.enter({ scene: this.scene, level: this.level, fx: this.fx, player: this.player });
@@ -246,7 +251,7 @@ export class Game {
     const S = this.scene, cam = this.camera, saved = [], zs = [], P = this.player.pos;
     this.world.gi.warmPower?.(this.world.lights);
     if (crowd) {
-      const n = { walker: 14, runner: 7, crawler: 5, brute: 3, riot: (this.map.waveTypes || []).some((t) => t[0] === 'riot') ? 7 : 1, screamer: 2, patient: this.level.beds ? 9 : 1, boss: 1 };
+      const n = { walker: 14, runner: 7, crawler: 5, brute: 3, riot: (this.map.waveTypes || []).some((t) => t[0] === 'riot') ? 7 : 1, screamer: 2, patient: this.level.beds ? 9 : 1, lineman: this.world.capBeams ? 7 : 1, boss: 1 };
       for (const [t, k] of Object.entries(n)) for (let i = 0; i < k; i++) zs.push(this.zombies.spawn(t, P.x, P.z, { y: P.y }));
     }
     for (const o of extra) S.add(o);
@@ -459,7 +464,7 @@ export class Game {
       const dx = P.pos.x - z.pos.x, dz = P.pos.z - z.pos.z;
       const min = P.radius + (z.radius || 0.35) * 0.9;
       const d2 = dx * dx + dz * dz;
-      if (d2 >= min * min) continue;
+      if (!(d2 < min * min)) continue;
       const d = Math.sqrt(d2) || 1e-4, nx = d2 > 1e-8 ? dx / d : 1, nz = d2 > 1e-8 ? dz / d : 0;
       const pen = min - d;
       // heavier zombies give way less; the player takes most of the correction
@@ -735,7 +740,7 @@ export class Game {
       this._applyLoadout(campaign.carry?.[ch.id]);
     } else this._applyLoadout(null);
     this._clockMark = this.stats.time;
-    this.mission = new Mission(this, ch, cp ? cp.step : 0, cp?.taken || []);
+    this.mission = new Mission(this, ch, cp ? cp.step : 0, cp?.taken || [], cp?.used || []);
     this.mission.start();
     this._warmUp(this.mission.warmObjects(), false);
     this._lastObj = null;
@@ -743,8 +748,8 @@ export class Game {
     else this.message(`CHAPTER ${ch.num}`, ch.title, 4.5);
   }
 
-  saveCheckpoint(step, taken = []) {
-    campaign.checkpoint = { chapter: this.chapter.id, step, taken, diff: this._cpDiff, snap: this._snapshot(), savedAt: Date.now() };
+  saveCheckpoint(step, taken = [], used = []) {
+    campaign.checkpoint = { chapter: this.chapter.id, step, taken, used, diff: this._cpDiff, snap: this._snapshot(), savedAt: Date.now() };
     this._campaignClock(); saveCampaign(); saveProgress();
     if (step > 0) this.message('', 'CHECKPOINT SAVED', 1.4);
   }
@@ -863,7 +868,7 @@ export class Game {
     for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings', 'click-resume']) this.show(id, false);
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
     this.show('classes', false); this.show('campaign', false); this._refreshMenu();
-    this.stage?.enter(); this.audio.menuMusic(true);
+    this.stage?.enter(); this.audio.rideBed(null); this.audio.menuMusic(true);
     if (this.mission) { this._campaignClock(); saveCampaign(); this.mission.dispose(); this.mission = null; }
     this.radio?.clear(); this.show('objective', false); $('intel').classList.remove('on'); $('waypoint').classList.add('hidden');
   }
@@ -1148,7 +1153,7 @@ export class Game {
   }
 
   _feed(z, head, cash) {
-    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', patient: 'Patient', riot: 'Riot', boss: 'SUBJECT ZERO' };
+    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', patient: 'Patient', lineman: 'Track Worker', riot: 'Riot', boss: 'SUBJECT ZERO' };
     const el = document.createElement('div');
     if (head) el.className = 'hs';
     el.innerHTML = `${head ? 'HEADSHOT · ' : ''}${names[z.type]}${this.mission ? '' : `<b>+${cash}</b>`}`;
@@ -1216,6 +1221,7 @@ export class Game {
       onBossCharge: (z) => A.play('roar', zpos(z, 2), { vol: 1.2, ref: 6, rate: 1.15 }),
       onBossSlam: (z) => { A.play('explosion', zpos(z, 1), { vol: 0.7, rate: 1.5 }); const d = z.pos.distanceTo(P.pos); P.shake = Math.max(P.shake, clamp(1.3 - d / 12, 0, 1)); },
       onWake: (z) => { A.play('snarl', zpos(z, 0.5), { vol: 1.3, ref: 3, rate: 1.12 }); A.play('mech', zpos(z, 0.3), { vol: 0.7, rate: 0.55 }); },
+      onClimb: (z) => { A.play('mech', zpos(z, 0.6), { vol: 0.35, rate: 0.5 }); if (Math.random() < 0.6) A.play('snarl', zpos(z), { vol: 0.7, ref: 2.5 }); },
       onLunge: (z) => A.play('snarl', zpos(z), { vol: 1.0, ref: 2.5, rate: 1.2 }),
       onRage: (z) => A.play('groanDeep', zpos(z), { vol: 1.2, rate: 1.2 }),
       onAttackStart: (z) => A.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', zpos(z), { vol: 0.9, rate: z.type === 'screamer' ? 1.5 : z.type === 'runner' ? 1.15 : 1 }),
@@ -1329,6 +1335,7 @@ export class Game {
         },
         onLand: (k) => { if (this.level.water?.over(P.pos.x, P.pos.y, P.pos.z) > 0.06) this.level.water.drop(P.pos.x, P.pos.z, 2 + k * 3); else this.audio.play('step_concrete', null, { vol: 0.3 + k * 0.4, rate: 0.8 }); },
       });
+      const K = this.map.keep; if (K && P.pos.x < K.x0 && this.level.zoneData(P.pos.x, P.pos.z, P.pos.y)?.key.startsWith(K.zone)) { P.pos.x = K.x0; P.vel.x = Math.max(0, P.vel.x); }
     } else {
       // death camera: fall over
       if (!this.deadT) this.deadY = this.level.multi ? this.level.floorH(P.pos.x, P.pos.z, this.level.floorAt(P.pos.x, P.pos.y, P.pos.z)) : 0;
@@ -1352,9 +1359,9 @@ export class Game {
     this.world.update(dt, this.time, this.camera.position);
     this.flow.update(P.pos.x, P.pos.z, P.pos.y);
     const zc = this._zombieCtx(); zc.time = this.time; zc.noise = this.noise = Math.max(0, (this.noise || 0) - dt);
-    zc.escort = this.escort && this.escort.active ? this.escort : null; zc.zombies = this.zombies.active;
-    if (!this.freezeAI) this.zombies.update(dt, zc, this.camera);
-    if (zc.escort || (this.escort && this.escort.dead && this.escort.active)) {
+    zc.escort = this.escort && this.escort.active && !this.escort.safe ? this.escort : null; zc.zombies = this.zombies.active;
+    if (!this.freezeAI) { this.zombies.update(dt, zc, this.camera); this.world.capBeams?.update(dt, this.zombies.active, this.camera.position, this.level); }
+    if (this.escort?.active) {
       const n = this.escort;
       if (!this.freezeAI) n.update(dt, zc);
       n.setLOD(this.camera.position.distanceTo(n.pos), 1);
@@ -1401,6 +1408,7 @@ export class Game {
     fxp.scream = Math.max(0, fxp.scream - dt * 1.2);
     fxp.flash = Math.max(0, fxp.flash - dt * 2.5);
     this.audio.ambientTick(dt, P.pos);
+    if (this.level.ride) { const k = this.level.ride.speed / 17, on = alive && this.level.zoneData(P.pos.x, P.pos.z, P.pos.y)?.key.startsWith('ride'); this.audio.rideBed(on ? k : null); if (on && k > 0.05) P.shake = Math.max(P.shake, (0.36 + 0.1 * Math.sin(this.time * 1.7)) * k); }
     const zd = this.level.zoneData(P.pos.x, P.pos.z, P.pos.y);
     this.audio.updateListener(cam.position, fwd, _v2.set(0, 1, 0).applyQuaternion(cam.quaternion), zd?.h || 4);
     if (P.hp < 30 && alive) { this.hbT = (this.hbT || 0) - dt; if (this.hbT <= 0) { this.hbT = 0.55 + P.hp / 60; this.audio.play('heartbeat', null, { vol: 0.5 * (1 - P.hp / 30) + 0.15, verb: 0 }); } }
