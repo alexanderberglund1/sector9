@@ -5,7 +5,7 @@ page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 await page.goto('http://127.0.0.1:5173/');
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 500 });
 await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.input.locked = true; g.waves.prepT = 999; g.weapons.give('rifle'); const P = g.player; P.pos.set(20.5, 0, 27.5); P.yaw = -Math.PI / 2; });
-await page.evaluate(() => window.__game.input.pressed.add('Digit4'));
+await page.evaluate(() => window.__game.weapons.switchTo('rifle'));
 await page.waitForTimeout(900);
 await page.evaluate(() => { window.__game.input.mouse.right = true; });
 await page.waitForTimeout(700);

@@ -31,6 +31,7 @@ const DEFAULTS = {
   volume: 0.8,
   brightness: 1.0,
   showFps: false,
+  gore: true,       // limbs can be shot off
   voice: true,      // recorded voices on the radio and from survivors (the older `voices` was a robot voice, off by default)
   mode: 'standard',
 };

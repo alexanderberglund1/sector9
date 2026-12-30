@@ -71,7 +71,7 @@ export async function loadZombieModel(name) {
 }
 
 const FRAG = /* glsl */`
-varying vec3 vRest; varying float vPart;
+varying vec3 vRest; varying float vPart, vRaw;
 uniform sampler2D tOrm;
 uniform vec4 zHits[${MAX_HITS}]; uniform int zHitN;
 uniform float zSeed, zBlood, zAge; uniform vec3 zSkin, zShirt, zPants;
@@ -103,6 +103,16 @@ vec3 zombieSurface(vec3 col, vec3 o){
   col = mix(col, vec3(0.115, 0.006, 0.004), blood * 0.9); zRough = mix(zRough, 0.16, blood);
   col = mix(col, vPart > 0.5 ? vec3(0.030, 0.006, 0.005) : vec3(0.210, 0.030, 0.022), rim * 0.85);   // cloth chars and soaks, flesh opens
   col = mix(col, vec3(0.006, 0., 0.), hole); zRough = mix(zRough, 0.25, hole);
+  // where a limb came off: soaked cloth and skin, then torn meat, and the bone in the middle
+  if (vRaw > 0.02) {
+    float g1 = n3(vRest * 70.), g2 = n3(vRest * 210.), e = vRaw + (g1 - 0.5) * 0.30 + (g2 - 0.5) * 0.12;
+    float wet = smoothstep(0.04, 0.30, e), meat = smoothstep(0.42, 0.52, e), core = smoothstep(0.90, 0.95, vRaw + (g2 - 0.5) * 0.05);
+    col = mix(col, vec3(0.070, 0.004, 0.003), wet * 0.9);
+    vec3 m = mix(vec3(0.085, 0.004, 0.004), vec3(0.260, 0.030, 0.022), smoothstep(0.35, 0.72, g1 * 0.6 + g2 * 0.5));
+    m = mix(m, vec3(0.340, 0.170, 0.075), smoothstep(0.70, 0.78, g2) * 0.6);   // fat
+    col = mix(col, m, meat); col = mix(col, vec3(0.42, 0.33, 0.22), core * 0.85);
+    zRough = mix(zRough, 0.20 + 0.25 * g2, max(wet * 0.8, meat)); zAO = mix(zAO, 0.75, meat);
+  }
   return col * mix(0.62, 1., zAO);
 }
 `;
@@ -111,12 +121,23 @@ function material(map, nor, orm) {
   const mat = new THREE.MeshStandardMaterial({ map, normalMap: nor, roughness: 0.6, metalness: 0, side: THREE.DoubleSide });
   mat.normalScale.set(1.35, 1.35);
   const local = mat.userData.local = createZombieMaterial().userData.local;   // the same per-individual uniforms as the generated bodies
-  local.tOrm = { value: orm };
+  local.tOrm = { value: orm }; local.zOff = { value: new Float32Array(BONES.length) };   // 1: this bone is gone
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, SHARED, local);
-    shader.vertexShader = 'attribute float aPart; varying vec3 vRest; varying float vPart; varying vec3 vWPos;\n' + shader.vertexShader
+    shader.vertexShader = `attribute float aPart; varying vec3 vRest; varying float vPart, vRaw; varying vec3 vWPos;
+#ifdef USE_SKINNING
+uniform float zOff[${BONES.length}];
+#else
+attribute vec3 aRest; attribute float aRaw;
+#endif
+` + shader.vertexShader
       .replace('#include <project_vertex>', `#include <project_vertex>
-        vec4 _wp = modelMatrix * vec4(transformed, 1.0); vWPos = _wp.xyz; vRest = position; vPart = aPart;`);
+        vec4 _wp = modelMatrix * vec4(transformed, 1.0); vWPos = _wp.xyz; vPart = aPart;
+        #ifdef USE_SKINNING
+        vRest = position; vRaw = dot(skinWeight, vec4(zOff[int(skinIndex.x)], zOff[int(skinIndex.y)], zOff[int(skinIndex.z)], zOff[int(skinIndex.w)]));
+        #else
+        vRest = aRest; vRaw = aRaw;   // a limb lying on its own
+        #endif`);
     shader.fragmentShader = '#define USE_GI\nuniform highp sampler3D zN3;\n' + COMMON_PARS.replace('texture2D(uNoise, p).r', 'textureLod(zN3, vec3(p * 0.16, 0.37), 0.).r') + GI_PARS + (FEATURES.water ? WATER_PARS : '') + FRAG + shader.fragmentShader.replace('#include <opaque_fragment>', FEATURES.water ? WATER_LIT : '#include <opaque_fragment>')
       .replace('#include <map_fragment>', 'diffuseColor.rgb = zombieSurface(texture2D(map, vMapUv).rgb, texture2D(tOrm, vMapUv).rgb);')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = zRough;')
@@ -124,6 +145,6 @@ function material(map, nor, orm) {
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n float zOpen = 0.12 + 0.88 * smoothstep(0.12, 0.62, zAO); reflectedLight.directDiffuse *= zOpen; reflectedLight.directSpecular *= zOpen * smoothstep(0.02, 0.30, dot(normal, geometryViewDir));')
       .replace('#include <lights_fragment_maps>', GI_LIGHTS_CHUNK + '\n irradiance *= zAO; radiance *= mix(zAO, 1.0, 0.35);');
   };
-  mat.customProgramCacheKey = () => 'zmodel-v7' + (FEATURES.water ? 'w' : '');
+  mat.customProgramCacheKey = () => 'zmodel-v8' + (FEATURES.water ? 'w' : '');
   return mat;
 }

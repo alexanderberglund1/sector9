@@ -1,7 +1,7 @@
 // uncapped frame-time benchmark over fixed views. env: MAP, Q (quality), VIEWS json [[name,x,z,yaw,pitch]], N frames, CROWD, TYPES, W, H
 import { chromium } from 'playwright';
 const MAP = process.env.MAP || 'marrow';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: +(process.env.W || 1600), height: +(process.env.H || 900) },
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: +(process.env.W || 1600), height: +(process.env.H || 900) },
   args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit'] });
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = []; page.on('pageerror', (e) => errs.push(e.message));

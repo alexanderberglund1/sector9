@@ -9,6 +9,10 @@ export const MAPS = {
   metro: () => import('./metro/index.js'),           // Chapter 3
 };
 
+/** the firing range: only the dev server has it, a build leaves its code out altogether */
+export const DEV_MAP = import.meta.env.DEV ? { id: 'range', name: 'FIRING RANGE' } : null;
+if (import.meta.env.DEV) MAPS.range = () => import('./range/index.js');
+
 /** static facts the menu shows without loading a map module */
 export const MAP_INFO = [
   { id: 'sector9', name: 'SECTOR 9', sub: 'Research facility', tag: 'INDOOR · CLOSE QUARTERS' },

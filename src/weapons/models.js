@@ -35,6 +35,7 @@ export function weaponMaterials(texgen) {
     tan: mk({ color: 0x6b5c45, metalness: 0.0, roughness: 0.78 }, pm, 0.45, { bare: 0x3b3833, rough: 0.5, metal: 0.4, cavity: 0.6 }),
     rubber: mk({ color: 0x101011, metalness: 0, roughness: 0.95 }, fb, 1.2, { bare: 0x1a1a1b, rough: 0.9, metal: 0, cavity: 0.2 }),
     steel: mk({ color: 0x8e9194, metalness: 1, roughness: 0.34 }, pm, 0.12, { bare: 0xb4b7ba, rough: 0.2, metal: 1, cavity: 0.5 }),
+    hardened: mk({ color: 0x55524d, metalness: 0.9, roughness: 0.6 }, rm, 0.14, { bare: 0x8f8d88, rough: 0.42, metal: 1, cavity: 0.6 }),   // case-hardened steel
     cavity: mk({ color: 0x050505, metalness: 0.3, roughness: 0.9 }, null),
     wood: mk({ color: 0x84604c, metalness: 0, roughness: 0.95, map: wd?.map }, wd, 0.45, { bare: 0x9a6a40, rough: 0.35, metal: 0, cavity: 0.8 }),
     holoGlass: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.6, 0.55), transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending }),
@@ -50,6 +51,8 @@ export function weaponMaterials(texgen) {
     shell: mk({ color: 0x8a1c14, metalness: 0.1, roughness: 0.5 }, null),
     dot: new THREE.MeshBasicMaterial({ color: new THREE.Color(40, 2, 1) }),
     tritium: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 4, 1.2) }),
+    medshell: mk({ color: 0x7f857b, metalness: 0, roughness: 0.8 }, pm, 0.5, { bare: 0x3d3f3c, rough: 0.5, metal: 0.2, cavity: 0.7 }),   // pale moulded plastic, dirty at the edges
+    serum: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.02, 0.3, 0.2) }),
     led: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 2.2, 0.4) }),
   };
   return MATS;
@@ -716,18 +719,65 @@ function revolver(M) {
   for (const k of ['loadhand', 'loader', 'fresh']) groups[k].visible = false;
   return { groups, sight: V(0, 0.0788, 0), muzzle: V(0, 0.052, -0.235), eject: V(0.02, 0.05, -0.05), hip: V(0.125, -0.135, -0.33), adsZ: -0.3 };
 }
+// --------------------------------------------------------------------- guns from the survival terminal (tools/blender/<name>.py)
+// Their files arrive after the menu is up; until then the rig is there without a mesh.
+const late = (name, pivots, rig, link) => (M) => {
+  const file = modelFile(name); if (!file) return { groups: { body: new THREE.Group() }, ...rig };
+  const groups = buildModel(file, M, pivots); link?.(groups, pivots);
+  for (const k of Object.keys(groups)) if (/^(loadhand|fresh\d)$/.test(k)) groups[k].visible = false;
+  return { groups, ...rig };
+};
+const ak = late('ak', { mag: V(0, -0.012, -0.118), lhand: V(0, 0.02, -0.33), carrier: V(0.02, 0.056, -0.07) },
+  { sight: V(0, 0.1035, 0), muzzle: V(0, 0.0445, -0.655), eject: V(0.03, 0.055, -0.07), hip: V(0.13, -0.155, -0.34), adsZ: -0.2, magDrop: V(0, -0.27, -0.02), magRock: 0.5, carrierRun: 0.075, magPose: { x: -0.05, y: 0.075, z: -0.02, rx: 0.02, ry: 0.34, rz: -1.0 } });
+const pdw = late('pdw', { mag: V(0, -0.06, 0.026), lhand: V(0, -0.02, -0.17) },
+  { sight: V(0, 0.1115, 0), muzzle: V(0, 0.046, -0.275), eject: V(0.03, 0.05, -0.02), hip: V(0.125, -0.145, -0.33), adsZ: -0.2, magDrop: V(-0.01, -0.17, 0.03), magPose: { x: -0.05, y: 0.16, z: -0.12, rx: 0.12, ry: 0.45, rz: -0.95 } });
+/** barrels, forend, support hand and everything in the chambers swing about one hinge */
+const hinged = (G, P) => { for (const k of ['lhand', 'loadhand', 'case0', 'case1', 'fresh0', 'fresh1']) if (G[k]) { G.barrels.add(G[k]); G[k].position.sub(P.barrels); } };
+const CH = 0.0555;   // bore height of the double barrel
+const dbarrel = late('dbarrel', { barrels: V(0, 0.022, -0.115), latch: V(0, 0.071, -0.005), lhand: V(0, 0.03, -0.3), case0: V(0.0125, CH, -0.06), case1: V(-0.0125, CH, -0.06), fresh0: V(0.0125, CH, -0.06), fresh1: V(-0.0125, CH, -0.06), loadhand: V(0, CH, -0.03) },
+  { sight: V(0, 0.082, 0), muzzle: V(0, CH, -0.66), eject: V(0.02, 0.05, -0.05), hip: V(0.13, -0.15, -0.35), adsZ: -0.22, drop: 0.62, feed: 0.085, hold: 0.036 }, hinged);
+const launcher = late('launcher', { barrels: V(0, 0.014, -0.128), latch: V(0, 0.084, -0.004), lhand: V(0, 0.03, -0.25), case0: V(0, 0.056, -0.06), fresh0: V(0, 0.056, -0.06), loadhand: V(0, 0.056, -0.02) },
+  { sight: V(0, 0.116, 0), muzzle: V(0, 0.056, -0.42), eject: V(0.02, 0.05, -0.05), hip: V(0.13, -0.155, -0.33), adsZ: -0.21, drop: 0.66, feed: 0.11, hold: 0.042 }, hinged);
+const lever = late('lever', { lever: V(0, -0.004, -0.052), rhand: V(0, -0.02, 0.03), bolt: V(0, 0.05, -0.03), hammer: V(0, 0.022, 0.026), lhand: V(0, 0.03, -0.33), loadhand: V(0.026, 0.02, -0.06), fresh0: V(0.026, 0.02, -0.06) },
+  { sight: V(0, 0.0895, 0), muzzle: V(0, 0.0555, -0.62), eject: V(0.02, 0.06, -0.05), hip: V(0.13, -0.15, -0.35), adsZ: -0.22, loop: V(0, -0.042, 0.075), boltRun: 0.062, cock: 0.72,
+    gatePose: { x: -0.15, y: 0.04, z: -0.03, rx: 0.12, ry: -0.28, rz: 0.36 }, gateDir: V(-0.28, 0.05, -0.96).normalize(), gateRun: 0.05 });
+const medical = (name) => late(name, { mag: V(0, -0.02, -0.1075), lhand: V(0, 0.03, -0.22), fluid: V(-0.033, 0.06, -0.029) },
+  { sight: V(0, 0.118, 0), muzzle: V(0, 0.052, -0.385), eject: V(0.03, 0.055, -0.04), hip: V(0.128, -0.15, -0.33), adsZ: -0.2, magDrop: V(-0.01, -0.2, 0.02), magPose: { x: -0.04, y: 0.1, z: -0.06, rx: 0.08, ry: 0.36, rz: -0.95 }, injectPose: { x: -0.17, y: 0.045, z: -0.02, rx: 0.1, ry: 0.5, rz: 0.12 } });
+const md7 = medical('md7');
+const r203 = late('r203', { mag: V(0, 0, -0.11), tube: V(0, 0, 0), lhand: V(0, 0, 0), case0: V(0, -0.003, -0.195), fresh0: V(0, -0.003, -0.195), loadhand: V(0, -0.003, -0.19) },
+  { sight: V(0, 0.13, 0), muzzle: V(0, 0.058, -0.685), tubeMuzzle: V(0, -0.003, -0.475), eject: V(0.03, 0.06, -0.06), hip: V(0.13, -0.15, -0.34), adsZ: -0.25, magDrop: V(0, -0.24, 0.05), magPose: { x: -0.04, y: 0.07, z: -0.02, rx: 0.02, ry: 0.32, rz: -0.95 }, tubePose: { x: -0.05, y: 0.075, z: 0.1, rx: 0.1, ry: 0.42, rz: -0.42 } });
+const as20 = late('as20', { mag: V(0, -0.02, -0.115), lhand: V(0, 0.03, -0.31), carrier: V(0.012, 0.058, -0.062) },
+  { sight: V(0, 0.124, 0), muzzle: V(0, 0.06, -0.595), eject: V(0.03, 0.058, -0.06), hip: V(0.135, -0.165, -0.34), adsZ: -0.2, magDrop: V(0, -0.27, -0.02), carrierRun: 0.056, magPose: { x: -0.05, y: 0.085, z: -0.03, rx: 0.03, ry: 0.34, rz: -0.85 } });
+const am50 = late('am50', { mag: V(0, -0.02, -0.098), lhand: V(0, 0, -0.3), carrier: V(0.005, 0.0415, -0.05) },
+  { sight: V(0, 0.115, 0), muzzle: V(0, 0.042, -0.88), eject: V(0.035, 0.045, -0.04), hip: V(0.135, -0.165, -0.35), adsZ: -0.12, magDrop: V(0, -0.27, 0.0), carrierRun: 0.07, magPose: { x: -0.05, y: 0.085, z: -0.03, rx: 0.03, ry: 0.34, rz: -0.85 } });
+const v45 = late('v45', { mag: V(0, -0.02, -0.098), lhand: V(0, -0.02, -0.17) },
+  { sight: V(0, 0.101, 0), muzzle: V(0, 0.019, -0.28), eject: V(0.03, 0.032, -0.085), hip: V(0.125, -0.135, -0.33), adsZ: -0.2, magDrop: V(-0.01, -0.24, 0.01), magPose: { x: -0.05, y: 0.13, z: -0.08, rx: 0.08, ry: 0.4, rz: -0.95 } });
+const s17 = late('s17', { mag: V(0, -0.02, -0.111), lhand: V(0, 0.03, -0.31), carrier: V(0.012, 0.055, -0.052) },
+  { sight: V(0, 0.129, 0), muzzle: V(0, 0.058, -0.65), eject: V(0.03, 0.055, -0.05), hip: V(0.13, -0.165, -0.34), adsZ: -0.2, magDrop: V(0, -0.25, 0), carrierRun: 0.05, magPose: { x: -0.05, y: 0.085, z: -0.03, rx: 0.03, ry: 0.34, rz: -0.9 } });
+const md12 = (M) => ({ ...medical('md12')(M), muzzle: V(0, 0.052, -0.518), magDrop: V(-0.01, -0.22, 0.02) });
+const drumAxis = V(0, 0.03, 0), port = V(-0.0381, 0.008, -0.075);
+const m32 = late('m32', { cyl: drumAxis, ...Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => ['r' + i, drumAxis])), lhand: V(0, 0.01, -0.262), fresh0: port, loadhand: port },
+  { sight: V(0, 0.136, 0), muzzle: V(0, 0.074, -0.355), eject: V(0.02, 0.05, -0.05), hip: V(0.145, -0.185, -0.36), adsZ: -0.21, gatePose: { x: -0.03, y: 0.08, z: -0.08, rx: 0.1, ry: 0.4, rz: -0.35 } },
+  (G) => { for (let i = 0; i < 6; i++) { G.cyl.add(G['r' + i]); G['r' + i].position.set(0, 0, 0); } });
+/** a 40 mm round as it flies, nose along -Z */
+export function buildRound(M) {
+  const g = new THREE.Group(), add = (geo, m) => { geo.setAttribute('aWear', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3)); const o = new THREE.Mesh(geo, m); o.layers.set(0); g.add(o); };
+  add(new THREE.CylinderGeometry(0.019, 0.0195, 0.03, 20).rotateX(-Math.PI / 2).translate(0, 0, 0.012), M.cavity);
+  add(new THREE.SphereGeometry(0.019, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.25, 1).rotateX(-Math.PI / 2).translate(0, 0, -0.003), M.brass);
+  return g;
+}
 /** a gun lying in the world, without hands: one mesh per material, or null when its file is missing */
 export function buildGunProp(name, M) {
   const file = modelFile(name); if (!file) return null;
   const root = new THREE.Group();
   for (const { part, mat, geo } of file) {
-    if (/hand$|^loader$|^fresh$/.test(part) || /^(glove|palm|knuckle|nylon|sleeve)$/.test(mat)) continue;
+    if (/hand$|^loader$|^fresh\d?$/.test(part) || /^(glove|palm|knuckle|nylon|sleeve)$/.test(mat)) continue;
     const m = new THREE.Mesh(geo, M[mat]); m.receiveShadow = true; root.add(m);
   }
   return root;
 }
 
-export const MODEL_BUILDERS = { pistol, smg, rifle, shotgun, sniper, knife, revolver };
+export const MODEL_BUILDERS = { pistol, smg, rifle, shotgun, sniper, knife, revolver, ak, pdw, dbarrel, launcher, lever, md7, r203, m32, as20, am50, v45, s17, md12 };
 export function buildGrenadeMesh(M, layer = 0) {
   const file = modelFile('grenade');
   const b = new Builder(M, 0.6); if (!file) grenade(b);

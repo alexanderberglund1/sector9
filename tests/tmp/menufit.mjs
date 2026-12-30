@@ -1,0 +1,8 @@
+// title menu at usual window sizes: every line can be clicked (nothing over it, inside the picture), hint clear of the list
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile2', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0]; await page.goto('http://127.0.0.1:5173/?map=sector9'); await page.waitForFunction(() => window.__game?.state === 'menu', null, { polling: 200, timeout: 60000 });
+await page.evaluate(() => { document.getElementById('btn-continue').classList.remove('hidden'); document.getElementById('continue-sub').textContent = 'ST. ALDRIC HOSPITAL · STANDARD · WAVE 6 CLEARED · FIELD SURGEON'; });
+for (const [w, h] of [[1280, 720], [1366, 650], [1536, 730], [1920, 950], [1920, 1080], [2560, 1300]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(500); await page.hover('#btn-armory'); await page.waitForTimeout(300);
+  console.log(w, h, await page.evaluate(() => { const H = document.getElementById('menu-hint').getBoundingClientRect(), bar = innerHeight * 0.945; return [...document.querySelectorAll('#menu-buttons .mi')].map((b) => { const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.x + 40, r.y + r.height / 2), over = r.right > H.left && r.left < H.right && r.bottom > H.top && r.top < H.bottom; return (b.contains(e) || b.classList.contains('off') ? '' : b.id + ' COVERED ') + (over ? b.id + ' UNDER HINT ' : '') + (r.bottom > bar ? b.id + ' BELOW ' : ''); }).join('') || 'fits'; })); await page.screenshot({ path: `test-shots/mf_${w}_${h}.png` }); }
+await ctx.close();

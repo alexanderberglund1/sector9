@@ -1,6 +1,6 @@
 // Game orchestration: boot, loop, menus, HUD, shop, scoring, zombie callbacks,
 // flashlight, environmental storytelling and Playwright test hooks.
-import { loadMap, requestedMapId, MAP_INFO } from '../maps/index.js';
+import { loadMap, requestedMapId, MAP_INFO, DEV_MAP } from '../maps/index.js';
 import * as THREE from 'three';
 import { settings, saveSettings, quality, pixelRatio } from '../core/settings.js';
 import { Input } from '../core/input.js';
@@ -13,26 +13,33 @@ import { ZombieManager } from '../zombies/manager.js';
 import { FlowField } from './nav.js';
 import { Player } from '../player/player.js';
 import { WeaponSystem, WEAPONS, WEAPON_ORDER } from '../weapons/weapons.js';
+import { PARTS, FIT, partPrice } from '../weapons/attach.js';
 import { loadModelFiles } from '../weapons/modelfile.js';
 import { Effects, DECAL } from '../fx/effects.js';
 import { Audio } from '../audio/audio.js';
 import { WaveDirector, STANDARD_WAVES } from './waves.js';
 import { rng } from '../world/props.js';
-import { profile, loadProfile, recordRun, loadRun, saveRun, clearRun, exportCode, importCode, campaign, loadCampaign, saveCampaign, SLOTS, campaignSlot, selectSlot, deleteSlot, slotInfo } from './save.js';
+import { profile, loadProfile, recordRun, loadRun, saveRun, clearRun, exportCode, importCode, campaign, loadCampaign, saveCampaign, SLOTS, campaignSlot, selectSlot, deleteSlot, slotInfo, allSlots } from './save.js';
 import { Mission, Radio } from '../campaign/mission.js';
 import { Survivor, loadSurvivors } from '../campaign/survivor.js';
+import { record, RunRecord, loadRecord, saveRecord, earned, looks, chapterDone, add as count } from './achievements.js';
+import { FINISHES } from '../weapons/finishes.js';
+import { swatch } from '../ui/swatch.js';
+import { Armory } from '../ui/armory.js';
 import { MenuStage } from '../ui/menustage.js';
 import { CHAPTERS, chapterById, DIFFICULTY } from '../campaign/chapters.js';
-import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, progress, loadProgress, saveProgress, levelFromXp, levelOf, MAX_LEVEL, computeMods } from './perks.js';
+import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, unlockLevel, progress, loadProgress, saveProgress, levelFromXp, levelOf, MAX_LEVEL, computeMods } from './perks.js';
 
 const $ = (id) => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
+/** how hard each gun is on arms and legs, on top of its damage */
+const SEVER = { pistol: 0.5, pdw: 0.5, smg: 0.6, md7: 0.6, rifle: 1, r203: 1, ak: 1.15, s17: 1.4, v45: 0.6, shotgun: 1.6, dbarrel: 2.2, as20: 1.4, md12: 1.4, revolver: 1.8, lever: 2, sniper: 3, am50: 4, launcher: 2, m32: 2 };
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _fr = new THREE.Frustum(), _pm = new THREE.Matrix4();
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // what belongs to one map; the rest (zombies, guns, sounds, textures, menus) is shared by all of them
-const PER_MAP = ['map', 'world', 'level', 'scene', 'refl', 'flow', 'player', 'fx', 'waves', 'flash', 'vmBounce', 'flashOn', 'flashI', 'flashDir', '_cast', 'stage'];
+const PER_MAP = ['map', 'world', 'level', 'scene', 'refl', 'flow', 'player', 'fx', 'waves', 'flash', 'vmBounce', 'flashOn', 'flashI', 'flashDir', '_cast', 'stage', 'range'];
 // how many maps stay in memory; the one unused for longest goes first
 const KEEP_MAPS = (navigator.deviceMemory || 8) < 8 ? 2 : 3;
 
@@ -60,7 +67,7 @@ export class Game {
     { const p = this.pipeline.params; this._params0 = { ...p, ambFog: p.ambFog.clone() }; }
     this._maps = new Map();   // maps built earlier, by id: going back to one is instant
     this._gunFiles = loadModelFiles(['pistol', 'smg', 'rifle', 'shotgun', 'sniper', 'revolver', 'throw', 'grenade']);   // fetched while the world builds
-    loadProgress(); loadProfile(); loadCampaign();
+    loadProgress(); loadProfile(); loadCampaign(); loadRecord(profile, allSlots()); earned();   // what was done before there was a record counts at once
     this.radio = new Radio($('radio'), this.audio);
     const t0 = performance.now();
     await this._buildMap(await loadMap(requestedMapId()), prog);
@@ -68,7 +75,7 @@ export class Game {
     // cannot cancel from keydown. During a run, ask before leaving so it can be dismissed; in
     // fullscreen, Keyboard Lock (Chromium) captures the combo outright.
     addEventListener('beforeunload', (e) => {
-      saveProgress();
+      saveProgress(); saveRecord();
       if (this.state === 'playing' || this.state === 'paused') { e.preventDefault(); e.returnValue = ''; }
     });
     document.addEventListener('fullscreenchange', () => {
@@ -79,13 +86,14 @@ export class Game {
     prog(1, 'Ready');
     this._wireUI();
     this._buildShop();
-    this._wireClasses();
+    this._wireClasses(); this.armory = new Armory(this);
     this.state = 'menu';
     this.stage.enter();
     $('loading').classList.add('hidden');
     $('menu-buttons').classList.remove('hidden');
     this._wireMenu();
     this._refreshMenu();
+    this.weapons.need(Object.keys(CLASSES[progress.selected].arsenal));   // guns that only the supply terminal sells: their files come in behind the menu
     setTimeout(() => $('menu').classList.add('live'), 250);   // the stage fades up out of black
     { const q = new URLSearchParams(location.search), ch = q.get('chapter');
       if (ch && chapterById(ch)) this.openCampaign(ch);
@@ -99,7 +107,7 @@ export class Game {
   /** build a map and make it the current one; the first one also makes everything the maps share */
   async _buildMap(map, prog) {
     this.map = map; this._zctx = null;
-    Object.assign(this.pipeline.params, this._params0, { ambFog: this._params0.ambFog.clone(), bright: settings.brightness }); this.pipeline.outdoor = null;
+    Object.assign(this.pipeline.params, this._params0, { ambFog: this._params0.ambFog.clone(), bright: settings.brightness }, this.map.grade); this.pipeline.outdoor = null;
     this.world = new World(this.pipeline, this.q, this.map);
     await loadModelFiles(this.map.models || []);   // built into the level, so needed first
     const extra = loadModelFiles(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => c.models || []));   // the helicopter
@@ -129,10 +137,11 @@ export class Game {
     if (this.level.water) { const w = this.level.water; w.fx = this.fx; w.audio = this.audio; w.movers = () => { const l = [this.player.pos]; for (const z of this.zombies.active) if (z.pos.y < w.y) l.push(z.pos); return l; }; this.fx.setWater(w); w.onDrip = (x, y, z) => { if (Math.random() < 0.6) this.audio.play('drop', new THREE.Vector3(x, y, z), { vol: 0.25 + Math.random() * 0.25, ref: 1.6, verb: 1.6 }); }; }
     this.fx.onSound = (n, p, o = {}) => this.audio.play(n, p, { vol: (o.vol ?? 1) * 0.5, ref: 1 });
     if (this.weapons) this.weapons.enter({ scene: this.scene, level: this.level, fx: this.fx, player: this.player });
-    else this.weapons = new WeaponSystem({ scene: this.scene, camera: this.camera, texgen: this.world.texgen, level: this.level, zombies: this.zombies, fx: this.fx, audio: this.audio, player: this.player,
-      hooks: { onNoGrenade: () => this.message('', this.mission ? 'NO GRENADES' : 'NO GRENADES — BUY AT THE TERMINAL', 1.5), onHit: (l) => this._onHits(l), onShot: (p) => this._onShot(p), onExplosion: (p, d) => this._onExplosion(p, d), onWorldHit: (p) => this.mission?.onImpact(p) } });
+    else this.weapons = new WeaponSystem({ scene: this.scene, camera: this.camera, texgen: this.world.texgen, level: this.level, zombies: this.zombies, fx: this.fx, audio: this.audio, player: this.player, looks: looks(),   // on the guns before the warm-up draws them
+      hooks: { onNoGrenade: () => this.message('', this.mission ? 'NO GRENADES' : 'NO GRENADES — BUY AT THE TERMINAL', 1.5), onHit: (l) => this._onHits(l), onSerum: (w, hp) => this._onSerum(w, hp), onShot: (p, d) => this._onShot(p, d), onExplosion: (p, d) => this._onExplosion(p, d), onWorldHit: (p) => this.mission?.onImpact(p) } });
     this._flashlight();
     this.waves = new WaveDirector(this);
+    this.range = this.map.Range ? new this.map.Range(this) : null;   // the firing range (dev server only)
     this._storytelling();
     this.player.onDamage = (a, from) => this._onPlayerDamage(a, from);
     this.player.onSecondWind = () => { this.message('SECOND WIND', '', 1.5); this.audio.play('heartbeat', null, { vol: 0.9 }); };
@@ -254,6 +263,7 @@ export class Game {
       const n = { walker: 14, runner: 7, crawler: 5, brute: 3, riot: (this.map.waveTypes || []).some((t) => t[0] === 'riot') ? 7 : 1, screamer: 2, patient: this.level.beds ? 9 : 1, lineman: this.world.capBeams ? 7 : 1, boss: 1 };
       for (const [t, k] of Object.entries(n)) for (let i = 0; i < k; i++) zs.push(this.zombies.spawn(t, P.x, P.z, { y: P.y }));
     }
+    if (zs.length) extra = [...extra, ...this.zombies.limbs.warm(zs[0])];
     for (const o of extra) S.add(o);
     S.traverse((o) => {
       if (o.isLight || o.isCamera) return;
@@ -290,6 +300,7 @@ export class Game {
   }
 
   _storytelling() {
+    if (this.map.clean) return;
     const R = rng(4242), L = this.level, list = [], MW = L.W - 2, MD = L.D - 2, area = (MW * MD) / (70 * 54);
     const up = new THREE.Vector3(0, 1, 0);
     // stacked maps: each decal picks a storey (single-floor maps draw no extra random numbers)
@@ -361,8 +372,8 @@ export class Game {
     $('btn-ch-resume').onclick = () => this.startChapter(campaign.checkpoint?.chapter, true);
     $('btn-checkpoint').onclick = () => this.startChapter(campaign.checkpoint?.chapter, true);
     $('btn-next').onclick = () => { const n = CHAPTERS[(this.chapter?.num ?? -1) + 1]; this.toMenu(); this.openCampaign(n?.id); };
-    $('btn-quit').onclick = () => { if (!this.mission) { this._recordRun(false); clearRun(); } this.toMenu(); };
-    $('btn-savequit').onclick = () => { saveProgress(); if (!this.mission) saveRun(this._snapshot()); this.toMenu(); };
+    $('btn-quit').onclick = () => { if (!this.mission && !this.range) { this._recordRun(false); clearRun(); } this.toMenu(); };
+    $('btn-savequit').onclick = () => { saveProgress(); if (!this.mission && !this.range) saveRun(this._snapshot()); this.toMenu(); };
     $('btn-continue').onclick = () => {
       const r = loadRun(); if (!r) return;
       const id = r.map || 'sector9';
@@ -371,7 +382,7 @@ export class Game {
       this._travel(id, `SURVIVAL · ${r.wave ? `WAVE ${r.wave} CLEARED` : 'WAVE 1'}`, MAP_INFO.find((m) => m.id === id)?.name || '').then(() => { this.startRun(r.mode, r); this._arrive(); });
     };
     $('btn-save-copy').onclick = async () => {
-      const code = exportCode(), box = $('save-code'), msg = $('save-msg');
+      saveRecord(); const code = exportCode(), box = $('save-code'), msg = $('save-msg');
       box.value = code; msg.className = '';
       try { await navigator.clipboard.writeText(code); msg.textContent = 'Save code copied to clipboard.'; }
       catch { box.select(); msg.textContent = 'Select the code above and copy it (Ctrl+C).'; }
@@ -379,7 +390,7 @@ export class Game {
     $('btn-save-load').onclick = () => {
       const msg = $('save-msg'), err = importCode($('save-code').value);
       msg.className = err ? 'err' : ''; msg.textContent = err || 'Save loaded.';
-      if (!err) { this.applyMods(); this._syncSettings(); this._refreshMenu(); }
+      if (!err) { loadRecord(profile, allSlots()); earned(); saveRecord(); this.weapons.setLooks(looks()); this.applyMods(); this._syncSettings(); this._refreshMenu(); }
     };
     $('btn-retry').onclick = () => this.startRun(this.waves.mode);
     $('btn-menu').onclick = () => this.toMenu();
@@ -401,6 +412,7 @@ export class Game {
     bind('set-vol', 'volume', 'vol-val', () => this.audio.setVolume(settings.volume));
     bind('set-bri', 'brightness', 'bri-val', () => { this.pipeline.params.bright = settings.brightness; });
     bind('set-fps', 'showFps');
+    bind('set-gore', 'gore', null);
     bind('set-voices', 'voice', null, () => { if (!settings.voice) this.radio.hush(); else if (this.mission) this.radio.preload(this.mission.ch); });
     this.input.onLockChange = (locked) => {
       if (locked) { this.show('click-resume', false); if (this._resuming) this._goOn(); }
@@ -418,7 +430,7 @@ export class Game {
   /** Esc: back out of a full screen, close the terminal, open and close the pause menu */
   _escape(e) {
     if (this._switching) return;
-    for (const [p, b] of [['classes', 'btn-cls-back'], ['campaign', 'btn-ch-back'], ['settings', 'btn-set-back']]) {
+    for (const [p, b] of [['classes', 'btn-cls-back'], ['armory', 'btn-ar-back'], ['campaign', 'btn-ch-back'], ['settings', 'btn-set-back']]) {
       if (!$(p).classList.contains('hidden')) { e.preventDefault(); $(b).click(); return; }
     }
     if (this.shopOpen) this.closeShop();
@@ -434,7 +446,7 @@ export class Game {
     $('set-sens').value = settings.sensitivity; $('sens-val').textContent = (+settings.sensitivity).toFixed(2);
     $('set-vol').value = settings.volume; $('vol-val').textContent = (+settings.volume).toFixed(2);
     $('set-bri').value = settings.brightness; $('bri-val').textContent = (+settings.brightness).toFixed(2);
-    $('set-fps').checked = settings.showFps; $('set-voices').checked = !!settings.voice;
+    $('set-fps').checked = settings.showFps; $('set-voices').checked = !!settings.voice; $('set-gore').checked = settings.gore;
   }
 
   _resize() {
@@ -447,8 +459,8 @@ export class Game {
     const W = this.weapons, P = this.player;
     return {
       map: this.map.id, mode: this.waves.mode, wave: this.waves.wave, classId: progress.selected, stats: { ...this.stats },
-      hp: P.hp, armor: P.armor, nades: W.grenadesN, owned: { ...W.owned }, cur: W.cur,
-      ammo: Object.fromEntries(Object.entries(W.ammo).map(([k, a]) => [k, { mag: a.mag, res: a.res }])),
+      hp: P.hp, armor: P.armor, nades: W.grenadesN, owned: { ...W.owned }, parts: JSON.parse(JSON.stringify(W.parts)), cur: W.cur,
+      ammo: Object.fromEntries(Object.entries(W.ammo).map(([k, a]) => [k, { ...a }])),
       pos: [P.pos.x, P.pos.y, P.pos.z], yaw: P.yaw,
     };
   }
@@ -459,7 +471,7 @@ export class Game {
     let moved = false;
     for (const z of this.zombies.active) {
       if (z.dead || z.decor) continue;
-      if (z.type === 'crawler' ? (!P.onGround || P.pos.y > z.pos.y + 0.25) : P.pos.y > z.pos.y + 1.6) continue;   // jump clean over crawlers
+      if (z.crawls ? (!P.onGround || P.pos.y > z.pos.y + 0.25) : P.pos.y > z.pos.y + 1.6) continue;   // jump clean over crawlers
       if (z.pos.y > P.pos.y + P.height) continue;   // stacked maps: a zombie on the floor above does not shove you
       const dx = P.pos.x - z.pos.x, dz = P.pos.z - z.pos.z;
       const min = P.radius + (z.radius || 0.35) * 0.9;
@@ -479,7 +491,7 @@ export class Game {
   }
 
   _recordRun(win) {
-    if (!this.stats || this._recorded || this.mission) return;
+    if (!this.stats || this._recorded || this.mission || this.range) return;
     this._recorded = true;
     const w = this.waves.wave;
     recordRun({ mode: this.waves.mode, wavesSurvived: (win || this.waves.phase === 'prep') ? w : Math.max(0, w - 1), kills: this.stats.kills, heads: this.stats.heads, time: this.stats.time, score: this.stats.score, win });
@@ -489,6 +501,11 @@ export class Game {
 
   /** title-screen list: hover hints, sub-panels, keyboard navigation, UI sounds, audio start */
   _wireMenu() {
+    if (DEV_MAP) {   // the firing range, for whoever works on the game
+      const b = Object.assign(document.createElement('button'), { id: 'btn-range', className: 'mi', innerHTML: '<span class="mi-t">FIRING RANGE</span><span class="mi-flag">DEV</span>' });
+      b.dataset.hint = 'Every gun, finish and upgrade, dummies that count, and infected on call. Not part of the public game.'; $('menu-buttons').appendChild(b);
+      b.onclick = () => { if (this._switching) return; if (this.range) this.startRun('standard'); else this._travel(DEV_MAP.id, 'DEVELOPER MAP', DEV_MAP.name).then(() => { this.startRun('standard'); this._arrive(); }); };
+    }
     const list = [...document.querySelectorAll('#menu-buttons .mi')], hint = $('menu-hint');
     const visible = () => list.filter((b) => !b.classList.contains('hidden'));
     const setHint = (b) => { hint.innerHTML = b ? `<b>${b.querySelector('.mi-t').textContent}</b>${b.dataset.hint || ''}` : ''; };
@@ -522,6 +539,7 @@ export class Game {
 
   /** open one title-screen side panel (or close them: null) */
   _menuPanel(which) {
+    if (which === 'survival' && this.range && this.state === 'menu') setTimeout(() => this._switchMap(MAP_INFO[0].id), 0);   // no waves on the range
     this._panel = which;
     this.show('survival-panel', which === 'survival'); this.show('controls-panel', which === 'controls');
     $('btn-survival').classList.toggle('open', which === 'survival'); $('btn-controls').classList.toggle('open', which === 'controls');
@@ -541,6 +559,7 @@ export class Game {
     $('sv-class').textContent = `${C.name} · LV ${levelOf(progress.selected)}`;
     $('sv-stats').textContent = profile.runs ? `BEST WAVE ${profile.best.standard || 0} STANDARD · ${profile.best.endless || 0} ENDLESS` : 'NO RUNS YET';
     this._renderMapRow();
+    { const n = record.fresh.length, f = $('armory-new'); f.classList.toggle('hidden', !n); f.textContent = `${n} NEW`; }
     const p = profile;
     $('profile-line').textContent = p.runs ? `${p.runs} RUNS · ${p.wins} WINS · ${p.kills} KILLS` : '';
   }
@@ -591,11 +610,11 @@ export class Game {
     this.resupplyT = 0; this.slowT = 0; this.focusCd = 0;
     this.waves.reset(mode === 'campaign' ? 'standard' : mode);
     if (mode === 'campaign') this.waves.phase = 'campaign';
-    this.stats = { kills: 0, heads: 0, score: 0, cash: 350, shots: 0, hits: 0, time: 0, dmgTaken: 0, bossKilled: false };
+    this.stats = { kills: 0, heads: 0, score: 0, cash: 350, shots: 0, hits: 0, time: 0, dmgTaken: 0, bossKilled: false }; this.rec = new RunRecord();
     this.killStreak = 0;
     $('wave-max').textContent = mode === 'endless' ? '∞' : STANDARD_WAVES;
-    document.querySelector('#hud-top .wave-block').style.display = mode === 'campaign' ? 'none' : '';
-    document.querySelector('#hud-score .cash').style.display = mode === 'campaign' ? 'none' : '';   // credits and the terminal belong to survival
+    document.querySelector('#hud-top .wave-block').style.display = mode === 'campaign' || this.range ? 'none' : '';
+    document.querySelector('#hud-score .cash').style.display = mode === 'campaign' || this.range ? 'none' : '';   // credits and the terminal belong to survival
     for (const [k, m] of Object.entries(this.world.mats.signs || {})) if (k.startsWith('SUPPLY TERMINAL')) m.visible = mode !== 'campaign';
     this.show('objective', mode === 'campaign');
     for (const id of ['menu', 'pause', 'gameover', 'settings', 'shop', 'campaign', 'click-resume']) this.show(id, false);
@@ -609,7 +628,8 @@ export class Game {
       // ?map=staldric&beds : look at the Patients, every bed taken, starting in Ward A (a developer shortcut)
       const b0 = !snap && new URLSearchParams(location.search).has('beds') && this.level.beds?.find((b) => b.y > 4 && b.z < 15);
       if (b0) { this.fillBeds(99); this.player.pos.set(b0.x + 2.2, b0.y, b0.z + 6); this.player.yaw = 0; this.waves.prepT = 180; this.flashOn = true; }
-      if (snap) this._restore(snap);
+      if (this.range) { this.waves.phase = 'range'; this.range.start(); this.message(this.map.name, 'B OPENS THE CONSOLE  ·  TAKE A GUN FROM THE WALL WITH F', 4); }
+      else if (snap) this._restore(snap);
       else { this.message(this.map.name, this.map.subtitle, 4); saveRun(this._snapshot()); }
     }
     this._refreshMenu();
@@ -624,8 +644,10 @@ export class Game {
     Object.assign(this.stats, s.stats || {});
     P.hp = Math.min(P.maxHp, s.hp ?? P.maxHp); P.armor = Math.min(this.mods.maxArmor, s.armor ?? P.armor);
     W.grenadesN = Math.min(this.mods.maxNades, s.nades ?? W.grenadesN);
+    if (this.waves.phase !== 'campaign') W.setParts(s.parts);
     for (const k of Object.keys(W.ammo)) {
       W.owned[k] = this.waves.phase === 'campaign' ? this._classOwns(k) : !!s.owned?.[k] || k === 'pistol';
+      if (s.ammo?.[k]?.tres !== undefined && W.ammo[k].tres !== undefined) { W.ammo[k].tube = s.ammo[k].tube; W.ammo[k].tres = s.ammo[k].tres; }
       if (s.ammo?.[k]) { W.ammo[k].mag = Math.min(W.defs[k].mag, s.ammo[k].mag); W.ammo[k].res = Math.min(W.defs[k].maxReserve, s.ammo[k].res); }
     }
     for (const k of Object.keys(W.models)) W.models[k].groups.body.visible = false;
@@ -715,8 +737,9 @@ export class Game {
   /** a chapter start or a retry: every gun you own is full, magazine and reserve; l: grenades, armor and the gun in hand carried from the previous chapter */
   _applyLoadout(l) {
     const W = this.weapons, P = this.player;
+    for (const k of Object.keys(W.ammo)) W.owned[k] = this._classOwns(k);   // a gun found in an earlier chapter comes along, on a fresh start as on a retry
     // there is no terminal to buy ammo from here, so you set out with all you can carry
-    for (const k of Object.keys(W.ammo)) if (W.owned[k]) { W.ammo[k].mag = W.defs[k].mag; W.ammo[k].res = W.defs[k].maxReserve; }
+    for (const k of Object.keys(W.ammo)) if (W.owned[k]) { W.ammo[k].mag = W.defs[k].mag; W.ammo[k].res = W.defs[k].maxReserve; const T = W.defs[k].tube; if (T) { W.ammo[k].tube = 1; W.ammo[k].tres = T.max; } }
     if (!l) return;
     if (l.nades != null) W.grenadesN = Math.min(this.mods.maxNades, Math.max(W.grenadesN, l.nades));
     if (l.armor != null) P.armor = Math.min(this.mods.maxArmor, Math.max(P.armor, l.armor));
@@ -763,7 +786,7 @@ export class Game {
   onPickup(p) {
     if (p.kind === 'cache') {
       const W = this.weapons, P = this.player;
-      for (const k of Object.keys(W.ammo)) if (W.owned[k]) { const d = W.defs[k]; W.ammo[k].res = Math.min(d.maxReserve, W.ammo[k].res + Math.ceil(d.maxReserve * 0.5)); }
+      for (const k of Object.keys(W.ammo)) if (W.owned[k]) { const d = W.defs[k]; W.ammo[k].res = Math.min(d.maxReserve, W.ammo[k].res + Math.ceil(d.maxReserve * 0.5)); if (d.tube) W.ammo[k].tres = Math.min(d.tube.max, W.ammo[k].tres + Math.ceil(d.tube.max * 0.5)); }
       W.grenadesN = Math.min(this.mods.maxNades, W.grenadesN + 1);
       P.armor = Math.min(this.mods.maxArmor, P.armor + 35);
       this.audio.play('buy', null, { vol: 0.8 }); this.audio.play('magIn', null, { vol: 0.6 });
@@ -773,7 +796,7 @@ export class Game {
       W.give(p.weapon, false); W.ammo[p.weapon].mag = d.mag; W.ammo[p.weapon].res = d.maxReserve; W.switchTo(p.weapon);
       this.audio.play('magIn', null, { vol: 0.8 }); this.message(d.name, 'ADDED TO YOUR CLASS LOADOUT', 3.5);
     } else if (p.kind === 'intel') {
-      campaign.intel[p.id] = true; saveCampaign();
+      campaign.intel[p.id] = true; saveCampaign(); record.intel[p.id] = true; this._awards();
       const all = (this.chapter.pickups || []).filter((q) => q.kind === 'intel');
       const n = all.filter((q) => campaign.intel[q.id]).length;
       $('in-kicker').textContent = `INTEL RECOVERED · ${n}/${all.length}`;
@@ -804,9 +827,9 @@ export class Game {
     if (next) {   // what you walk out with is what you start the next chapter with
       const W = this.weapons;
       campaign.carry[next.id] = { from: c.id, owned: { ...W.owned }, cur: W.cur, nades: W.grenadesN, armor: Math.round(this.player.armor),
-        ammo: Object.fromEntries(Object.entries(W.ammo).map(([k, a]) => [k, { mag: a.mag, res: a.res }])) };
+        ammo: Object.fromEntries(Object.entries(W.ammo).map(([k, a]) => [k, { ...a }])) };
     }
-    this._campaignClock(); saveCampaign(); saveProgress();
+    this._campaignClock(); saveCampaign(); saveProgress(); chapterDone(c.id, this._cpDiff); saveRecord(); setTimeout(() => this._awards(), 1200);
     this.message('CHAPTER COMPLETE', c.title, 4);
     setTimeout(() => this._endScreen(true), 2500);
   }
@@ -864,6 +887,7 @@ export class Game {
     this.state = 'playing'; this.audio.suspend(false);
   }
   toMenu() {
+    this.range?.stop(looks()); saveRecord();
     this.state = 'menu'; this._resuming = false; clearTimeout(this._resumeT); this.zombies.clear();
     for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings', 'click-resume']) this.show(id, false);
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
@@ -871,6 +895,19 @@ export class Game {
     this.stage?.enter(); this.audio.rideBed(null); this.audio.menuMusic(true);
     if (this.mission) { this._campaignClock(); saveCampaign(); this.mission.dispose(); this.mission = null; }
     this.radio?.clear(); this.show('objective', false); $('intel').classList.remove('on'); $('waypoint').classList.add('hidden');
+  }
+
+  /** achievements reached just now: one after the other, with the finish they give */
+  _awards() {
+    const l = earned(); if (!l.length) return; this.weapons.setLooks(looks());
+    (this._awardQ ||= []).push(...l); if (!this._awardT) this._nextAward();
+  }
+  _nextAward() {
+    const a = this._awardQ.shift(), el = $('award'); if (!a) { this._awardT = 0; return; }
+    const im = el.querySelector('img'); im.style.display = a.finish ? '' : 'none'; if (a.finish) im.src = swatch(a.finish);
+    el.querySelector('b').textContent = a.name; el.querySelector('span').textContent = a.finish ? `NEW FINISH: ${FINISHES[a.finish].name}` : a.desc;
+    el.classList.add('on'); if (this.audio.ready) this.audio.play('levelup', null, { vol: 0.28, rate: 1.25, verb: 0.8, rateVar: 0 });
+    this._awardT = setTimeout(() => { el.classList.remove('on'); this._awardT = setTimeout(() => this._nextAward(), 600); }, 5000);
   }
 
   message(title, sub = '', dur = 3, red = false) {
@@ -881,8 +918,8 @@ export class Game {
 
   // ------------------------------------------------------------------ classes
   applyMods() {
-    this.mods = computeMods(progress.selected);
-    this.weapons.setMods(this.mods);
+    this.mods = this.range?.on ? this.range.mods() : computeMods(progress.selected);
+    this.weapons.setMods(this.mods); if (this.state !== 'loading') this.weapons.need(Object.keys(CLASSES[progress.selected].arsenal));
     const P = this.player;
     P.mods = this.mods; P.maxHp = this.mods.maxHp; P.hp = Math.min(P.hp, P.maxHp); P.armor = Math.min(P.armor, this.mods.maxArmor);
     this.weapons.grenadesN = Math.min(this.weapons.grenadesN, this.mods.maxNades);
@@ -893,7 +930,7 @@ export class Game {
 
   addXp(id, amount) {
     // XP only ever goes to the class you're playing (no cross-class leveling)
-    if (!CLASSES[id] || id !== progress.selected || !(amount > 0) || this.state !== 'playing') return;
+    if (!CLASSES[id] || id !== progress.selected || !(amount > 0) || this.state !== 'playing' || this.range) return;
     const before = levelOf(id);
     progress.xp[id] = (progress.xp[id] || 0) + amount;
     const after = levelOf(id);
@@ -980,9 +1017,9 @@ export class Game {
     const pips = (n) => Array.from({ length: 5 }, (_, k) => `<i class="${k < n ? 'f' : ''}"></i>`).join('');
     $('cls-stats').innerHTML = `<div class="cs-lv">${icon}<b>${L.level}</b><span>/ 15</span></div><div class="cs-name">${C.name}</div>
       <div class="cs-bar">${seg}</div><div class="cs-xp">${L.need ? `${Math.floor(L.into).toLocaleString()} / ${L.need.toLocaleString()} XP` : 'MAX LEVEL'}</div>
-      ${[['DAMAGE', R.damage], ['SURVIVABILITY', R.survival], ['RANGE', R.range], ['CROWD CONTROL', R.crowd]].map(([k, v]) => `<div class="cs-k">${k}</div><div class="cs-pips">${pips(v || 0)}</div>`).join('')}
+      ${[['DAMAGE', R.damage], ['SURVIVABILITY', R.survival], ['RANGE', R.range], ['CROWD CONTROL', R.crowd]].map(([k, v]) => `<div class="cs-pk"><div class="cs-k">${k}</div><div class="cs-pips">${pips(v || 0)}</div></div>`).join('')}
       <div class="cs-sep"></div><div class="cs-k">LOADOUT</div><div class="cs-v">${esc(start.replace('Starts with: ', ''))}</div>
-      ${discN ? `<div class="cs-k">SHOP DISCOUNT</div><div class="cs-v">${discN}% ON CLASS WEAPONS</div>` : ''}
+      <div class="cs-k">ARSENAL${discN ? `<em>-${discN}% IN THE SHOP</em>` : ''}</div><div class="cs-ars">${Object.entries(C.arsenal).map(([k, lv]) => `<div class="${L.level >= lv ? '' : 'no'}"><span>${esc(WEAPONS[k].name)}</span><b>${L.level >= lv ? '✓' : 'LV ' + lv}</b></div>`).join('')}</div>
       ${C.xpNote ? `<div class="cs-note">${esc(C.xpNote)}</div>` : ''}`;
   }
 
@@ -990,30 +1027,44 @@ export class Game {
   _shopItems() {
     const W = this.weapons, S = this.stats, P = this.player;
     const items = [];
+    // ammunition: all that is missing, or as many magazines as the money is enough for
+    const refill = (id, name, missing, mag, each, add) => {
+      const all = Math.ceil(missing / mag), n = Math.min(all, Math.max(1, Math.floor(S.cash / each))), rounds = Math.min(missing, n * mag);
+      return { id, sec: 'ammo', name, price: n * each, desc: missing <= 0 ? 'Reserve full' : n < all ? `+${rounds} rounds (${missing} to a full reserve)` : `Fill reserve (+${rounds} rounds)`, can: missing > 0 && S.cash >= n * each, owned: true, buy: () => add(rounds) };
+    };
     for (const k of WEAPON_ORDER) {
       const d = WEAPONS[k];
       const price = Math.round(d.price * (1 - (this.mods.discount[k] || 0)));
-      if (!W.owned[k]) items.push({ id: 'w_' + k, name: d.name, price, desc: d.desc + (this.mods.discount[k] ? ` (${Math.round(this.mods.discount[k] * 100)}% class discount)` : ''), can: S.cash >= price, buy: () => { W.give(k); } });
+      const lv = unlockLevel(progress.selected, k); if (W.owned[k] || lv === null) continue;   // the terminal sells a class its own guns only
+      const open = this.mods.level >= lv;
+      items.push({ id: 'w_' + k, sec: 'gun', name: d.name, price: open ? price : `LV ${lv}`, desc: open ? d.desc + (this.mods.discount[k] ? ` (${Math.round(this.mods.discount[k] * 100)}% class discount)` : '') : `Unlocks at ${CLASSES[progress.selected].name} level ${lv}. ${d.desc}`, lock: !open, can: open && S.cash >= price, buy: () => { W.give(k); this._hint = d.hint && [d.name, d.hint]; } });
     }
     for (const k of WEAPON_ORDER) {
       if (!W.owned[k]) continue;
       const d = W.defs[k], a = W.ammo[k];
-      const missing = d.maxReserve - a.res;
-      const mags = Math.ceil(missing / d.mag);
-      const price = Math.max(0, mags * d.ammoPrice);
-      items.push({ id: 'a_' + k, name: d.name.split(' ').slice(1).join(' ') + ' AMMO', price, desc: missing > 0 ? `Fill reserve (+${missing} rounds)` : 'Reserve full', can: missing > 0 && S.cash >= price, owned: true,
-        buy: () => { a.res = d.maxReserve; } });
+      const short = d.name.split(' ').slice(1).join(' ') + ' AMMO';
+      items.push(refill('a_' + k, short, d.maxReserve - a.res, d.mag, d.ammoPrice, (n) => { a.res = Math.min(d.maxReserve, a.res + n); }));
+      if (d.tube) items.push(refill('t_' + k, '40 MM ROUNDS', d.tube.max - a.tres, 1, d.tube.price, (n) => { a.tres += n; }));
     }
     const armorMissing = this.mods.maxArmor - Math.round(P.armor);
     items.push({ id: 'armor', name: 'COMBAT VEST', price: armorMissing * 3, desc: `Absorbs 60% of incoming damage. Repair +${armorMissing}`, can: armorMissing > 0 && S.cash >= armorMissing * 3, buy: () => { P.armor = this.mods.maxArmor; } });
     const hpMissing = Math.round(P.maxHp - P.hp);
     items.push({ id: 'heal', name: 'FIELD TRAUMA KIT', price: Math.ceil(hpMissing * 1.5), desc: `Restore ${hpMissing} health`, can: hpMissing > 0 && S.cash >= Math.ceil(hpMissing * 1.5), buy: () => { P.hp = P.maxHp; } });
     items.push({ id: 'nade', name: 'FRAG GRENADE', price: 60, desc: `Fragmentation grenade (${W.grenadesN}/${this.mods.maxNades})`, can: W.grenadesN < this.mods.maxNades && S.cash >= 60, buy: () => { W.grenadesN++; } });
+    const k = this._upgradeGun();
+    for (const id of FIT[k]?.parts || []) {
+      const p = PARTS[id], own = W.hasPart(k, id), on = W.fitted(k, id), price = own ? 0 : partPrice(id, WEAPONS[k].price);
+      items.push({ id: 'p_' + id, sec: 'up', name: p.name, price, tag: on ? 'FITTED' : own ? 'FIT' : null, on, desc: p.desc, can: S.cash >= price, buy: () => { W.togglePart(k, id); this.rec.bought(k, W.parts[k].own); this._awards(); } });
+    }
     return items;
   }
 
+  /** the gun whose upgrades the terminal shows: the one picked there, else the one in hand */
+  _upgradeGun() { const W = this.weapons; return this._upGun && W.owned[this._upGun] ? this._upGun : FIT[W.cur] ? W.cur : 'pistol'; }
+
   _buildShop() {
     $('shop-list').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-gun]'); if (b) { this._upGun = b.dataset.gun; this.audio.play('uiTick', null, { vol: 0.5, verb: 0.1 }); this._renderShop(); return; }
       const el = e.target.closest('.shop-item'); if (!el) return;
       const it = this._shopItems().find((i) => i.id === el.dataset.id);
       if (!it || !it.can) return;
@@ -1024,19 +1075,23 @@ export class Game {
 
   _renderShop() {
     $('shop-cash').textContent = this.stats.cash;
-    $('shop-list').innerHTML = this._shopItems().map((i) => `<div class="shop-item ${i.can ? '' : 'disabled'} ${i.owned ? 'owned' : ''}" data-id="${i.id}"><div class="si-name">${i.name}</div><div class="si-price">${i.price}</div><div class="si-desc">${i.desc}</div></div>`).join('');
+    const C = CLASSES[progress.selected], head = { gun: `${C.name} ARSENAL`, ammo: 'AMMUNITION', up: `UPGRADES${this.weapons.slots().filter((k) => FIT[k]).map((k) => `<button class="up-gun ${k === this._upgradeGun() ? 'on' : ''}" data-gun="${k}">${WEAPONS[k].name.split(' ')[0]}</button>`).join('')}`, kit: 'EQUIPMENT' }; let sec = '';
+    $('shop').style.setProperty('--c', C.color);
+    $('shop-list').innerHTML = this._shopItems().map((i) => { const s = i.sec || 'kit', h = s === sec ? '' : `<div class="shop-sec ${s}">${head[sec = s]}</div>`; return h + `<div class="shop-item ${i.can ? '' : 'disabled'} ${i.lock ? 'lock' : ''} ${i.owned ? 'owned' : ''} ${i.on ? 'fitted' : ''}" data-id="${i.id}"><div class="si-name">${i.name}</div><div class="si-price">${i.tag || i.price}</div><div class="si-desc">${i.desc}</div></div>`; }).join('');
   }
 
   openShop() {
+    if (this.range) { if (!this.shopOpen) this.range.open(); return; }
     if (!this._shopAllowed() || this.shopOpen) return;
-    this.shopOpen = true; this._renderShop(); this.show('shop', true); this.input.unlock();
+    this.shopOpen = true; this._upGun = null; this._renderShop(); this.show('shop', true); this.input.unlock();
   }
   /** survival only, between waves */
   _shopAllowed() { return !this.mission && this.waves.phase === 'prep'; }
 
   closeShop() {
     if (!this.shopOpen) return;
-    this.shopOpen = false; this.show('shop', false);
+    this.shopOpen = false; this.show('shop', false); this.range?.close();
+    if (this._hint) { this.message(...this._hint, 4); this._hint = null; }
     if (this.state === 'playing' && !this.testMode) {
       this.input.lock();
       // browsers refuse to re-grab the mouse from an Esc press (Esc is not a user gesture):
@@ -1077,7 +1132,7 @@ export class Game {
     if (this.level.beds) { const lying = this.zombies.active.filter((z) => z.state === 'lie' && z.alive).length; this.fillBeds(Math.min(2 + Math.floor(w / 2), 7) - lying, this.waves.mods); }
     this.message(boss ? 'FINAL WAVE' : `WAVE ${w}`, intro || (boss ? 'ELIMINATE SUBJECT ZERO' : 'HOSTILES INBOUND'), 3.5, boss);
     this.audio.play('alarm', null, { vol: 0.12, verb: 1.2, rateVar: 0 });
-    const P = this.player; P.secondWindUsed = false;
+    const P = this.player; P.secondWindUsed = false; this.rec.waveStart(this.stats);
     if (this.mods.waveArmor) P.armor = Math.max(P.armor, Math.min(this.mods.maxArmor, this.mods.waveArmor));
     this.closeShop();
     if (!$('classes').classList.contains('hidden') && this.classFrom === 'shop') { saveProgress(); this.applyMods(); this.show('classes', false); if (!this.testMode) this.input.lock(); }
@@ -1088,40 +1143,82 @@ export class Game {
     this.stats.cash += bonus; this.stats.score += w * 100;
     this.message('WAVE CLEARED', `+${bonus} CREDITS  ·  PRESS B FOR SUPPLY TERMINAL`, 4);
     this.weapons.grenadesN = Math.min(this.mods.maxNades, this.weapons.grenadesN + 1);
-    saveProgress();
+    saveProgress(); this.rec.waveClear(w, this.waves.mode, this.stats, this.player.hp); saveRecord(); this._awards();
     saveRun(this._snapshot());
   }
 
   onVictory() {
-    this.stats.bossKilled = true;
+    this.stats.bossKilled = true; this.rec.waveClear(this.waves.wave, this.waves.mode, this.stats, this.player.hp); this.rec.win(this.map.id); saveRecord(); this._awards();
     setTimeout(() => this._endScreen(true), 3500);
     this.message('FACILITY SECURED', 'SUBJECT ZERO TERMINATED', 4);
   }
 
-  _onShot() { this.stats.shots++; this.noise = 0.25; }   // wakes what lies in wait nearby
+  _onShot(_, d) { this.stats.shots++; if (!d?.quiet) this.noise = 0.25; }   // wakes what lies in wait nearby
+
+  /** the MD-7's needle: healed, or why not */
+  _onSerum(what, hp) {
+    const P = this.player; if (what !== 'heal') { this.message('', what === 'full' ? 'HEALTH IS FULL' : 'NOT ENOUGH SERUM — HITS FILL THE VIAL', 1.3); return; }
+    const before = P.hp; P.heal(Math.round(hp * this.mods.stimHeal / 35)); if (this.mods.combatStim) P.buffT = 5;
+    this.addXp('surgeon', (P.hp - before) * 4); this.message('', `SERUM INJECTED +${Math.round(P.hp - before)}`, 1.2);
+  }
 
   _onHits(list) {
     let kill = false, head = false;
     for (const h of list) {
+      if (this.weapons.defs[h.weapon]?.inject) this.weapons.fillSerum(h.dmg, h.weapon);
       const z = h.zombie;
+      if (z.dummy) { this.stats.hits++; if (h.head) head = true; continue; }
+      if (this.range && !z.def.boss) this.range.log(h.dmg, h.zone, h.point, this.player.pos.distanceTo(z.pos));
       this.stats.hits++;
       if (h.head) head = true;
       if (z.def.boss && !z.dead) this._bossBar(z);
       const xpDmg = Math.min(h.dmg, z.maxHp) * 0.15 + (h.killed ? z.def.score * 3 : 0);
       const cls = WEAPON_CLASS[h.weapon];
-      if (cls && cls === progress.selected) this.addXp(cls, xpDmg);
+      if (cls && cls === progress.selected || h.weapon === 'pistol' && progress.selected === 'demolisher') this.addXp(progress.selected, xpDmg);   // it starts with nothing else to shoot
       else if (progress.selected === 'surgeon') this.addXp('surgeon', xpDmg * 0.5);
       if (!h.killed) {
         if (Math.random() < 0.35) this.audio.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', z.pos.clone().setY(1.5), { vol: 0.6, rate: z.type === 'screamer' ? 1.4 : 1 });
-        continue;
+        this._limbs(h); continue;
       }
       kill = true;
       this._kill(h);
     }
+    if (kill && !this.range) { this.rec.hits(list); this._awards(); }
     const hm = $('hitmarker');
     hm.className = kill ? 'kill' : head ? 'head' : '';
     hm.style.transition = 'none'; hm.style.opacity = 1; void hm.offsetWidth; hm.style.transition = 'opacity .25s .05s'; hm.style.opacity = 0;
     this.audio.play('hitmark', null, { vol: kill ? 0.5 : 0.25, rate: kill ? 0.7 : 1 });
+  }
+
+  /** a hit that may cost an arm or a leg: every limb takes so much, and heavy weapons count for more */
+  _limbs(h) {
+    const z = h.zombie; if (!settings.gore || z.def.boss) return;
+    if (h.explosive) {
+      if (h.dmg < z.maxHp * 0.35 && !h.killed) return;
+      const parts = ['farmL', 'farmR', 'shinL', 'shinR', 'uarmL', 'uarmR', 'thighL', 'thighR'], n = h.killed ? (h.dmg > 150 ? 1 + (Math.random() * 2.4 | 0) : Math.random() < 0.5 ? 1 : 0) : Math.random() < 0.45 ? 1 : 0;
+      for (let i = 0; i < n; i++) this._takeOff(z, parts[Math.random() * (h.dmg > 200 ? 8 : 4) | 0], h.dir, true, 3);
+      if (h.killed && h.dmg > 150 && Math.random() < 0.4) this._takeOff(z, 'head', h.dir, Math.random() < 0.5, 3);
+      return;
+    }
+    const m = /^(uarm|farm|hand|thigh|shin|foot)([LR])$/.exec(h.bone || ''), k = SEVER[h.weapon]; if (!m || !k) return;
+    const up = m[1] === 'uarm' || m[1] === 'thigh', near = k >= 1.5 && this.player.pos.distanceTo(z.pos) < 4.5, side = m[2];
+    const part = (m[1] === 'thigh' || m[1] === 'shin' || m[1] === 'foot' ? (up && near ? 'thigh' : 'shin') : up && near ? 'uarm' : 'farm') + side, key = (/thigh|shin/.test(part) ? 'leg' : 'arm') + side;
+    z.limbHit[key] = (z.limbHit[key] || 0) + h.dmg * k * (h.killed ? 1.8 : 1);
+    if (z.limbHit[key] >= z.limbHp(part)) this._takeOff(z, part, h.dir, true);
+  }
+
+  /** part leaves zombie z along dir; whole: it flies off in one piece, otherwise it bursts */
+  _takeOff(z, part, dir, whole, force = 1) {
+    if (!settings.gore) return false;
+    const M = z.sever(part); if (!M) return false;
+    const fx = this.fx, at = new THREE.Vector3().setFromMatrixPosition(M), leg = /shin|thigh/.test(part);
+    fx.goreBurst(at.clone(), dir, whole ? 3 : 6); this.audio.play('gib', at.clone(), { vol: part === 'head' ? 0.9 : 0.75, rate: leg ? 0.85 : 1 });
+    if (whole) this.zombies.limbs.throw(z, part, M, new THREE.Vector3(dir.x * rnd(1.2, 2.6) * force + rnd(-0.6, 0.6), rnd(1.2, 2.6) * Math.sqrt(force), dir.z * rnd(1.2, 2.6) * force + rnd(-0.6, 0.6)).addScaledVector(z.vel, 0.4), this.scene);
+    const bone = part === 'head' ? z.b.neck : z.b[part], n = z.spawnN; this.stats.limbs = (this.stats.limbs || 0) + 1; if (!this.range) count('limbs');
+    fx.bloodFountain(() => (z.active && z.spawnN === n ? bone.getWorldPosition(new THREE.Vector3()) : null), part === 'head' ? 1.6 : 0.9);
+    if (!z.dead) z.hp = Math.max(1, z.hp - z.maxHp * (leg ? 0.3 : 0.15) * (z.def.mass > 3 ? 0.5 : 1));   // the loss itself costs it dearly, so aiming low is never a waste
+    if (!z.dead && z.legsOff > 1 && z.armsOff > 1) { const res = z.damage(z.hp + 1, 'torso', null, dir); if (res.killed) this._kill({ zombie: z, zone: 'torso', dmg: 1, dir, weapon: 'bleed', bone: null }); }
+    return true;
   }
 
   _kill(h) {
@@ -1129,6 +1226,7 @@ export class Game {
     S.kills++;
     const headK = h.zone === 'head';
     if (headK) S.heads++;
+    if (!this.range) this.rec.kill(h.weapon, headK);
     const pts = z.def.score * (headK ? 1.5 : 1) * (1 + this.waves.wave * 0.05);
     S.score += Math.round(pts); S.cash += z.def.cash + (headK ? 5 : 0);
     this.waves.onKill();
@@ -1136,16 +1234,9 @@ export class Game {
     if (headK && this.mods.focus && this.focusCd <= 0 && Math.random() < 0.25) { this.slowT = 0.45; this.focusCd = 10; this.pipeline.fx.flash = Math.max(this.pipeline.fx.flash, 0.15); }
     this._feed(z, headK, z.def.cash + (headK ? 5 : 0));
     // gore
-    const strong = h.dmg > 70 || h.weapon === 'shotgun' || h.weapon === 'sniper' || h.weapon === 'rifle' && Math.random() < 0.5;
-    if (headK && strong && z.dismember('head')) {
-      z.b.head.getWorldPosition(_v);
-      fx.goreBurst(_v.clone(), h.dir, 6);
-      this.audio.play('gib', _v.clone(), { vol: 0.9 });
-      fx.bloodFountain(() => z.active && z.dead ? z.b.neck.getWorldPosition(new THREE.Vector3()) : null, 1.6);
-    } else if (h.zone === 'arms' && h.dmg > 35 && Math.random() < 0.6 && h.bone) {
-      const side = h.bone.endsWith('L') ? 'L' : 'R';
-      if (z.dismember(side)) { z.b['farm' + side].getWorldPosition(_v); fx.goreBurst(_v.clone(), h.dir, 3); }
-    }
+    const strong = h.dmg > 70 || ['shotgun', 'dbarrel', 'as20', 'md12', 'sniper', 'am50', 'launcher'].includes(h.weapon) || ['rifle', 'ak', 's17', 'r203'].includes(h.weapon) && Math.random() < 0.5;
+    if (headK && strong) this._takeOff(z, 'head', h.dir, !['shotgun', 'dbarrel', 'as20', 'md12'].includes(h.weapon) && Math.random() < 0.35);
+    this._limbs(h);
     this.audio.play(z.def.mass > 3 ? 'groanDeep' : 'grunt', z.pos.clone().setY(1.2), { vol: 0.8, rate: z.type === 'screamer' ? 1.6 : 0.8 });
     // blood pool where the body settles
     setTimeout(() => { if (z.active && z.dead) fx.bloodPool(z.b.spine.getWorldPosition(new THREE.Vector3()), z.def.mass > 3 ? 1.8 : 1); }, 1500);
@@ -1225,6 +1316,7 @@ export class Game {
       onLunge: (z) => A.play('snarl', zpos(z), { vol: 1.0, ref: 2.5, rate: 1.2 }),
       onRage: (z) => A.play('groanDeep', zpos(z), { vol: 1.2, rate: 1.2 }),
       onAttackStart: (z) => A.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', zpos(z), { vol: 0.9, rate: z.type === 'screamer' ? 1.5 : z.type === 'runner' ? 1.15 : 1 }),
+      onLimbLand: (s, v) => { const p = s.p[0]; A.play('imp_flesh', { x: p.x, y: p.y, z: p.z }, { vol: Math.min(0.8, 0.2 + v * 0.12), ref: 1.5, rate: 0.7 }); if (s.hits === 1) this.fx.decals.add(new THREE.Vector3(p.x, this.fx.groundY(p), p.z), new THREE.Vector3(0, 1, 0), (Math.random() * 4) | 0, rnd(0.18, 0.34)); },
       onAttackSwing: (z, close) => A.play('swish', zpos(z, 1.2), { vol: close ? 0.6 : 0.35, rate: z.def.mass > 3 ? 0.6 : 1 }),
       unstick: (z) => {
         if (this.inView(z.pos.x, z.pos.y + 1, z.pos.z) && this.level.los(z.pos.x, z.pos.z, P.pos.x, P.pos.z, 1.5, z.pos.y, P.pos.y)) return;
@@ -1258,8 +1350,13 @@ export class Game {
         z.groanT = z.type === 'runner' ? rnd(1.5, 4) : rnd(3.5, 9);
         if (dist < 32) {
           const name = z.def.mass > 3 ? 'groanDeep' : z.type === 'runner' && Math.random() < 0.6 ? 'snarl' : 'groan';
-          this.audio.play(name, { x: z.pos.x, y: 1.55 * z.scale, z: z.pos.z }, { vol: z.def.boss ? 1.4 : 0.75, ref: 2.5, rate: z.type === 'screamer' ? 1.45 : z.type === 'crawler' ? 1.1 : z.def.boss ? 0.7 : 1, rateVar: 0.12 });
+          this.audio.play(name, { x: z.pos.x, y: (z.crawls ? 0.4 : 1.55) * z.scale, z: z.pos.z }, { vol: z.def.boss ? 1.4 : 0.75, ref: 2.5, rate: z.type === 'screamer' ? 1.45 : z.type === 'crawler' ? 1.1 : z.def.boss ? 0.7 : 1, rateVar: 0.12 });
         }
+      }
+      if (z.legless) {   // it leaves a trail, and it runs dry
+        z.trail = (z.trail || 0) + Math.hypot(dx, dz);
+        if (z.trail > 0.3 && z.bled < 34) { z.trail = 0; z.bled++; this.fx.trailBlood(z.pos, z.yaw, 1 - z.bled / 50); }
+        if (z.bleed > 0 && (z.bleed -= dt) <= 0) { const dir = new THREE.Vector3(Math.sin(z.yaw), 0, Math.cos(z.yaw)); if (z.damage(z.hp + 1, 'torso', null, dir, { force: 0.3 }).killed) { this._kill({ zombie: z, zone: 'torso', dmg: 1, dir, weapon: 'bleed', bone: null }); continue; } }
       }
       z.stepAcc += Math.hypot(dx, dz);
       const stride = z.def.stride * 0.5 * z.scale;
@@ -1292,9 +1389,8 @@ export class Game {
   _menuCam(dt) {
     // title screen: the staged figure (menustage.js) owns the camera and borrows the lights
     if (!this.stage.on) this.stage.enter();
-    this.stage.update(dt);
-    this.world.update(dt, this.time, this.camera.position);
-    this.weapons.holder.visible = false; this.vmBounce.intensity = 0;
+    if (!this.armory.on) { this.stage.update(dt); this.weapons.holder.visible = false; this.vmBounce.intensity = 0; }
+    this.world.update(dt, this.time, this.camera.position); if (this.armory.on) this.armory.update(dt);
     if (this.audio.ready) this.audio.updateListener(this.camera.position, new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion), new THREE.Vector3(0, 1, 0), 0.5);
     this._zombieCtx().time = this.time;
     this.zombies.update(dt, this._zombieCtx(), this.camera);
@@ -1307,7 +1403,7 @@ export class Game {
     S.time += dt;
     // ---- input
     if (alive && I.locked) P.look(I.mouse.dx, I.mouse.dy, settings.sensitivity);
-    const usable = this.mission && alive ? this.mission.usable : null;
+    const usable = alive ? (this.mission || this.range)?.usable : null;
     if (I.hit('KeyF') && !usable && $('intel').classList.contains('on')) { $('intel').classList.remove('on'); }
     else if (I.hit('KeyF') && !usable) { this.flashOn = !this.flashOn; this.audio.play('dry', null, { vol: 0.4, rate: 1.4 }); }
     if (I.hit('KeyB')) { if (this.shopOpen) this.closeShop(); else this.openShop(); }
@@ -1338,6 +1434,7 @@ export class Game {
       const K = this.map.keep; if (K && P.pos.x < K.x0 && this.level.zoneData(P.pos.x, P.pos.z, P.pos.y)?.key.startsWith(K.zone)) { P.pos.x = K.x0; P.vel.x = Math.max(0, P.vel.x); }
     } else {
       // death camera: fall over
+      if (this.range) { this.range.revive(); return; }
       if (!this.deadT) this.deadY = this.level.multi ? this.level.floorH(P.pos.x, P.pos.z, this.level.floorAt(P.pos.x, P.pos.y, P.pos.z)) : 0;
       this.deadT += dt;
       P.pos.y = this.deadY + Math.max(-1.2, -this.deadT * 2.2);
@@ -1368,7 +1465,7 @@ export class Game {
     }
     if (alive) this._bodyBlock();
     this._zombieAudio(dt);
-    if (this.state === 'playing') { if (this.mission) this.mission.update(dt, I); else this.waves.update(dt); }
+    if (this.state === 'playing') { if (this.mission) this.mission.update(dt, I); else if (this.range) this.range.update(dt, I); else this.waves.update(dt); }
     if (this.radio && this.state !== 'paused') this.radio.update(dt);
     this.fx.update(dt);
 
@@ -1425,7 +1522,7 @@ export class Game {
     if (W && W.muzzleI > 0.5) points.push({ pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.02, range: 6 });
     if (W && W.explI > 1) points.push({ pos: W.explLight.position, color: W.explLight.color, intensity: W.explI * 0.004, range: 14 });
     if (this.fx) this.fx.setFlash(flashVol && { ...flashVol, intensity: this.flash.intensity * 0.05 }, W && W.muzzleI > 0.5 ? { pos: W.muzzleLight.position, color: W.muzzleLight.color, intensity: W.muzzleI * 0.05 } : null, W && W.explLight);
-    const vm = W && (this.state === 'playing' || this.state === 'dead' || this.state === 'paused' || this.state === 'won') ? { scene: this.scene, camera: W.vmCam } : null;
+    const vm = W && (this.state === 'playing' || this.state === 'dead' || this.state === 'paused' || this.state === 'won' || this.armory?.on) ? { scene: this.scene, camera: W.vmCam } : null;
     this.pipeline.render(this.scene, this.camera, vm, { flash: flashVol, fixtures: this.world.lights.volFixtures, points, moon: this.world.moon && { light: this.world.moon, dir: this.world.sky.moonDir, vol: this.map.atmosphere?.moonVol ?? 1 } }, dt, this.time,
       () => { this._reflect(); if (!this._warming) this.world.look(this.camera, null, this.zombies); });
   }
@@ -1459,6 +1556,7 @@ export class Game {
       if (this.hudCache.hcw !== w) { this.hudCache.hcw = w; $('hc-fill').style.width = w; }
     }
     this._set('weapon-name', h.name);
+    if (this.hudCache.alt !== h.alt + h.altLow) { this.hudCache.alt = h.alt + h.altLow; $('ammo-alt').innerHTML = h.alt ? `<b>X</b>${h.alt}` : ''; $('ammo-alt').classList.toggle('low', !!h.altLow); }
     this._set('ammo-mag', String(h.mag)); this._set('ammo-res', String(h.res));
     $('ammo-mag').classList.toggle('low', h.mag <= Math.ceil(h.magMax * 0.25));
     const pipKey = h.mag + '/' + h.magMax;
@@ -1470,7 +1568,7 @@ export class Game {
     const slotKey = (this.mission ? 'c' : 's') + WEAPON_ORDER.map((k) => (W.owned[k] ? 1 : 0)).join('') + h.slot;
     if (this.hudCache.slots !== slotKey) {
       this.hudCache.slots = slotKey;
-      $('weapon-slots').innerHTML = WEAPON_ORDER.map((k, i) => (this.mission && !W.owned[k]) ? '' : `<div class="${k === h.slot ? 'active' : ''} ${W.owned[k] ? '' : 'locked'}">${i + 1} ${WEAPONS[k].name.split(' ')[0]}</div>`).join('');
+      $('weapon-slots').innerHTML = W.slots().map((k, i) => `<div class="${k === h.slot ? 'active' : ''}">${i + 1} ${WEAPONS[k].name.split(' ')[0]}</div>`).join('');
     }
     // crosshair
     const ch = $('crosshair');
@@ -1487,12 +1585,13 @@ export class Game {
     let prompt = '';
     const use = this.mission?.usable;
     if (use) prompt = `[HOLD F] ${this.mission.verbFor(use)} ${use.label}`;
+    else if (this.range) prompt = this.shopOpen ? '' : this.range.prompt;
     else if (Wv.phase === 'prep' && !this.shopOpen) prompt = `[B] SUPPLY TERMINAL   ·   [ENTER] START WAVE NOW`;
     else if (h.mag === 0 && h.res === 0) prompt = 'OUT OF AMMO — SWITCH WEAPON';
     else if (h.mag <= Math.ceil(h.magMax * 0.2) && !h.reloading && h.res > 0) prompt = '[R] RELOAD';
     else if (P.medCharge >= 1 && P.hp < 50) prompt = '[H] INJECT STIM';
     this._set('interact-prompt', prompt);
-    if (this.shopOpen) { this._set('shop-timer', String(Math.ceil(Wv.prepT))); if (!this._shopAllowed()) this.closeShop(); }
+    if (this.shopOpen && !this.range) { this._set('shop-timer', String(Math.ceil(Wv.prepT))); if (!this._shopAllowed()) this.closeShop(); }
     // fps / stats
     const fpsEl = $('fps');
     fpsEl.style.display = settings.showFps || this.showStats ? '' : 'none';

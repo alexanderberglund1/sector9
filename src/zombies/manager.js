@@ -5,6 +5,7 @@ import { createZombieMaterial, randomizeLook } from './zmaterial.js';
 import { loadZombieModel } from './zmodel.js';
 import { rayShield } from './riotgear.js';
 import { Zombie, ZTYPES } from './zombie.js';
+import { Limbs } from './limbs.js';
 
 const TYPES = Object.keys(ZTYPES), MODELLED = new URLSearchParams(location.search).has('oldz') ? [] : ['walker', 'runner', 'crawler', 'brute', 'riot', 'screamer', 'patient', 'lineman', 'boss'];   // sculpted in Blender
 const _ab = new THREE.Vector3(), _ao = new THREE.Vector3();
@@ -36,8 +37,10 @@ export class ZombieManager {
     this.assets = {};
     this.pool = Object.fromEntries(TYPES.map((t) => [t, []]));
     this.active = [];
+    this.targets = [];   // things that take hits like an infected but are none (the firing range's dummies)
     this.grid = new Map();
     this.frame = 0;
+    this.limbs = new Limbs();
   }
 
   /** meshes every body type: in parallel on a few workers (the SDF meshing is pure CPU), on the
@@ -47,7 +50,7 @@ export class ZombieManager {
     const tick = () => progress(done / TYPES.length, `Growing specimens — ${done} / ${TYPES.length}`);
     tick();
     await Promise.all(MODELLED.map(async (t) => { const a = await loadZombieModel(t); if (a) { this.assets[t] = a; done++; tick(); } }));
-    const queue = TYPES.filter((t) => !this.assets[t]), n = Math.max(1, Math.min(TYPES.length, (navigator.hardwareConcurrency || 4) - 1, 4));
+    const queue = TYPES.filter((t) => !this.assets[t]), n = Math.max(0, Math.min(queue.length, (navigator.hardwareConcurrency || 4) - 1, 4));
     const runWorker = () => new Promise((resolve) => {
       let w;
       try { w = new Worker(new URL('./bodyworker.js', import.meta.url), { type: 'module' }); } catch { resolve(); return; }
@@ -103,13 +106,13 @@ export class ZombieManager {
 
   release(z) {
     z.active = false; z.alive = false;
-    z.kit?.clearDropped();
+    z.kit?.clearDropped(); z.dropStubs();
     z.mesh.visible = false;
     if (z.mesh.parent) z.mesh.parent.remove(z.mesh);
     const i = this.active.indexOf(z); if (i >= 0) this.active.splice(i, 1);
   }
 
-  clear() { for (const z of [...this.active]) this.release(z); }
+  clear() { for (const z of [...this.active]) this.release(z); this.limbs.clear(); }
 
   _hash() {
     this.grid.clear();
@@ -146,6 +149,7 @@ export class ZombieManager {
       z.mesh.updateMatrixWorld(true);
       z.lamp?.update(dt, cam);
     }
+    this.limbs.update(dt, L, ctx.onLimbLand, sight);
     // cap corpses
     if (corpses > 14) {
       const dead = this.active.filter((z) => z.dead && !z.decor).sort((a, b) => b.corpseT - a.corpseT);
@@ -164,7 +168,7 @@ export class ZombieManager {
   /** nearest zombie hit along a ray (alive or dead for blood) */
   raycast(o, d, maxT, opts = {}) {
     let best = null;
-    for (const z of this.active) {
+    for (const z of this.targets.length ? [...this.active, ...this.targets] : this.active) {
       if (z.decor && !opts.corpses) continue;
       if (z.dead && !opts.corpses) continue;
       if (opts.exclude && opts.exclude.has(z)) continue;
@@ -192,7 +196,7 @@ export class ZombieManager {
 
   inRadius(p, r) {
     const out = [];
-    for (const z of this.active) if (!z.dead && !z.decor && z.pos.distanceTo(p) < r + z.radius) out.push(z);
+    for (const z of this.targets.length ? [...this.active, ...this.targets] : this.active) if (!z.dead && !z.decor && z.pos.distanceTo(p) < r + z.radius) out.push(z);
     return out;
   }
 }

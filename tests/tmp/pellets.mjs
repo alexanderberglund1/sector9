@@ -5,7 +5,7 @@ await page.goto('http://127.0.0.1:5173/');
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 500 });
 const r = await page.evaluate(async () => {
   const g = window.__game, W = g.weapons, P = g.player; g.testMode = true; g.startRun('standard'); g.input.locked = true; g.waves.prepT = 999;
-  W.give('shotgun'); g.input.pressed.add('Digit3');
+  W.give('shotgun');
   P.pos.set(51, 0, 12); P.yaw = -Math.PI / 2; P.pitch = 0.05;
   await new Promise((r) => setTimeout(r, 1500));
   const out = {};

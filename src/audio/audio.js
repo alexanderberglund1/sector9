@@ -437,6 +437,18 @@ const WEAPON_SHOTS = {
   rifle:   { crack: 1.3, crackF: 2200, body: 1.2, bodyF: 3000, bodyT: 0.04, thump: 1.1, thumpF: 120, thumpT: 0.06, tail: 1.3, tailF: 800, tailAmt: 0.45, drive: 2.8 },
   shotgun: { crack: 1.0, crackF: 1500, body: 1.6, bodyF: 2200, bodyT: 0.07, thump: 1.6, thumpF: 85, thumpT: 0.11, tail: 1.6, tailF: 600, tailAmt: 0.55, drive: 3.2 },
   revolver: { crack: 1.5, crackF: 2000, body: 1.5, bodyF: 2500, bodyT: 0.05, thump: 1.6, thumpF: 95, thumpT: 0.09, tail: 1.7, tailF: 750, tailAmt: 0.5, drive: 3.3 },
+  ak:      { crack: 1.4, crackF: 1700, body: 1.6, bodyF: 2300, bodyT: 0.05, thump: 1.5, thumpF: 98, thumpT: 0.075, tail: 1.5, tailF: 680, tailAmt: 0.5, drive: 3.3 },
+  pdw:     { crack: 1.1, crackF: 3300, body: 0.85, bodyF: 4300, bodyT: 0.02, thump: 0.85, thumpF: 165, thumpT: 0.04, tail: 0.7, tailF: 1300, tailAmt: 0.28, drive: 2.1 },
+  as20:    { crack: 1.1, crackF: 1650, body: 1.5, bodyF: 2300, bodyT: 0.055, thump: 1.6, thumpF: 90, thumpT: 0.085, tail: 1.3, tailF: 620, tailAmt: 0.45, drive: 3.2 },
+  dbarrel: { crack: 1.1, crackF: 1250, body: 1.9, bodyF: 1900, bodyT: 0.085, thump: 1.9, thumpF: 72, thumpT: 0.13, tail: 1.9, tailF: 520, tailAmt: 0.6, drive: 3.6 },
+  lever:   { crack: 1.5, crackF: 1950, body: 1.2, bodyF: 2700, bodyT: 0.045, thump: 1.3, thumpF: 105, thumpT: 0.08, tail: 1.9, tailF: 760, tailAmt: 0.55, drive: 3.0 },
+  md7:     { crack: 0.95, crackF: 2900, body: 0.95, bodyF: 3500, bodyT: 0.024, thump: 0.85, thumpF: 158, thumpT: 0.042, tail: 0.7, tailF: 1100, tailAmt: 0.3, drive: 2.2 },
+  r203:    { crack: 1.25, crackF: 2250, body: 1.2, bodyF: 2900, bodyT: 0.036, thump: 1.1, thumpF: 122, thumpT: 0.058, tail: 1.2, tailF: 860, tailAmt: 0.42, drive: 2.9 },
+  launcher: { crack: 0.22, crackF: 700, body: 0.9, bodyF: 620, bodyT: 0.05, thump: 2.2, thumpF: 108, thumpT: 0.085, tail: 0.5, tailF: 380, tailAmt: 0.22, drive: 1.7 },   // a hollow thump, hardly a bang
+  quiet:   { crack: 0.3, crackF: 3400, body: 1.1, bodyF: 1500, bodyT: 0.03, thump: 0.8, thumpF: 135, thumpT: 0.045, tail: 0.3, tailF: 520, tailAmt: 0.12, drive: 1.5 },   // any gun with a suppressor
+  v45:     { crack: 0.85, crackF: 1700, body: 1.25, bodyF: 2100, bodyT: 0.038, thump: 1.25, thumpF: 112, thumpT: 0.06, tail: 0.9, tailF: 780, tailAmt: 0.34, drive: 2.7 },
+  s17:     { crack: 1.5, crackF: 1900, body: 1.55, bodyF: 2500, bodyT: 0.052, thump: 1.45, thumpF: 94, thumpT: 0.08, tail: 1.7, tailF: 660, tailAmt: 0.54, drive: 3.4 },
+  am50:    { crack: 1.7, crackF: 1450, body: 1.9, bodyF: 2100, bodyT: 0.08, thump: 2.1, thumpF: 68, thumpT: 0.14, tail: 2.4, tailF: 520, tailAmt: 0.7, drive: 3.9 },
   sniper:  { crack: 1.6, crackF: 1800, body: 1.4, bodyF: 2600, bodyT: 0.06, thump: 1.5, thumpF: 90, thumpT: 0.1, tail: 2.2, tailF: 650, tailAmt: 0.6, drive: 3.6 },
 };
 
@@ -490,6 +502,10 @@ export class Audio {
     B.boltFwd = v(2, () => click({ f: 2800, decay: 0.006, low: 1, dur: 0.08, vol: 0.8 }));
     B.pumpBack = v(2, () => click({ f: 1200, decay: 0.02, low: 1.4, dur: 0.12, vol: 0.8 }));
     B.pumpFwd = v(2, () => click({ f: 1600, decay: 0.012, low: 1.3, second: 0.03, dur: 0.12, vol: 0.85 }));
+    B.leverDown = v(3, () => click({ f: 1900, decay: 0.01, low: 1, second: 0.06, dur: 0.15, vol: 0.8 })); B.leverUp = v(3, () => click({ f: 1500, decay: 0.012, low: 1.4, second: 0.03, dur: 0.14, vol: 0.9 }));
+    // needle in, then the serum hisses through the hose
+    B.inject = v(2, () => { const d = mk(0.75), c = click({ f: 2600, decay: 0.006, low: 0.8, dur: 0.06, vol: 0.7 }); let y = 0, z = 0; for (let i = 0; i < d.length; i++) { const t = i / SR, n = Math.random() * 2 - 1; y += (n - y) * 0.55; z += (y - z) * 0.12; const e = Math.min(1, Math.max(0, t - 0.05) / 0.05) * Math.exp(-Math.max(0, t - 0.3) * 11); d[i] = (y - z) * e * 0.5 + (c[i] || 0) + Math.sin(2 * Math.PI * (210 + 260 * t) * t) * e * 0.06; } return normalize(d, 0.6); });
+    B.breakOpen = v(2, () => click({ f: 1250, decay: 0.016, low: 1.4, second: 0.085, dur: 0.24, vol: 0.8 })); B.breakShut = v(2, () => click({ f: 1100, decay: 0.02, low: 2, second: 0.022, dur: 0.2, vol: 1 })); B.roundIn = v(2, () => click({ f: 700, decay: 0.025, low: 1.8, second: 0.09, dur: 0.24, vol: 0.85 }));
     B.shellIn = v(3, () => click({ f: 900, decay: 0.015, low: 1.5, dur: 0.1, vol: 0.6 }));
     B.slide = v(2, () => click({ f: 3000, decay: 0.006, low: 0.6, second: 0.06, dur: 0.12 }));
     B.equip = v(2, () => click({ f: 1500, decay: 0.02, low: 0.7, second: 0.08, dur: 0.16, vol: 0.5 }));

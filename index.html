@@ -65,6 +65,7 @@
         <span class="mag" id="ammo-mag">15</span><span class="slash">/</span><span class="reserve" id="ammo-res">60</span>
       </div>
       <div class="ammo-pips" id="ammo-pips"></div>
+      <div class="ammo-alt" id="ammo-alt"></div>
       <div class="weapon-slots" id="weapon-slots"></div>
     </div>
 
@@ -76,6 +77,7 @@
     <div id="interact-prompt"></div>
     <div id="center-msg"><div class="cm-title" id="cm-title"></div><div class="cm-sub" id="cm-sub"></div></div>
     <div id="kill-feed"></div>
+    <div id="award"><img alt=""><div><i>ACHIEVEMENT</i><b></b><span></span></div></div>
     <div id="stats-overlay"></div>
   </div>
 
@@ -111,6 +113,7 @@
         <button id="btn-survival" class="mi" data-hint="Hold out against escalating waves on any map: ten waves and a boss, or endless."><span class="mi-t">SURVIVAL</span></button>
         <button id="btn-mp" class="mi off" data-hint="Co-op survival and campaign for up to four players. It is being built — it needs servers, and it is not playable yet."><span class="mi-t">MULTIPLAYER</span><span class="mi-flag">IN DEVELOPMENT</span></button>
         <button id="btn-class" class="mi" data-hint="Six classes, each leveling on its own: talents, perks and a signature loadout."><span class="mi-t">CLASSES</span><span class="mi-s" id="menu-class">BREACHER</span></button>
+        <button id="btn-armory" class="mi" data-hint="Your guns up close, the finishes you have earned for them, and your service record."><span class="mi-t">ARMORY</span><span class="mi-flag hidden" id="armory-new"></span></button>
         <button id="btn-settings" class="mi" data-hint="Graphics quality, resolution, field of view, sensitivity, audio and your save code."><span class="mi-t">SETTINGS</span></button>
         <button id="btn-controls" class="mi" data-hint="Keyboard and mouse."><span class="mi-t">CONTROLS</span></button>
       </nav>
@@ -134,7 +137,7 @@
       <div class="sub-head">CONTROLS</div>
       <div class="ctl-grid">
         <b>W A S D</b><span>Move</span><b>SHIFT</b><span>Sprint</span><b>CTRL / C</b><span>Crouch</span><b>SPACE</b><span>Jump · vault crawlers</span><b>Q / E</b><span>Lean</span>
-        <b>LMB</b><span>Fire</span><b>RMB</b><span>Aim down sights</span><b>R</b><span>Reload</span><b>F</b><span>Flashlight · interact (hold)</span><b>G</b><span>Grenade</span>
+        <b>LMB</b><span>Fire</span><b>X / MMB</b><span>Second trigger (DB-2, R-203, MD-7)</span><b>RMB</b><span>Aim down sights</span><b>R</b><span>Reload</span><b>F</b><span>Flashlight · interact (hold)</span><b>G</b><span>Grenade</span>
         <b>V</b><span>Melee</span><b>H</b><span>Stim</span><b>1–6 / WHEEL</b><span>Weapons</span><b>B</b><span>Supply terminal (wave breaks)</span><b>ENTER</b><span>Skip radio · start wave</span><b>ESC</b><span>Pause</span>
       </div>
     </div>
@@ -149,6 +152,19 @@
     <div id="cls-list"></div>
     <button id="btn-cls-back" class="esc-back"><kbd>ESC</kbd>BACK</button>
     <div class="cls-foot">Only the class you're playing earns XP, from damage and kills with its own weapons. Talents can be changed at any time.</div>
+  </div>
+
+  <div id="armory" class="panel screen cls-screen hidden" data-tab="finishes">
+    <div class="cls-top"><div class="scr-kicker">ISSUED AND EARNED</div><h2>ARMORY</h2></div>
+    <div id="ar-tabs"></div>
+    <div id="ar-pad" title="Drag to turn"></div>
+    <div id="ar-guns"></div>
+    <div id="ar-name"></div>
+    <div id="ar-fin"></div>
+    <div id="ar-fins"></div>
+    <div id="ar-record"></div>
+    <button id="btn-ar-back" class="esc-back"><kbd>ESC</kbd>BACK</button>
+    <div class="cls-foot">Finishes change looks, never stats. Everything here is earned by playing.</div>
   </div>
 
   <div id="campaign" class="panel screen hidden">
@@ -196,6 +212,8 @@
         <input type="range" id="set-bri" min="0.6" max="1.6" step="0.02" />
         <label>Show FPS</label>
         <input type="checkbox" id="set-fps" />
+        <label>Dismemberment <span class="set-sub">(limbs can be shot off)</span></label>
+        <input type="checkbox" id="set-gore" />
         <label>Voices <span class="set-sub">(radio, announcements and survivors; subtitles always show)</span></label>
         <input type="checkbox" id="set-voices" />
       </div>

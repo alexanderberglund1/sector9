@@ -1,5 +1,6 @@
 // Zombie entity: procedural animation + AI.
 import * as THREE from 'three';
+import { PARTS, addStub } from './limbs.js';
 import { SHADOW_PROXY_LAYER } from '../render/lightpatch.js';
 const SHADOW_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 import { createSkeleton, BONE_INDEX, armAngle } from './body.js';
@@ -29,6 +30,8 @@ const TAU = Math.PI * 2;
 const ease = (t) => t * t * (3 - 2 * t);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
+
+const FALL = 0.62;   // seconds from the lost leg to the floor
 
 let ZID = 0;
 
@@ -107,7 +110,9 @@ export class Zombie {
     this.pauseT = 0;
     this.lastProgress = 0; this.stuckT = 0; this.bestDist = Infinity; this.safeX = this.safeZ = NaN; this.squeeze = Infinity;
     this.deathT = 0; this.corpseT = 0;
-    this.headless = false; this.armless = {}; this.rag = null;
+    this.spawnN = (this.spawnN || 0) + 1; this.trail = 0; this.bled = 0;
+    this.off = {}; this.limbHit = {}; this.legsOff = 0; this.armsOff = 0; this.legless = false; this.fallT = 0; this.bleed = 0; this.rag = null; this.dropStubs();
+    this.material.userData.local.zOff?.value.fill(0);
     this.hitN = 0;
     this.lastHitDir = new THREE.Vector3(0, 0, 1);
     this.material.userData.local.zHitN.value = 0;
@@ -123,6 +128,10 @@ export class Zombie {
     this.footT = 0;
     this.groanT = 1 + Math.random() * 5;
   }
+
+  get crawls() { return this.legless || this.def.gait === 'crawl'; }
+  get headless() { return !!this.off.head; }
+  dropStubs() { if (this.stubs) for (const o of this.stubs) o.removeFromParent(); this.stubs = null; }
 
   get radius() { return this.def.radius * this.scale; }
   /** how close to walls it can get: the boss is wider than a service door, so it turns a shoulder and squeezes through */
@@ -248,7 +257,7 @@ export class Zombie {
     let speed = this.speedBase * (1 + this.aggro * 0.18) * (ctx.speedBoost?.(this) || 1);
     if (this.enraged && d.rage) speed = d.rage * (d.boss ? 1 : 1) * (0.95 + 0.1 * Math.sin(this.noiseSeed));
     const W = ctx.level?.water, wade = W ? W.over(this.pos.x, this.pos.y, this.pos.z) : 0;
-    if (wade > 0) { speed *= 1 - (d.gait === 'crawl' ? 0.12 : 0.24) * Math.min(1, wade / 0.5); W.walker(this, dt, Math.hypot(this.vel.x, this.vel.z)); }
+    if (wade > 0) { speed *= 1 - (this.crawls ? 0.12 : 0.24) * Math.min(1, wade / 0.5); W.walker(this, dt, Math.hypot(this.vel.x, this.vel.z)); }
     if (this.lunge > 0) speed = this.crouch > 0 ? 0.2 : d.lunge * (wade > 0 ? 0.7 : 1);
     if (this.stagger > 0) speed *= 0.15;
     if (this.stumble > 0) speed *= 0.4;
@@ -257,6 +266,9 @@ export class Zombie {
       if (this.pauseT < -6 - Math.random() * 6 && dist > 8) this.pauseT = 0.6 + Math.random() * 0.8;
       if (this.pauseT > 0) speed *= 0.1;
     }
+
+    if (this.legless) speed = Math.min(speed, this.legsOff > 1 ? 0.62 : 0.88) * (this.armsOff ? 0.55 : 1);
+    if (this.fallT > 0) { this.fallT -= dt; speed = 0; }
 
     // ---------------- a ledge in the way (a station platform seen from its track): up and over it
     if (this.hitWall && ctx.level.map.climb && this.atk < 0 && this.stagger <= 0 && dist > 1.1 && this._ledge(tx, tz, ctx)) return;
@@ -270,14 +282,14 @@ export class Zombie {
       if (prev < 0.5 && this.atk >= 0.5) {
         const facing = Math.abs(angDiff(this.yaw, Math.atan2(dx, dz))) < 1.1;
         if (dist < reach * 1.3 + 0.2 && dy < 1.9 && facing) {
-          if (T === ctx.player) ctx.player.damage(d.dmg * this.dmgMul, this.pos, d.mass > 3 ? 5 : 1.5);
-          else T.hurt(d.dmg * this.dmgMul, this.pos, this);
+          if (T === ctx.player) ctx.player.damage(d.dmg * this.dmgMul * this.weak, this.pos, d.mass > 3 ? 5 : 1.5);
+          else T.hurt(d.dmg * this.dmgMul * this.weak, this.pos, this);
         }
         ctx.onAttackSwing && ctx.onAttackSwing(this, dist < reach * 1.3);
       }
       if (this.atk >= 1) { this.atk = -1; this.atkCd = 0.25 + Math.random() * 0.5; }
       speed *= d.gait === 'sprint' ? 0.5 : 0.25;
-    } else if (dist < reach && dy < 1.9 && this.atkCd <= 0 && this.stagger <= 0) {
+    } else if (dist < reach && dy < 1.9 && this.atkCd <= 0 && this.stagger <= 0 && this.fallT <= 0) {
       this.atk = 0;
       ctx.onAttackStart && ctx.onAttackStart(this);
     }
@@ -364,7 +376,7 @@ export class Zombie {
     const y = L.floorH(x, z, f), rise = y - this.pos.y;
     if (rise < 0.4 || rise > L.map.climb) return false;
     if (this.target === ctx.player && ctx.flow.distAt(x, z, f) >= ctx.flow.distAt(this.pos.x, this.pos.z, f)) return false;   // shoved off the edge with an old waypoint: the way is not up here
-    const g = this.def.gait;
+    const g = this.legless ? 'crawl' : this.def.gait;
     this.climb = { x0: this.pos.x, y0: this.pos.y, z0: this.pos.z, x, y, z, yaw: Math.atan2(ux, uz), len: (g === 'sprint' ? 0.6 : g === 'crawl' ? 1.5 : g === 'heavy' ? 1.35 : 1.1) * (0.9 + Math.random() * 0.25) };
     this.state = 'climb'; this.stateT = 0; this.vel.set(0, 0, 0); this.lunge = 0;
     ctx.onClimb && ctx.onClimb(this);
@@ -489,10 +501,41 @@ export class Zombie {
     u.zHitN.value = Math.min(this.hitN, MAX_HITS);
   }
 
-  dismember(part) {
-    if (part === 'head' && !this.headless) { this.headless = true; this.b.head.scale.setScalar(0.001); return true; }
-    if ((part === 'L' || part === 'R') && !this.armless[part]) { this.armless[part] = true; this.b['farm' + part].scale.setScalar(0.001); return true; }
-    return false;
+  /** how much of its bite is left */
+  get weak() { return this.armsOff > 1 ? 0.5 : this.armsOff ? 0.75 : 1; }
+
+  /** how much a limb takes before it comes off (part: 'farmL', 'shinR', ...); Infinity: never */
+  limbHp(part) {
+    if (this.def.boss || this.survivor) return Infinity;
+    const leg = /shin|thigh/.test(part); if (leg && this.assets.variant.legsMissing) return Infinity;
+    const f = this.type === 'brute' ? (leg ? 0.8 : 0.55) : this.type === 'riot' ? 0.75 : leg ? 0.6 : 0.42;
+    return this.maxHp * f * (/uarm|thigh/.test(part) ? 1.5 : 1);
+  }
+
+  /**
+   * take a part off. Returns the lost bone's world matrix as it was (to throw the limb from), or null when it is gone
+   * already or cannot go now. A living zombie that loses a leg goes down and drags itself on.
+   */
+  sever(part) {
+    const P = PARTS[part]; if (!P || this.def.boss || this.survivor || P.lost.some((b) => this.off[b])) return null;
+    const leg = /shin|thigh/.test(part), arm = /arm/.test(part);
+    if (leg && this.assets.variant.legsMissing) return null;
+    if (!this.dead && (part === 'head' || this.lie > 0 || ['lie', 'wake', 'rise', 'climb'].includes(this.state))) return null;
+    const bone = this.b[P.lost[0]]; bone.updateWorldMatrix(true, false); const M = bone.matrixWorld.clone(), off = this.material.userData.local.zOff;
+    for (const b of P.lost) { this.off[b] = true; if (off) off.value[BONE_INDEX[b]] = 1; }
+    if (!this.dead && leg && !this.legless) {
+      this.fallFrom = { q: this.bones.map((b) => b.quaternion.clone()), p: this.b.hips.position.clone() };
+      this.fallT = FALL; this.legless = true; this.atk = -1; this.lunge = this.crouch = 0; this.screaming = 0; if (this.state === 'scream') this.state = 'chase';
+      if (this.type !== 'brute') this.bleed = 15 + Math.random() * 8;   // it does not last long like this
+      if (this.kit) this.dropShield(this.lastHitDir, false);
+    }
+    bone.scale.setScalar(0.001);
+    if (leg) this.legsOff++; if (arm) this.armsOff++;
+    if (arm && this.kit && !this.dead) { if (part.endsWith('L')) this.dropShield(this.lastHitDir, false); else if (this.kit.baton.parent === this.b.handR && this.mesh.parent) this.kit.drop(this.kit.baton, this.mesh.parent, new THREE.Vector3(0, 1.2, 0), new THREE.Vector3(5, 2, 3)); }
+    if (!this.dead) this.stagger = Math.max(this.stagger, 0.5);
+    this.deadArm = this.deadArm && this.off['farm' + this.deadArm] ? null : this.deadArm;
+    if (this.assets.sculpted) addStub(this, part);
+    return M;
   }
 
   _die(zone, dir, opts) {
@@ -544,7 +587,7 @@ export class Zombie {
     sp.hvz += (-80 * sp.hz - 10 * sp.hvz) * dt; sp.hz += sp.hvz * dt;
     if (this.shieldUp) { sp.sx = clamp(sp.sx, -0.35, 0.35); sp.sz = clamp(sp.sz, -0.35, 0.35); }   // a braced stance never folds back off its shield
     // distance-driven gait phase -> no foot sliding
-    const stride = d.stride * this.scale * (this.enraged && d.rage ? 1.6 : 1);
+    const stride = (this.legless ? 0.9 : d.stride * (this.enraged && d.rage ? 1.6 : 1)) * this.scale;
     this.phase = (this.phase + (speed * dt) / stride) % 1;
     const ph = this.phase * TAU;
     const s = Math.sin(ph), c = Math.cos(ph), s2 = Math.cos(ph * 2);
@@ -565,6 +608,7 @@ export class Zombie {
 
     let gait = d.gait;
     if ((this.enraged && d.rage) || this.lunge > 0) gait = 'run';
+    if (this.legless) gait = 'crawl';
     const A = (n, x, y, z) => { const r = B[n].rotation; r.x += x; r.y += y; r.z += z; };
 
     if (gait === 'crawl') {
@@ -579,6 +623,7 @@ export class Zombie {
         A('hand' + L, 0.7, 0, 0);
         A('thigh' + L, 0.15 + 0.12 * p, 0, sg * 0.15);
         A('shin' + L, 0.4, 0, 0);
+        if (this.legless && !this.off['shin' + L] && !this.off['thigh' + L]) { A('thigh' + L, -0.55 * Math.max(0, p) * mv, 0, sg * 0.35 * Math.max(0, p) * mv); A('shin' + L, 0.8 * Math.max(0, p) * mv, 0, 0); }   // the leg it still has pushes
       }
       A('jaw', 0.25 + 0.1 * Math.sin(T * 9 + this.noiseSeed), 0, 0);
     } else {
@@ -688,6 +733,13 @@ export class Zombie {
       to('uarmL', -0.05 - 1.1 * u, 0, -a0 * 0.85); to('uarmR', -0.05 - 0.9 * u, 0, a0 * 0.85); to('farmL', -0.12 - 0.3 * u, 0, 0); to('farmR', -0.25 - 0.4 * u, 0, 0); to('handL', 0.1, 0, 0); to('handR', 0.1, 0, 0); to('jaw', 0.9 * u, 0, 0);
     }
 
+    // ---------------- a leg shot away: from the step it was in, down onto its hands
+    if (this.fallT > 0 && this.fallFrom && !this.dead) {
+      const k = ease(clamp(1 - this.fallT / FALL, 0, 1)), F = this.fallFrom;
+      for (let i = 0; i < this.bones.length; i++) this.bones[i].quaternion.slerpQuaternions(F.q[i], _q.copy(this.bones[i].quaternion), k);
+      hips.position.lerpVectors(F.p, _v.copy(hips.position), k * k);
+    }
+
     // ---------------- death
     if (this.dead) this._deathPose(A, hips);
     if (this.assets.variant.jaw) B.jaw.rotation.x *= this.assets.variant.jaw;   // sculpted with the jaw already hanging
@@ -716,7 +768,7 @@ export class Zombie {
   }
 
   _attackPose(p, A, gait) {
-    const t = this.type;
+    const t = gait === 'crawl' ? 'crawler' : this.type;
     if (t === 'riot') {
       // overhead baton strike, with a shove of the shield on the hit
       const up = ease(clamp(p / 0.45, 0, 1)) * (1 - clamp((p - 0.4) / 0.2, 0, 1));
@@ -835,20 +887,20 @@ export class Zombie {
     const wp = (n, o) => B[n].getWorldPosition(o);
     // head
     wp('head', this._hbH.a); this._hbH.b.set(0, 0.11, 0.03).applyQuaternion(B.head.getWorldQuaternion(_q)).multiplyScalar(s).add(this._hbH.a);
-    this._hbH.r = this.headless ? 0 : 0.105 * s;
+    this._hbH.r = this.off.head ? 0 : 0.105 * s;
     wp('spine', this._hbT.a); wp('neck', this._hbT.b); this._hbT.r = 0.17 * s * Math.max(1, g * 0.9);
     wp('hips', this._hbP.a); wp('spine', this._hbP.b); this._hbP.r = 0.16 * s * Math.max(1, g * 0.85);
     let i = 0;
     for (const L of ['L', 'R']) {
       const ua = this._hbArms[i++], fa = this._hbArms[i++];
-      wp('uarm' + L, ua.a); wp('farm' + L, ua.b); ua.r = 0.055 * s * g;
-      wp('farm' + L, fa.a); wp('hand' + L, fa.b); fa.b.sub(fa.a).multiplyScalar(1.35).add(fa.a); fa.r = this.armless[L] ? 0 : 0.045 * s * g;
+      wp('uarm' + L, ua.a); wp('farm' + L, ua.b); ua.r = this.off['uarm' + L] ? 0 : 0.055 * s * g;
+      wp('farm' + L, fa.a); wp('hand' + L, fa.b); fa.b.sub(fa.a).multiplyScalar(1.35).add(fa.a); fa.r = this.off['farm' + L] ? 0 : 0.045 * s * g;
     }
     i = 0;
     for (const L of ['L', 'R']) {
       const th = this._hbLegs[i++], sh = this._hbLegs[i++];
-      wp('thigh' + L, th.a); wp('shin' + L, th.b); th.r = 0.085 * s * g;
-      wp('shin' + L, sh.a); wp('foot' + L, sh.b); sh.r = this.assets.variant.legsMissing ? 0.05 * s : 0.06 * s;
+      wp('thigh' + L, th.a); wp('shin' + L, th.b); th.r = this.off['thigh' + L] ? 0 : 0.085 * s * g;
+      wp('shin' + L, sh.a); wp('foot' + L, sh.b); sh.r = this.off['shin' + L] ? 0 : this.assets.variant.legsMissing ? 0.05 * s : 0.06 * s;
       if (this.assets.variant.legsMissing) sh.b.lerpVectors(sh.a, sh.b, 0.3);
     }
     return this._hb;

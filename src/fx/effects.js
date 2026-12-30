@@ -277,9 +277,11 @@ export class Effects {
     this.lit = new Particles(scene, q.particles, 'lit', this.flashU);
     this.add = new Particles(scene, Math.floor(q.particles * 0.6), 'add');
     const brass = patchMaterial(new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 1, roughness: 0.28 }), {});
+    const alu = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x9c9a90, metalness: 1, roughness: 0.42, side: THREE.DoubleSide }), {});
     const shellRed = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x8a1c14, metalness: 0.2, roughness: 0.5 }), {});
     this.casings = new Rigid(scene, new THREE.CylinderGeometry(0.0045, 0.0045, 0.022, 8).rotateX(Math.PI / 2), brass, 60, 8);
     this.shells = new Rigid(scene, new THREE.CylinderGeometry(0.0095, 0.0095, 0.06, 10).rotateX(Math.PI / 2), shellRed, 30, 10);
+    this.bigCases = new Rigid(scene, new THREE.CylinderGeometry(0.0205, 0.0215, 0.046, 16, 1, true).rotateX(Math.PI / 2), alu, 8, 14);
     const goreMat = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x4a0806, roughness: 0.25, metalness: 0 }), {});
     const goreGeo = new THREE.IcosahedronGeometry(0.04, 1);
     const gp = goreGeo.attributes.position; for (let i = 0; i < gp.count; i++) { const k = 0.7 + Math.random() * 0.6; gp.setXYZ(i, gp.getX(i) * k, gp.getY(i) * k * 0.7, gp.getZ(i) * k); }
@@ -288,7 +290,7 @@ export class Effects {
     // stacked maps: particles, debris and floor decals land on the floor below them, not at y 0
     const L = level, sp = [0, 0, 0];
     const ground = L?.multi ? (x, y, z) => { const s = L.spanAt(Math.floor(x), Math.floor(z), y, x, z, sp); return s ? s[0] : L.floorH(x, z, L.floorAt(x, y, z)); } : null;
-    this.lit.ground = this.add.ground = this.casings.ground = this.shells.ground = this.gore.ground = ground;
+    this.lit.ground = this.add.ground = this.casings.ground = this.shells.ground = this.bigCases.ground = this.gore.ground = ground;
     this.groundY = (p) => (ground ? ground(p.x, p.y + 0.05, p.z) : 0);
     this.onSound = null; // (name, pos, opts)
   }
@@ -344,7 +346,7 @@ export class Effects {
   update(dt) {
     this.decals.update(dt);
     this.lit.update(dt); this.add.update(dt);
-    this.casings.update(dt); this.shells.update(dt); this.gore.update(dt);
+    this.casings.update(dt); this.shells.update(dt); this.bigCases.update(dt); this.gore.update(dt);
   }
 
   // ------------------------------------------------------------------ high level
@@ -418,6 +420,11 @@ export class Effects {
     this.decals.add(new THREE.Vector3(pos.x, this.groundY(pos), pos.z), new THREE.Vector3(0, 1, 0), DECAL.pool, size * rand(0.9, 1.5));
   }
 
+  /** the smear a zombie without a leg drags behind it */
+  trailBlood(pos, yaw, k) {
+    this.decals.add(new THREE.Vector3(pos.x - Math.sin(yaw) * 0.45 + rand(-0.06, 0.06), this.groundY(pos), pos.z - Math.cos(yaw) * 0.45 + rand(-0.06, 0.06)), new THREE.Vector3(0, 1, 0), (Math.random() * 4) | 0, rand(0.28, 0.42) * k);
+  }
+
   goreBurst(point, dir, n = 6) {
     for (let i = 0; i < n; i++) {
       const v = dir.clone().multiplyScalar(rand(1, 4)).add(new THREE.Vector3(rand(-2, 2), rand(1, 4), rand(-2, 2)));
@@ -454,7 +461,12 @@ export class Effects {
     this.add.emit({ pos: from.clone().addScaledVector(d, 1.0), vel: d.clone().multiplyScalar(speed), life: (len - 1) / speed, size: 0.006, color: [1, 0.75, 0.4], glow: 5, stretch: 0.012, alpha: 0.9, fade: 0 });
   }
 
+  /** the thin smoke a 40 mm round draws behind it */
+  trail(pos) { this.lit.emit({ pos: pos.clone(), vel: new THREE.Vector3(rand(-0.1, 0.1), rand(0, 0.2), rand(-0.1, 0.1)), life: rand(0.5, 0.9), size: 0.03, grow: 0.16, color: [0.55, 0.54, 0.52], alpha: 0.2, drag: 2, fade: 2 }); }
+
+  /** shotgun: true for a shell hull, '40' for a 40 mm case */
   casing(pos, vel, shotgun = false) {
+    if (shotgun === '40') { this.bigCases.spawn(pos, vel, { onHit: (o) => { if (o.hits <= 2) this.onSound && this.onSound('bounce', o.p, { vol: 0.8 / o.hits }); } }); return; }
     (shotgun ? this.shells : this.casings).spawn(pos, vel, { onHit: (o) => { if (o.hits <= 2) this.onSound && this.onSound(shotgun ? 'shell' : 'casing', o.p, { vol: 1 / o.hits }); } });
   }
 

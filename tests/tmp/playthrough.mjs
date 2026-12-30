@@ -14,6 +14,7 @@ page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU 
 const MAPQ = (process.env.CH || 'ch0') === 'ch1' ? 'map=marrow' : '';
 await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/?` + [Q ? 'quality=' + Q : '', MAPQ].filter(Boolean).join('&'));
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 600000, polling: 500 });
+if (process.env.CLS) console.log('class', await page.evaluate(async (c) => { const pk = await import('/src/game/perks.js'); pk.progress.selected = c; window.__game.applyMods(); return pk.progress.selected + ', starts with ' + window.__game.mods.extraStart; }, process.env.CLS));
 if (PERF) await page.addScriptTag({ path: new URL('./perfrec.js', import.meta.url).pathname.replace(/^\/(\w:)/, '$1') });
 await page.evaluate(([ch, surv]) => {
   const g = window.__game; g.testMode = true; if (surv) { g.startRun('standard'); g.waves.wave = 3; g.waves.prepT = 0; } else g.startChapter(ch, false); g.player.god = true; g.input.locked = true; g.flashOn = true;

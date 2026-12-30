@@ -9,7 +9,7 @@ page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message + (e.stack || '
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 300)); if (/\[mission\]/.test(m.text())) console.log(m.text()); });
 if (E.GI) await page.route('**/gi/gi_*.json', (r) => r.fulfill({ path: E.GI, contentType: 'application/json' }));
 if (E.CLASS) await page.addInitScript((c) => localStorage.setItem('sector9.classes.v1', JSON.stringify({ selected: c, xp: {}, talents: {} })), E.CLASS);
-await page.goto('http://127.0.0.1:5173/?map=staldric' + (Q ? '&quality=' + Q : ''));
+await page.goto('http://127.0.0.1:' + (process.env.PORT || 5173) + '/?map=staldric' + (Q ? '&quality=' + Q : ''));
 await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 600000, polling: 500 });
 if (PERF) await page.addScriptTag({ path: new URL('./perfrec.js', import.meta.url).pathname.replace(/^\/(\w:)/, '$1') });
 await page.evaluate(([from, pos]) => {

@@ -119,6 +119,48 @@ export const WATER_LIT = /* glsl */`
  * Patch a standard material.
  * opts: { gi, antiTile, grime: 'wall'|'floor'|'metal'|null, paint: {lower, upper, band}, planar, wet, emissiveFlicker }
  */
+/** the patterns of the gun finishes. p: metres in the part's own space; base: the colour underneath. q is the surface
+ *  unrolled so that no face of the gun stretches it: sides, top and front all get their share of x. uNoise.r has 4 blobs per unit */
+const FINISH_PARS = /* glsl */`
+vec4 finish(vec3 p, vec3 base){
+  vec2 q = vec2(p.z + 0.6 * p.x, p.y + 0.8 * p.x) * uFin.y;
+  float k = uFin.x, cover = 1.0; vec3 c = uFinA;
+  vec2 w = vec2(texture2D(uNoise, q * 9.0).r, texture2D(uNoise, q * 9.0 + 0.37).r) - 0.5;   // wobbles every edge a little
+  float mottle = texture2D(uNoise, q * 5.3 + 0.11).r * 0.6 + texture2D(uNoise, q * 13.0).g * 0.4;
+  if (k < 0.5) c = mix(uFinA, uFinB, smoothstep(0.35, 0.7, mottle));                        // plain coat, uneven
+  else if (k < 1.5) {                                                                        // woodland: three layers of blots
+    vec2 u = q * vec2(4.6, 7.0) + w * 0.10;
+    c = mix(c, uFinB, smoothstep(0.52, 0.535, texture2D(uNoise, u).r));
+    c = mix(c, uFinC, smoothstep(0.58, 0.592, texture2D(uNoise, u * 1.15 + 0.43).r));
+    c = mix(c, uFinD, smoothstep(0.58, 0.59, texture2D(uNoise, u * vec2(1.5, 1.7) + 0.71).r));
+  } else if (k < 2.5) {                                                                      // tiger: strokes that lean and taper
+    vec2 u = vec2(q.x + q.y * 0.55, q.y) + w * 0.008;
+    c = mix(c, uFinC, smoothstep(0.55, 0.6, texture2D(uNoise, u * vec2(8.0, 2.4) + 0.2).r));
+    c = mix(c, uFinB, smoothstep(0.55, 0.57, texture2D(uNoise, u * vec2(12.0, 2.8) + 0.6).r));
+    c = mix(c, uFinD, smoothstep(0.56, 0.575, texture2D(uNoise, u * vec2(14.0, 2.6)).r));
+  } else if (k < 3.5) {                                                                      // city: the same idea on a 3.5 mm grid
+    vec2 g = (floor(q / 0.0035) + 0.5) * 0.0035;
+    c = mix(c, uFinB, step(0.53, texture2D(uNoise, g * vec2(5.0, 7.0)).r));
+    c = mix(c, uFinC, step(0.59, texture2D(uNoise, g * vec2(7.0, 9.0) + 0.43).r));
+    c = mix(c, uFinD, step(0.59, texture2D(uNoise, g * vec2(8.0, 11.0) + 0.71).r));
+  } else if (k < 4.5) {                                                                      // hazard: dark paint with bands of stencilled bars, a thin line on either side
+    float t = (q.x + q.y) / 0.026 + w.x * 0.05, aa = fwidth(t) + 0.02, s = abs(fract(t) - 0.5) * 2.0, b = abs(fract(p.z / 0.19 + 0.3) - 0.5) * 0.19;
+    float worn = smoothstep(0.30, 0.42, texture2D(uNoise, q * 11.0 + 0.2).r);
+    c = mix(uFinB, uFinA, worn * (b < 0.030 ? smoothstep(0.5 - aa, 0.5 + aa, s) : step(0.034, b) * step(b, 0.0365)));
+  } else if (k < 5.5) {                                                                      // whitewash: brushed along the gun, thin in places
+    float b = texture2D(uNoise, q * vec2(3.0, 40.0)).r * 0.5 + mottle * 0.5;
+    cover = smoothstep(0.34, 0.48, b) * 0.94; c = mix(uFinB, uFinA, smoothstep(0.4, 0.62, b));
+  } else if (k < 6.5) {                                                                      // case colours: clouds of heat tint
+    vec2 u = q * 6.5 + w * 0.5; float n = texture2D(uNoise, u).r, m = texture2D(uNoise, u * 1.4 + 0.5).r;
+    c = mix(uFinD, uFinA, smoothstep(0.36, 0.52, n)); c = mix(c, uFinB, smoothstep(0.5, 0.62, m)); c = mix(c, uFinC, smoothstep(0.56, 0.68, n) * 0.85);
+  } else {                                                                                   // patient zero: dried blood, thrown and run
+    float sp = texture2D(uNoise, q * 6.0 + w * 0.2).r * 0.7 + texture2D(uNoise, q * 30.0).r * 0.3, run = texture2D(uNoise, vec2(q.x * 60.0, q.y * 5.0)).r;
+    float m = smoothstep(0.50, 0.525, sp + (run - 0.5) * 0.18), dr = smoothstep(0.665, 0.68, texture2D(uNoise, q * 38.0 + 0.5).r);   // splashes, and drops around them
+    c = mix(uFinA, mix(uFinB, uFinC, smoothstep(0.53, 0.64, sp)), max(m, dr));
+  }
+  return vec4(mix(base, c * (0.88 + 0.24 * mottle), cover), cover);
+}`;
+
 export function patchMaterial(mat, opts = {}) {
   const o = { gi: true, antiTile: false, grime: null, planar: false, wet: 0, ...opts };
   mat.userData.patch = o;
@@ -136,6 +178,12 @@ export function patchMaterial(mat, opts = {}) {
     local.uBareMetal = { value: o.vm.metal ?? 1 };
     local.uCavity = { value: o.vm.cavity ?? 0.5 };
   }
+  if (o.fin) {   // a gun finish (weapons/finishes.js): pattern, its colours, and how the paint shines
+    const F = o.fin, c = (v) => ({ value: new THREE.Color(v ?? F.a) });
+    local.uFinA = c(F.a); local.uFinB = c(F.b); local.uFinC = c(F.c); local.uFinD = c(F.d);
+    local.uFin = { value: new THREE.Vector4(F.kind, F.scale ?? 1, F.chip ?? 0, 0) };
+    local.uFinRM = { value: new THREE.Vector2(F.rough ?? 0.8, F.metal ?? 0) };
+  }
   local.uWet = { value: o.wet };
   mat.userData.local = local;
 
@@ -152,6 +200,7 @@ export function patchMaterial(mat, opts = {}) {
     if (o.planar) defs.push('#define USE_PLANAR');
     if (o.orm) defs.push('#define USE_ORM');
     if (o.vm) defs.push('#define VIEWMODEL');
+    if (o.fin) defs.push('#define FINISH');
     if (o.fam) defs.push('#define FAMILY');   // colour, tint, roughness and metalness come from the vertices (family.js)
     if (o.mapAlpha) defs.push('#define MAP_ALPHA');   // the map's alpha is opacity (wired glass), not a paint mask
     const header = defs.join('\n') + '\n';
@@ -189,6 +238,7 @@ export function patchMaterial(mat, opts = {}) {
       (o.paint ? 'uniform vec3 uPaintLower, uPaintUpper, uPaintStripe; uniform float uBand;\n' : '') +
       (o.tint ? 'uniform vec3 uTint;\n' : '') +
       (o.vm ? 'uniform vec3 uBare; uniform float uBareRough, uBareMetal, uCavity; varying vec3 vWear; varying vec3 vLPos;\n' : '') +
+      (o.fin ? 'uniform vec3 uFinA, uFinB, uFinC, uFinD; uniform vec4 uFin; uniform vec2 uFinRM;\n' + FINISH_PARS : '') +
       'uniform float uWet;\n' +
       (o.planar ? 'uniform sampler2D tReflect; uniform float reflectOn, reflectY, reflectBand; varying vec4 vReflCoord;\n' : '') +
       /* glsl */`
@@ -201,7 +251,7 @@ export function patchMaterial(mat, opts = {}) {
         #endif
         return a;
       }
-      float wetMask = 0.0; float grimeRough = 0.0; float puddle = 0.0; float vmWear = 0.0;
+      float wetMask = 0.0; float grimeRough = 0.0; float puddle = 0.0; float vmWear = 0.0; float finCover = 0.0;
       ` + fs;
 
     // start of main: compute anti-tile blend
@@ -284,6 +334,13 @@ export function patchMaterial(mat, opts = {}) {
           float wn = texture2D(uNoise, lp.zy * 3.1 + lp.x * 1.7).r * 0.55 + texture2D(uNoise, lp.xz * 11.0 + lp.y * 5.0).g * 0.45;
           float fine = texture2D(uNoise, lp.yz * 37.0 + lp.x * 13.0).b;
           float edge = vWear.x * (0.55 + vWear.y * 0.9);
+          #ifdef FINISH
+            vec4 fin = finish(lp, diffuseColor.rgb);   // colour, and how much of the part it covers
+            finCover = fin.a; diffuseColor.rgb = fin.rgb; edge += vWear.x * uFin.z;
+            vec2 fq = vec2(lp.z + 0.6 * lp.x, lp.y + 0.8 * lp.x);   // knocks: flakes of paint gone, thicker towards the edges and where hands and slings rub
+            float knock = texture2D(uNoise, fq * 13.0).g * 0.55 + texture2D(uNoise, fq * 34.0 + 0.4).r * 0.45 + vWear.x * 0.16 + vWear.z * 0.05;
+            float flake = smoothstep(0.655, 0.67, knock + uFin.z * 0.12) * min(1.0, uFin.z * 12.0);
+          #endif
           float ew = smoothstep(0.42, 0.62, edge + (wn - 0.5) * 0.55 + (fine - 0.5) * 0.18);
           // long fine scratches along the barrel axis, more on worn guns
           float sc = texture2D(uNoise, vec2(lp.z * 0.9 + lp.x * 3.0, lp.y * 47.0 + lp.x * 41.0)).a;
@@ -291,6 +348,9 @@ export function patchMaterial(mat, opts = {}) {
           // handling polish: broad soft areas where the hands sit
           float pol = vWear.z * smoothstep(0.25, 0.75, wn) * 0.6;
           vmWear = clamp(ew * step(0.001, vWear.y) + scr * 0.55, 0.0, 1.0);
+          #ifdef FINISH
+            vmWear = max(vmWear, flake * 0.85);
+          #endif
           diffuseColor.rgb = mix(diffuseColor.rgb, uBare, vmWear);
           grimeRough -= pol * 0.25;
           // grime settles in flat low-wear areas and away from edges
@@ -319,6 +379,9 @@ export function patchMaterial(mat, opts = {}) {
           ormMetal = texelRoughness.b; ormAO = texelRoughness.r;
         #endif
       #endif
+      #ifdef FINISH
+        roughnessFactor = mix(roughnessFactor, uFinRM.x * (0.86 + 0.28 * texture2D(uNoise, vLPos.zy * 9.0).g), finCover);
+      #endif
       roughnessFactor = clamp(roughnessFactor + grimeRough, 0.03, 1.0);
       #ifdef VIEWMODEL
         roughnessFactor = mix(roughnessFactor, uBareRough, vmWear);
@@ -328,6 +391,9 @@ export function patchMaterial(mat, opts = {}) {
     `);
     fs = fs.replace('#include <metalnessmap_fragment>', /* glsl */`
       float metalnessFactor = metalness * ormMetal;
+      #ifdef FINISH
+        metalnessFactor = mix(metalnessFactor, uFinRM.y, finCover);
+      #endif
       #ifdef VIEWMODEL
         metalnessFactor = mix(metalnessFactor, uBareMetal, vmWear);
       #endif
@@ -376,7 +442,7 @@ export function patchMaterial(mat, opts = {}) {
   };
   mat.userData.patchFn = mat.onBeforeCompile;
   // ensure distinct programs for distinct option sets
-  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm, vm: !!o.vm, ma: !!o.mapAlpha, f: !!o.fam });
+  const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm, vm: !!o.vm, ma: !!o.mapAlpha, f: !!o.fam, fi: !!o.fin });
   mat.customProgramCacheKey = () => key + (FEATURES.water ? 'w' : '');
   return mat;
 }

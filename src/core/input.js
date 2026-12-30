@@ -5,7 +5,7 @@ export class Input {
     this.canvas = canvas;
     this.keys = new Set();
     this.pressed = new Set();   // keys pressed this frame
-    this.mouse = { dx: 0, dy: 0, left: false, right: false, leftPressed: false, wheel: 0 };
+    this.mouse = { dx: 0, dy: 0, left: false, right: false, leftPressed: false, middlePressed: false, wheel: 0 };
     this.locked = false;
     this.enabled = true;
     this.onLockChange = null;
@@ -22,6 +22,7 @@ export class Input {
     canvas.addEventListener('mousedown', (e) => {
       if (!this.locked) return;
       if (e.button === 0) { this.mouse.left = true; this.mouse.leftPressed = true; }
+      if (e.button === 1) { this.mouse.middlePressed = true; e.preventDefault(); }
       if (e.button === 2) this.mouse.right = true;
     });
     addEventListener('mouseup', (e) => {
@@ -70,7 +71,7 @@ export class Input {
   endFrame() {
     this.pressed.clear();
     this.mouse.dx = this.mouse.dy = 0;
-    this.mouse.leftPressed = false;
+    this.mouse.leftPressed = this.mouse.middlePressed = false;
     this.mouse.wheel = 0;
   }
 }

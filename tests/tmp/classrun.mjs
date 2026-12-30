@@ -1,0 +1,48 @@
+// a bot that plays like a person: reaction time, aim that lags and wobbles, backs off, reloads, buys, gets hurt (healed when it would die, counted).
+// args: class [guns,to,hold]; env GORE=0 (limbs stay on), WAVES=1-10 (from-to), XP (class xp at the start), BUY=1 (earn and buy its way), TS time scale, MAP, PROFILE, SEED
+import { chromium } from 'playwright';
+const E = process.env, cls = process.argv[2] || 'breacher', guns = (process.argv[3] || '').split(',').filter(Boolean), [w0, w1] = (E.WAVES || '5-5').split('-').map(Number);
+const ctx = await chromium.launchPersistentContext(E.PROFILE || 'test-profile', { headless: true, viewport: { width: 640, height: 360 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message));
+await page.goto('http://127.0.0.1:' + (process.env.PORT || 5173) + '/?quality=low' + (E.MAP ? '&map=' + E.MAP : ''));
+await page.waitForFunction(() => window.__game?.state === 'menu' && !!window.__game.weapons.loadLate() && window.__game.weapons.models.md12.groups.lhand, null, { timeout: 100000, polling: 200 });
+await page.evaluate(async ([cls, guns, w0, w1, xp, buy, ts, seed, gore]) => {
+  let s = seed; const R = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  const g = window.__game, P = g.player, W = g.weapons, pk = await import('/src/game/perks.js'); pk.progress.selected = cls; pk.progress.xp = { [cls]: xp }; pk.progress.talents = {}; for (const c of pk.CLASS_ORDER) { pk.progress.xp[c] ??= 0; pk.progress.talents[c] = [0, 0, 0]; }
+  (await import('/src/core/settings.js')).settings.gore = gore; g.testMode = true; g.startRun('standard'); g.input.locked = true; g.timeScale = ts; for (const k of guns) W.give(k);
+  const L = window.__L = { rows: [], done: false, downs: 0, dmg: 0, shots: {}, buys: [] }; const f0 = W._fire.bind(W); W._fire = (...a) => { L.shots[W.cur] = (L.shots[W.cur] || 0) + 1; return f0(...a); };
+  g.waves.wave = w0 - 1; let hp = P.hp, ar = P.armor, tgt = null, seen = 0, lastSee = -9, ex = 0, ey = 0, row = null, hits0 = 0, last = g.stats.time, home = P.pos.clone(), burst = 0;
+  const cost = () => { let c = 0; for (const k in W.ammo) if (W.owned[k]) { const d = W.defs[k], miss = d.maxReserve - W.ammo[k].res; c += miss / d.mag * d.ammoPrice; } return c; };
+  setInterval(() => {
+    if (L.done) return; const m = g.input.mouse, I = g.input, t = g.stats.time, dt = Math.max(0, t - last); last = t;
+    if (P.hp + P.armor < hp + ar - 0.01) L.dmg += hp + ar - P.hp - P.armor; if (P.hp < 30) { L.downs++; const near = g.zombies.active.filter((q) => !q.dead && !q.decor).map((q) => [q.type, q.state, +q.pos.distanceTo(P.pos).toFixed(1), g.level.los(P.pos.x, P.pos.z, q.pos.x, q.pos.z, 1.5) ? 1 : 0]).sort((a, b) => a[2] - b[2]).slice(0, 3); if ((L.why ||= []).length < 6) L.why.push(JSON.stringify({ t: +t.toFixed(1), st: W.state, cur: W.cur, a: W.ammo[W.cur].mag + '/' + W.ammo[W.cur].res, pos: [+P.pos.x.toFixed(1), +P.pos.z.toFixed(1)], pitch: +P.pitch.toFixed(2), near })); P.hp = P.maxHp; } hp = P.hp; ar = P.armor;
+    if (g.waves.phase === 'prep') {
+      m.left = m.right = false; I.keys.clear();
+      if (row?.n) { row.t = Math.round(t - row.t0); delete row.t0; Object.assign(row, { dmg: Math.round(L.dmg), downs: L.downs, shots: { ...L.shots }, acc: +((g.stats.hits - row.h0) / Math.max(1, g.stats.shots - row.s0)).toFixed(2), cash: g.stats.cash, lv: pk.levelOf(cls) }); delete row.h0; delete row.s0; L.rows.push(row); row = null; if (g.waves.wave >= w1) { L.done = true; g.timeScale = 0; return; } }
+      if (buy) { const it = g._shopItems(); const gi = it.find((i) => i.sec === 'gun' && i.can); const need = it.filter((i) => i.sec === 'ammo' && i.can && (i.id[0] === 't' ? W.ammo[i.id.slice(2)].tres < 7 : W.ammo[i.id.slice(2)].res < W.defs[i.id.slice(2)].maxReserve * 0.5)); for (const i of need) { if (g.stats.cash >= i.price) { g.stats.cash -= i.price; i.buy(); L.buys.push(`w${g.waves.wave} ${i.id} ${i.price}`); } } if (gi && g.stats.cash >= gi.price) { g.stats.cash -= gi.price; gi.buy(); L.buys.push(`w${g.waves.wave} ${gi.id} ${gi.price}`); } }
+      else for (const k in W.ammo) if (W.owned[k]) { W.ammo[k].res = W.defs[k].maxReserve; W.ammo[k].mag = W.defs[k].mag; }
+      if (buy && !g._shopItems().some((i) => i.sec === 'gun' && !i.lock && !i.can)) { const mine = W.slots().filter((k) => k !== 'launcher').sort((a, b) => W.defs[b].price - W.defs[a].price); g._upGun = mine[0]; for (const id of ['hot', 'ext', 'saddle', 'action', 'comp', 'dot', 'choke']) { const i = g._shopItems().find((q) => q.id === 'p_' + id); if (i && !W.hasPart(mine[0], id) && g.stats.cash >= i.price + 250) { g.stats.cash -= i.price; i.buy(); L.buys.push(`w${g.waves.wave} ${mine[0]}:${id} ${i.price}`); } } }
+      P.hp = P.maxHp; hp = P.hp; if (cls !== 'demolisher') W.grenadesN = 0; L.dmg = 0; L.downs = 0; L.shots = {}; g.waves.prepT = 0.05; row = { w: g.waves.wave + 1, t0: t, h0: g.stats.hits, s0: g.stats.shots, n: 0 }; return;
+    }
+    if (row) row.n = g.waves.total;
+    // best gun with rounds left
+    const pref = guns.length ? guns : W.slots().slice().reverse().sort((a, b) => (b === 'r203') - (a === 'r203')); const has = (k) => W.owned[k] && W.ammo[k].mag + W.ammo[k].res > 0; const best = pref.find(has) || 'pistol';
+    let z = null, bd = 1e9; for (const q of g.zombies.active) { if (q.dead || q.decor || q.state === 'rise' || q.state === 'lie') continue; const d = q.pos.distanceTo(P.pos); if (d < bd && g.level.los(P.pos.x, P.pos.z, q.pos.x, q.pos.z, 1.5)) { bd = d; z = q; } }
+    if (tgt && !tgt.dead && z && z !== tgt && g.level.los(P.pos.x, P.pos.z, tgt.pos.x, tgt.pos.z, 1.5)) { const d = tgt.pos.distanceTo(P.pos); if (d < bd + 1.5) { z = tgt; bd = d; } }
+    const want = W.defs[best].round && bd < 6 ? (has('r203') ? 'r203' : 'pistol') : best; if (W.def.inject && P.hp < P.maxHp * 0.6 && W.serum > 0.8 && bd > 3 && W.state === 'ready') { m.middlePressed = true; L.heals = (L.heals || 0) + 1; } if (W.cur !== want && W.state === 'ready') W.switchTo(want);
+    if (z !== tgt) { const tgt0 = 1; tgt = z; seen = tgt0 && t - lastSee < 0.6 ? t - 0.16 : t; ex = (R() - 0.5) * 0.3; ey = (R() - 0.5) * 0.12; }
+    if (z) lastSee = t; m.left = false; I.keys.delete('KeyS');
+    if (z) {
+      const k = Math.exp(-dt * 7); ex = ex * k + (R() - 0.5) * 0.016; ey = ey * k + (R() - 0.5) * 0.014;
+      const dx = z.pos.x + (z.vel?.x || 0) * 0.05 - P.pos.x, dz = z.pos.z - P.pos.z, d = Math.hypot(dx, dz), low = z.crawls, hy = z.pos.y + (low ? 0.35 : d < 14 ? 1.42 : 1.2) * (z.scale || 1);
+      let yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(hy - P.pos.y - P.eyeHeight, d); if (W.def.round) pitch += d * 0.0045 - 0.02; P.yaw = yaw + ex; P.pitch = pitch + ey; m.right = d > 5;
+      const range = W.def.pellets ? 11 : W.def.round ? 40 : 60; if (t - seen > 0.28 && d < range && W.state === 'ready' && (!W.def.round || d > 6)) { if (W.def.auto) { burst += dt; m.left = burst % 0.75 < 0.55; if (m.left && burst % 0.75 < 0.05) m.leftPressed = true; } else if (R() < dt * 9) { m.left = m.leftPressed = true; } }
+      if (W.def.tube && W.state === 'ready' && d > 8 && d < 32 && t - seen > 0.3 && W.ammo[W.cur].tube && g.zombies.active.filter((q) => !q.dead && !q.decor && q.pos.distanceTo(z.pos) < 3.5).length >= 3) { P.pitch += d * 0.0045 - 0.02; m.left = false; m.middlePressed = true; L.shots.tube = (L.shots.tube || 0) + 1; }
+      if (cls === 'demolisher' && W.grenadesN > 0 && W.state === 'ready' && d > 6 && d < 17 && t - seen > 0.3 && t - (L.lastN || -9) > 3 && g.zombies.active.filter((q) => !q.dead && !q.decor && q.pos.distanceTo(z.pos) < 3.5).length >= 3) { L.lastN = t; P.pitch += 0.1 + d * 0.006; m.left = false; W.throwGrenade(); L.shots.grenade = (L.shots.grenade || 0) + 1; }
+      if (d < 4.5) I.keys.add('KeyS');
+    } else { m.right = false; P.yaw += dt * 1.6; const a = W.ammo[W.cur]; if (a.mag < W.def.mag * 0.5 && a.res > 0 && W.state === 'ready') W.reload(); }
+    if (P.pos.distanceTo(home) > 9) P.pos.copy(home);
+  }, 16);
+}, [cls, guns, w0, w1, +(E.XP || 0), !!E.BUY, +(E.TS || 3), +(E.SEED || 7), E.GORE !== '0']);
+const t0 = Date.now(); let n = 0; while (Date.now() - t0 < +(E.LIMIT || 100) * 1000) { await page.waitForTimeout(1000); const L = await page.evaluate(() => window.__L); for (; n < L.rows.length; n++) { const r = L.rows[n]; console.log(cls, guns.join('+') || 'buys', `wave ${r.w}: ${r.n} zombies in ${r.t} s, hurt ${r.dmg}${r.downs ? ' DOWN x' + r.downs : ''}, hits/shot ${r.acc}, cash ${r.cash}, lv ${r.lv}`, JSON.stringify(r.shots)); } if (L.done) break; }
+console.log((await page.evaluate(() => window.__L.why || [])).join('\n')); const L = await page.evaluate(() => ({ b: window.__L.buys, w: window.__game.waves.wave, rem: window.__game.waves.remaining, z: window.__game.zombies.active.filter((q) => !q.dead && !q.decor).slice(0, 5).map((q) => [q.type, q.state, +q.pos.distanceTo(window.__game.player.pos).toFixed(1), +q.hp.toFixed(0)].join(' ')), gun: [window.__game.weapons.cur, window.__game.weapons.state, JSON.stringify(window.__game.weapons.ammo[window.__game.weapons.cur])], st: window.__game.state, fired: window.__L.shots })); if (await page.evaluate(() => window.__L.heals)) console.log('injections pressed', await page.evaluate(() => window.__L.heals)); if (L.b.length) console.log('bought', L.b.join(' | ')); console.log('end', JSON.stringify({ w: L.w, rem: L.rem, z: L.rem ? L.z : undefined, gun: L.rem ? L.gun : undefined, st: L.st, fired: L.fired }), errs.length ? errs.length + ' errors ' + errs[0] : 'no errors'); await ctx.close();

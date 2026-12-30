@@ -19,7 +19,7 @@ console.log('hop', JSON.stringify(r));
 // shotgun: fire at a wall 7 m away, count fresh bullet-hole decals spread
 await page.evaluate(async () => {
   const g = window.__game, P = g.player, W = g.weapons; g.zombies.clear();
-  W.give('shotgun'); g.input.pressed.add('Digit3');
+  W.give('shotgun');
   P.pos.set(51, 0, 12); P.yaw = -Math.PI / 2; P.pitch = 0.05;   // storage hall, 7 m from the east wall
   await new Promise((r) => setTimeout(r, 1200));
   g.input.mouse.right = true; await new Promise((r) => setTimeout(r, 600));

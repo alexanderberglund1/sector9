@@ -8,6 +8,7 @@ import { settings, saveSettings } from '../core/settings.js';
 const K_PROFILE = 'sector9.profile.v1';
 const K_RUN = 'sector9.run.v1';
 const K_CLASSES = 'sector9.classes.v1';
+const K_RECORD = 'sector9.record.v1';   // achievements.js
 const K_CAMPAIGN = 'sector9.campaign.v1';
 export const SAVE_VERSION = 1;
 
@@ -76,6 +77,8 @@ export function saveCampaign() {
   campaign.updated = Date.now();
   return write(slotKey(campaignSlot), campaign);
 }
+/** the saved state of every slot, null for one never used */
+export const allSlots = () => Array.from({ length: SLOTS }, (_, i) => (i + 1 === campaignSlot ? campaign : read(slotKey(i + 1))));
 export function selectSlot(i) {
   if (!(i >= 1 && i <= SLOTS)) return;
   write(K_SLOT, i); loadCampaign();
@@ -96,7 +99,7 @@ export function exportCode() {
   saveClasses();
   const slots = {};
   for (let i = 1; i <= SLOTS; i++) { const c = i === campaignSlot ? campaign : read(slotKey(i)); if (!isEmpty(c)) slots[i] = c; }
-  const data = { v: SAVE_VERSION, profile, classes: classProgress, run: loadRun(), slots, slot: campaignSlot, settings: { ...settings } };
+  const data = { v: SAVE_VERSION, profile, classes: classProgress, run: loadRun(), record: read(K_RECORD), slots, slot: campaignSlot, settings: { ...settings } };
   const json = JSON.stringify(data);
   return 'S9-' + btoa(unescape(encodeURIComponent(json)));
 }
@@ -113,6 +116,7 @@ export function importCode(code) {
   write(K_PROFILE, data.profile);
   write(K_CLASSES, data.classes);
   if (data.run) write(K_RUN, data.run); else remove(K_RUN);
+  if (data.record && typeof data.record === 'object') write(K_RECORD, data.record); else remove(K_RECORD);   // an older code: rebuilt from what it holds
   if (data.slots && typeof data.slots === 'object') {
     for (let i = 1; i <= SLOTS; i++) { if (data.slots[i]) write(slotKey(i), norm(data.slots[i])); else remove(slotKey(i)); }
     if (data.slot) write(K_SLOT, data.slot);

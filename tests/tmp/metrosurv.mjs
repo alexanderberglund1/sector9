@@ -1,7 +1,7 @@
 // Survival on a map: waves 1-3 and the boss wave come, reach the player, can be cleared; the terminal opens. MAP=metro
 import { chromium } from 'playwright';
 const MAP = process.env.MAP || 'metro';
-const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage(), errs = [];
 page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 300)); });
 await page.goto('http://127.0.0.1:5173/?map=' + MAP); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 300000, polling: 500 });

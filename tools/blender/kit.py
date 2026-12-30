@@ -79,3 +79,52 @@ def torus(m, R, r, M=None, seg=40, rs=10):
     o = h.link('torus', bm, m); return xf(o, M) if M else o
 def ball(m, r, x, y, z, sx=1, sy=1, sz=1, seg=24):
     bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=seg // 2, radius=r); o = h.link('ball', bm, m); return xf(o, Matrix.Translation((x, y, z)) @ Matrix.Diagonal((sx, sy, sz, 1)))
+def walnut(pts, W=.0205, R=.0235, wrist=(.16, .06, .13), box_=None, check=None, name='stock', part='body', hh=.0009, tris=12000, grain=None):
+    """a carved wooden stock: the (z, y) side profile blown up to a soft oval, half width W, edges rolled over R; wrist = (z full, z thin, how much thinner);
+    check = (z, y) outline of a chequered panel; grain = (top(z), bottom(z)) of the piece, so that the figure follows its taper"""
+    import hands
+    def sdf(poly):
+        P = np.array([(p[0], p[1]) for p in h.fillet(poly, .004, 6)], np.float32); D = np.roll(P, -1, 0) - P
+        def f(z, y):
+            best = np.full(np.broadcast_shapes(z.shape, y.shape), 1e9, np.float32); ins = np.zeros(best.shape, bool)
+            for (az, ay), (dz, dy) in zip(P, D):
+                L = dz * dz + dy * dy
+                if L < 1e-14: continue
+                pz, py = z - az, y - ay; t = np.clip((pz * dz + py * dy) / L, 0, 1); best = np.minimum(best, (pz - dz * t) ** 2 + (py - dy * t) ** 2)
+                if abs(dy) > 1e-9: ins ^= ((ay > y) != (ay + dy > y)) & (z < az + dz * (y - ay) / dy)
+            return np.where(ins, -1, 1) * np.sqrt(best)
+        return f
+    body = sdf(pts)
+    def wood(X):
+        s_ = -body(X[2], X[1]); w = W * (1 - (wrist[2] * hands.sstep(wrist[0], wrist[1], X[2]) if wrist else 0)); q = np.maximum(R - s_, 0); return (np.sqrt((X[0] / w) ** 2 + (q / R) ** 2) - 1) * w * .9
+    zs = [p[0] for p in pts]; ys = [p[1] for p in pts]; lo, hi = np.array([-W - .005, min(ys) - .004, min(zs) - .004]), np.array([W + .005, max(ys) + .004, max(zs) + .004])
+    top, bot = grain or (lambda z: max(ys), lambda z: min(ys)); yc = lambda z: (top(z) + bot(z)) / 2; hh_ = lambda z: max(.012, (top(z) - bot(z)) / 2)
+    sp = lambda fn, a, b, s: hands.sparse(lambda X: [np.broadcast_to(np.float32(fn(X)), np.broadcast_shapes(*(x.shape for x in X)))], a, b, s, n=32, count=1)[0]
+    o = c.from_arrays(f'{part}.{name}', 'wood', *sp(wood, lo, hi, hh), tris); c.finish_attr(o, .9, .5); c.grain_uv(o, yc, W, hh_)
+    if check:
+        reg = sdf(check)
+        def checker(X):
+            u, v = X[2] * .84 + X[1] * .55, X[2] * .84 - X[1] * .55; gr = lambda t: np.exp(-((np.mod(t, .0030) - .0015) / .00042) ** 2)
+            return np.maximum(np.maximum(wood(X) - .0006 + .0006 * np.maximum(gr(u), gr(v)), reg(X[2], X[1])), .005 - np.abs(X[0]))
+        cz = [p[0] for p in check]; cy = [p[1] for p in check]
+        q = c.from_arrays(f'{part}.{name}_check', 'wood', *sp(checker, np.array([lo[0], min(cy) - .003, min(cz) - .003]), np.array([hi[0], max(cy) + .003, max(cz) + .003]), .00042), 15000, smooth=0); c.finish_attr(q, .9, .8); c.grain_uv(q, yc, W, hh_)
+    return o
+def engrave(g, ob, sx, vines, w=.00075, part='body', limit=.8):
+    """running scroll cut into a side plate: every vine = (z0, z1, middle y, half height); a stem in waves with a curl growing out of each bend and small leaves"""
+    from mathutils.bvhtree import BVHTree
+    bv = BVHTree.FromObject(ob, bpy.context.evaluated_depsgraph_get()); lines = []
+    for z0, z1, yc, A in vines:
+        n = max(2, round(abs(z1 - z0) / (A * 2.15))); d = (z1 - z0) / n; s = 1 if d > 0 else -1; m = n * 22
+        lines.append([(z0 + (z1 - z0) * i / m, yc + A * math.sin(PI * i / 22), .55 + .45 * math.sin(PI * i / m)) for i in range(m + 1)])
+        for i in range(n):
+            up = 1 if i % 2 == 0 else -1; zc = z0 + (i + .5) * d; r0 = A * .92; q = []
+            for k in range(60): t = k / 59; a = up * (PI / 2 - t * 1.62 * 2 * PI); r = r0 * (1 - .84 * t ** .8); q.append((zc + s * r * math.cos(a), yc + up * (A - r0) + r * math.sin(a), 1 - .55 * t))
+            lines.append(q); e = q[-1]; lines.append([(e[0] - .0002, e[1], 1.7), (e[0] + .0002, e[1], 1.7)])
+            zl = zc + d * .30; yl = yc + up * A * .62   # a leaf in the outer corner
+            for b in (0, .5): lines.append([(zl + d * (.10 + .20 * t), yl + up * A * ((.10 + b * .5) * t + .36 * t * t), 1.1 * (1 - t) + .15) for t in [j / 7 for j in range(8)]])
+    L = []
+    for q in lines:
+        for (za, ya, wa), (zb, yb, wb) in zip(q, q[1:]):
+            hit = bv.ray_cast((sx * .1, (ya + yb) / 2, (za + zb) / 2), (-sx, 0, 0)); ln = math.hypot(zb - za, yb - ya)
+            if hit[0] and abs(hit[1].x) > limit: L.append((.0007, w * (wa + wb) / 2, ln * 1.25 + .0001, hit[0].x, (ya + yb) / 2, (za + zb) / 2, -math.atan2(yb - ya, zb - za), 0, 0))
+    g.done(multi('cavity', L), part, 'engraving', 0, 0)
