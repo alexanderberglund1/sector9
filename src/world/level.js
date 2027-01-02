@@ -378,7 +378,7 @@ export class Level {
       const c = this.cell(x, z, f);
       if (c !== AIR && c !== DOOR && c !== WINDOW) continue;
       const i = this.idx(x, z), zi = this.zoneOf(x, z, f), zn = ZONES[zi], s = this.span(x, z, f);
-      const ramp = c === AIR && !!zn.ramp, lo = ramp ? low(zn, f) : s[0], hi = s[1];
+      const ramp = c === AIR && !!zn.ramp, hi = s[1], lo = ramp ? low(zn, f) : rel && c === AIR && zn.bare && zn.sky ? Math.min(s[0], this.base[f]) : s[0];   // under a landing or a plate on posts the walls go on down to the yard
       const wm = c === DOOR ? mats.darkSteel : c === WINDOW ? mats.painted.gray : wallMat(zi);
       const wt = c === AIR ? tileOf(wm, 2.4) : 1;
       for (const [dx, dz] of dirs) {

@@ -84,20 +84,21 @@ export class PortKit {
    * o: open (doors swung back), dent, reefer, line (shipping line), ends [front, doors] shown or hidden behind a neighbour, under (seen from below), bare (no names)
    */
   _box(f, len, color, o = {}) {
-    const M = this.M, S = M.ship, r = this.r, long = len > 7, L = long ? 11.97 : 5.97, E = new THREE.Matrix4(), at = (z, flip) => E.makeRotationY(flip ? Math.PI : 0).setPosition(0, 0, z), ends = o.ends || [true, true];
+    const M = this.M, S = M.ship, r = this.r, long = len > 7, L = long ? 11.97 : len < 5.9 ? len - 0.03 : 5.97, short = L < 5.9 ? new THREE.Matrix4().makeScale(1, 1, L / 5.97) : null, E = new THREE.Matrix4(),   // short: a 10 ft box, only its body is squeezed
+      at = (z, flip) => E.makeRotationY(flip ? Math.PI : 0).setPosition(0, 0, z), ends = o.ends || [true, true];
     const line = o.line || (o.reefer ? 'coldreach' : pickLine(r, color)), mats = { skin: S.skin[color] || S.skin.gray, frame: S.frame[color] || S.frame.gray }, uvo = r(), q = { mats, uvo, uvV: r() < 0.5 ? 0 : 0.5, box: true };
     if (!this.sets.c20) { f.box(0, H / 2, 0, W, H, L, M.corrugated[color] || M.corrugated.gray); return line; }   // model file missing
-    this.part(f, o.reefer ? 'r40' : long ? 'c40' : o.dent ? 'c20d' : 'c20', null, q);
-    if (o.under) this.part(f, long ? 'under40' : 'under20', null, q);
+    this.part(f, o.reefer ? 'r40' : long ? 'c40' : o.dent ? 'c20d' : 'c20', short, q);
+    if (o.under) this.part(f, long ? 'under40' : 'under20', short, q);
     this.part(f, o.reefer && ends[0] ? 'reef' : 'front', at(-L / 2, true), q);
     if (!ends[1]) this.part(f, 'front', at(L / 2, false), q);
     else if (!o.open) { for (const d of ['doorL', 'doorR', 'plate']) this.part(f, d, at(L / 2, false), q); }
     else {   // leaves folded back along the sides; the left one hangs half way
       if (!long) this.part(f, 'in20', null, q);
-      for (const [s, a] of [[1, o.open[0]], [-1, o.open[1]]]) { const m = new THREE.Matrix4().makeTranslation(s * 1.12, 0, L / 2 - 0.01).multiply(new THREE.Matrix4().makeRotationY(s * a)).multiply(new THREE.Matrix4().makeTranslation(-s * 1.12, 0, 0.01)); this.part(f, s > 0 ? 'doorL' : 'doorR', m, q); }
+      for (const [s, a] of [[1, o.open[0]], [-1, o.open[1]]]) { const m = new THREE.Matrix4().makeTranslation(s * 1.12, 0, L / 2 - 0.01).multiply(new THREE.Matrix4().makeRotationY(s * a)).multiply(new THREE.Matrix4().makeTranslation(-s * 1.12, 0, 0.01)); this.part(f, s > 0 ? 'doorL' : 'doorR', m, q); this.part(f, s > 0 ? 'backL' : 'backR', m, q); }
     }
     if (o.bare || o.dent) return line;
-    const no = 1 + ((r() * 3) | 0), name = shipName(M, line), mark = shipMark(M, line, no), nw = long ? 5.6 : line === 'baltara' ? 4.2 : 3.5, flat = !!o.reefer;
+    const no = 1 + ((r() * 3) | 0), name = shipName(M, line), mark = shipMark(M, line, no), nw = Math.min(L - 1.3, long ? 5.6 : line === 'baltara' ? 4.2 : 3.5), flat = !!o.reefer;
     for (const s of o.sides || [1, -1]) { this._onBox(f, L, s, long ? -1.2 : 0, 1.45, nw, name, { ar: 200 / 880, flat }); this._onBox(f, L, s, L / 2 - 0.95, 2.28, 1.15, mark, { ar: 96 / 330, flat }); }
     if (ends[1] && !o.open) { const g = { m: new THREE.Matrix4().multiplyMatrices(f.m, at(L / 2 - 0.012, false)) }; this._onBox(g, L, 0, 0.54, 2.12, 0.8, mark, { ar: 96 / 330 }); this._onBox(g, L, 0, 0.56, 1.60, 0.42, shipLoad(M, line), { ar: 1 }); if (r() < 0.25) this._onBox(g, L, 0, -0.5, 1.58, 0.3, shipWarn(M, r() < 0.5 ? 'haz' : 'warn'), { ar: 1 }); }
     return line;

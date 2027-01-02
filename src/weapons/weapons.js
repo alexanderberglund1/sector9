@@ -381,7 +381,7 @@ export class WeaponSystem {
     this.flash.visible = this.flashT > 0 && !this.scoped;
     this.muzzleI = Math.max(0, this.muzzleI - dt * 60);
     this.muzzleLight.intensity = this.muzzleI;
-    this.vmMuzzleLight.intensity = this.muzzleI * 0.04;
+    this.vmMuzzleLight.intensity = this.muzzleI * 0.04 * (1 - this.ads * 0.6);   // aimed, the sight's own frame is right at the eye
     this.explI = Math.max(0, this.explI * Math.exp(-dt * 7) - dt * 2);
     // a burning wreck borrows the explosion light between blasts (no new light: no shader recompiles)
     const F = this.fire;
@@ -509,7 +509,7 @@ export class WeaponSystem {
     this.muzzleWorld = muzzleW;
     this.muzzleLight.position.copy(muzzleW).addScaledVector(fwd, 0.1);
     this.vmMuzzleLight.position.copy(muzzleW).addScaledVector(fwd, 0.45);
-    this.fx.muzzleSmoke(muzzleW, fwd, d.pellets ? 2 : 1);
+    this.fx.muzzleSmoke(muzzleW, fwd, d.pellets ? 2 : 1, this.ads);
     if (d.quiet) this.audio.play('shot_quiet', null, { vol: 0.62, rate: Math.min(1.25, Math.max(0.72, 1.32 - d.dmg * 0.006)), rateVar: 0.05, verb: 0.7 });
     else this.audio.play('shot_' + d.snd, null, { vol: 1, rateVar: 0.04, verb: 1.4 });
     if (both) this.audio.play('shot_' + d.snd, null, { vol: 0.9, rate: 0.86, rateVar: 0.04, verb: 1.6, delay: 0.012 });

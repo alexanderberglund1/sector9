@@ -85,11 +85,15 @@ def mirror(src, dst):
     for o in [o for o in bpy.data.objects if o.name.split('.')[0] == src]:
         q = o.copy(); q.data = o.data.copy(); bpy.context.collection.objects.link(q); q.data.transform(Matrix.Diagonal((-1, 1, 1, 1))); q.data.flip_normals(); q.name = dst + '.p'
 mirror('doorL', 'doorR')
+# the back of a leaf, only for doors that stand open: the same folds seen from the inside
+part('backL'); _ys = [.165, .30, .36, .80, .86, 1.32, 1.38, 1.84, 1.90, 2.30, 2.36, 2.465]
+sheet('skin', [(y, 0. if (i // 2) % 2 == 0 else .028) for i, y in enumerate(_ys)], [.045, 1.055], lambda t, v, d: (v, t, -.019 - d), (0, 0, -1))
+mirror('backL', 'backR')
 part('plate'); box('tag', .62, .62, -.016, .80, .76, -.010, .002)
 # the inside of an open box, seen from +z: lining, ply floor, lashing rings
 part('in20'); Z = 5.97 / 2
-for s in (-1, 1): sheet('inner', folds(-Z + .13, Z - .13), [.17, H - .1], lambda t, v, d, s=s: (s * (W / 2 - .014 - d), v, t), (-s, 0, 0))
-sheet('inner', folds(-W / 2 + .1, W / 2 - .1, .25, .045), [.17, H - .1], lambda t, v, d: (t, v, -Z + .024 + d), (0, 0, 1)); sheet('inner', folds(-Z + .1, Z - .1, .21, .018), [-W / 2 + .05, W / 2 - .05], lambda t, v, d: (v, H - .016 - d, t), (0, -1, 0))
+for s in (-1, 1): sheet('inner', folds(-Z + .13, Z - .13), [.17, H - .018], lambda t, v, d, s=s: (s * (W / 2 - .014 - d), v, t), (-s, 0, 0))
+sheet('inner', folds(-W / 2 + .05, W / 2 - .05, .25, .045), [.17, H - .018], lambda t, v, d: (t, v, -Z + .024 + d), (0, 0, 1)); sheet('inner', folds(-Z + .02, Z - .1, .21, .018), [-W / 2 + .012, W / 2 - .012], lambda t, v, d: (v, H - .016 - d, t), (0, -1, 0))
 for i in range(5): w = (W - .12) / 5; box('ply', -W / 2 + .06 + i * w + .002, .14, -Z + .05, -W / 2 + .06 + (i + 1) * w - .002, .17, Z - .05, 0)
 # ------------------------------------------------------------------ the machine end of a refrigerated box
 part('reef'); box('grey', -W / 2 + .14, .16, -.32, W / 2 - .14, H - .13, -.05, .01)

@@ -1,9 +1,9 @@
-"""Belt-fed 7.62 light machine gun: stamped receiver with a hinged feed cover, soft ammunition box on its left, heavy fluted barrel under a vented heat shield, carrying handle, folded bipod, aperture sight.
+"""Belt-fed 7.62 light machine gun: stamped receiver with a hinged feed cover, soft ammunition box on its left, heavy fluted barrel under a vented heat shield, carrying handle, folded bipod, reflex sight on the cover.
 No hands of its own: right hand is the R-203's, support hand is the R-203's moved up to this forend.
 Moving parts: cover (hinge at its front), mag (the box), b0..b8 (the last nine rounds of the belt, b0 in the feedway), lhand, carrier (bolt with the charging handle)."""
 import sys, os; sys.path.insert(0, os.path.dirname(__file__))
 from kit import *
-g = Gun('l60', .6); P = 'parkerized'; M = 'gunmetal'; S = 'steel'; BY, FY, SY = .0500, .0270, .1150
+g = Gun('l60', .6); P = 'parkerized'; M = 'gunmetal'; S = 'steel'; BY, FY, TOP = .0500, .0270, .1060; SY = TOP + .0270
 BELT = [(-.0215, .0712), (-.0342, .0706), (-.0462, .0662), (-.0552, .0575), (-.0598, .0460), (-.0602, .0336), (-.0578, .0214), (-.0544, .0095), (-.0506, -.0022)]; BZ = -.1000
 # ---------------------------------------------------------------- receiver: a long stamped box, open on top where the cover sits
 r = h.prof('rec', P, [(.0700, .0060, .005), (.0700, .0820, .006), (.0360, .0820, .003), (.0330, .0700, .002), (-.2240, .0700, .002), (-.2280, .0060, .004), (.0560, -.0080, .006)], .0460); h.bevel(r, .0030, 4, 40)
@@ -74,13 +74,21 @@ g.bev(h.box('bh', M, .0440, .0120, .0180, 0, .0080, -.4260), .0026, 3, 'body', '
 for sx in (-1, 1):
     g.done(rod(M, (sx * .0170, .0080, -.4300), (sx * .0150, .0120, -.6000), .0050, 24), 'body', 'bipodleg'); g.done(rod(S, (sx * .0150, .0120, -.5960), (sx * .0146, .0130, -.6340), .0036, 20), 'body', 'bipodinner'); g.bev(gear(M, .0062, .0006, 16, .0080, sx * .0150, .0120, -.5960), .0005, 2, 'body', 'bipodcollar')
     q = h.prof('bf', P, [(-.6320, .0060, .002), (-.6320, .0190, .003), (-.6400, .0200, .002), (-.6420, .0050, .002)], .0150, sx * .0146); g.bev(q, .0014, 3, 'body', 'bipodfoot', 45)
-# ---------------------------------------------------------------- sights: ring between ears on the receiver's tail, hooded post on the gas block
-q = h.prof('rb', M, [(.0640, .0800, .001), (.0620, .0930, .003), (.0420, .0930, .003), (.0390, .0800, .001)], .0300); g.bev(q, .0014, 3, 'body', 'sightbase', 45)
-for sx in (-1, 1): q = h.prof('re', M, [(.0610, .0900, .001), (.0580, .1190, .006), (.0460, .1190, .006), (.0420, .0900, .001)], .0034, sx * .0130); g.bev(q, .0010, 3, 'body', 'sightear', 45); q = gear(M, .0062, .0007, 18, .0050, sx * .0172, .1000, .0520, 'x'); g.bev(q, .0005, 2, 'body', 'sightdrum', handle=.5)
-g.done(torus(M, .0072, .0017, Matrix.Translation((0, SY, .0500)), 48, 14), 'body', 'ring', wear=.4); g.bev(h.box('rp', M, .0050, .0160, .0040, 0, .1000, .0500), .0010, 3, 'body', 'ringpost')
-for sx in (-1, 1): g.done(h.cyl('d', 'tritium', .0009, .0010, sx * .0072, SY, .0518, seg=18), 'body', 'dot', 0, 0)
-q = h.prof('ft', M, [(-.5340, .0620, .002), (-.5410, .0960, .004), (-.5570, .0960, .004), (-.5640, .0620, .002)], .0100); g.bev(q, .0012, 3, 'body', 'fronttower', 45)
-q = h.lathe('fh', M, [(.0098, -.5420), (.0114, -.5420), (.0114, -.5560), (.0098, -.5560)], 0, SY - .0030, 48); h.boolean(q, h.box('c', M, .0100, .0100, .04, 0, SY + .0090, -.5490)); g.bev(q, .0005, 2, 'body', 'hood', 45); g.bev(h.box('fp', M, .0020, .0180, .0030, 0, SY - .0090, -.5490), .0004, 2, 'body', 'post'); g.done(h.cyl('ft', 'tritium', .0008, .0010, 0, SY - .0016, -.5472, seg=18), 'body', 'frontdot', 0, 0)
+# ---------------------------------------------------------------- sight: a wide reflex sight on the feed cover, high enough that the gun stays low in the picture; the irons lie folded
+Z0 = -.0560; g.rail(M, -.0120, -.1120, TOP, 'cover', w=.0100, base=.0100)
+q = h.prof('sb', M, [(Z0 + .0300, TOP - .0030, .001), (Z0 + .0300, TOP + .0026, .002), (Z0 + .0240, TOP + .0050, .003), (Z0 - .0150, TOP + .0070, .003), (Z0 - .0200, TOP + .0060, .002), (Z0 - .0200, TOP - .0030, .001)], .0270); h.bevel(q, .0016, 3); g.bev(q, .0005, 2, 'cover', 'sightbase', 45)
+W0, W1, H0, H1 = .0272, .0248, TOP + .0040, TOP + .0490   # frame: outer and inner half width, bottom and top
+q = h.prism('sf', 'polymer', h.fillet([(-W0 + .0020, H0, .002), (W0 - .0020, H0, .002), (W0, H0 + .0100, .006), (W0, H1, .009), (-W0, H1, .009), (-W0, H0 + .0100, .006)], .002, 8), Z0 - .0200, Z0 - .0060, 'z')
+h.boolean(q, h.prism('c', 'polymer', h.fillet([(-W1, H0 + .0060, .004), (W1, H0 + .0060, .004), (W1, H1 - .0026, .007), (-W1, H1 - .0026, .007)], .003, 8), -.3, .1, 'z')); g.bev(q, .0007, 3, 'cover', 'sightframe', 42, handle=.35)
+for sx in (-1, 1):   # cheeks that guard the frame, falling away towards the eye
+    q = h.prof('ck', 'polymer', [(Z0 - .0080, H0, .001), (Z0 - .0080, H1 - .0140, .003), (Z0 - .0020, H1 - .0160, .005), (Z0 + .0160, H0 + .0060, .005), (Z0 + .0180, H0, .001)], .0022, sx * (W0 - .0012)); g.bev(q, .0006, 2, 'cover', 'sightcheek', 45, handle=.35)
+    g.screw(sx * .0135, TOP + .0005, Z0 + .0180, 'x', .0034, 'cover', side=sx)
+q = h.box('em', M, .0130, .0062, .0120, 0, TOP + .0056, Z0 + .0170); h.boolean(q, h.box('c', 'cavity', .0060, .0030, .0040, 0, TOP + .0070, Z0 + .0105)); g.bev(q, .0010, 3, 'cover', 'emitter', 45)
+q = gear(S, .0062, .0006, 20, .0070, .0172, TOP + .0010, Z0 + .0040, 'x'); g.bev(q, .0005, 2, 'cover', 'sightknob', handle=.7)
+g.done(h.box('gl', 'holoGlass', W1 * 2, H1 - H0 - .0080, .0010, 0, SY, Z0 - .0140), 'cover', 'window', 0, 0)
+g.done(ball('dot', .00090, 0, SY, Z0 - .0134, seg=14), 'cover', 'reticle', 0, 0); g.done(torus('dot', .0068, .00020, Matrix.Translation((0, SY, Z0 - .0134)), 56, 8), 'cover', 'reticlering', 0, 0)
+q = h.prof('rb', M, [(.0640, .0800, .001), (.0620, .0880, .003), (.0420, .0880, .003), (.0390, .0800, .001)], .0300); g.bev(q, .0014, 3, 'body', 'irons', 45)
+q = h.prof('ft', M, [(-.5340, .0620, .002), (-.5390, .0790, .004), (-.5590, .0790, .004), (-.5640, .0620, .002)], .0120); g.bev(q, .0012, 3, 'body', 'fronttower', 45); g.bev(h.box('fl', M, .0060, .0040, .0260, 0, .0800, -.5440), .0008, 2, 'body', 'frontleaf', handle=.5)
 # ---------------------------------------------------------------- stock: buffer tube in a polymer shell, pad, folding shoulder rest
 q = h.prof('st', 'polymer', [(.0680, .0760, .005), (.0680, .0100, .006), (.1100, .0060, .02), (.1700, -.0180, .020), (.2560, -.0480, .010), (.2800, -.0490, .004), (.2800, .0700, .005), (.1100, .0780, .010)], .0360); h.bevel(q, .0070, 5, 40); h.boolean(q, h.prof('c', 'polymer', [(.1660, .0240, .007), (.1700, .0060, .007), (.2560, -.0240, .007), (.2560, .0240, .007)], .06))
 for sx in (-1, 1): h.boolean(q, h.prof('c', 'polymer', [(.0860, .0440, .004), (.0860, .0560, .004), (.2600, .0560, .004), (.2600, .0440, .004)], .0030, sx * .0180))

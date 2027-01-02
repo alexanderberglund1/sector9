@@ -632,10 +632,14 @@ export class Audio {
 
   suspend(on) { if (!this.ctx) return; if (on) this.ctx.suspend(); else this.ctx.resume(); }
 
+  /** a sound somewhere that is no place: say once per sound who asked for it (never seen in tests, once in play) */
+  _lost(name, pos) { const L = (this._lostN ||= {}); if (!L[name]) { L[name] = 1; console.warn(`[audio] ${name} at ${pos.x}, ${pos.y}, ${pos.z}`, new Error('from').stack); } }
+
   updateListener(pos, fwd, up, roomSize) {
     if (!this.ready) return;
     const L = this.ctx.listener, t = this.ctx.currentTime;
-    this.listenerPos = pos;
+    if (!Number.isFinite(pos.x + pos.y + pos.z)) { this._lost('listener', pos); return; }
+    this.listenerPos.x = pos.x; this.listenerPos.y = pos.y; this.listenerPos.z = pos.z;   // a copy: the camera moves on before the next sound
     if (L.positionX) {
       L.positionX.setTargetAtTime(pos.x, t, 0.01); L.positionY.setTargetAtTime(pos.y, t, 0.01); L.positionZ.setTargetAtTime(pos.z, t, 0.01);
       L.forwardX.setTargetAtTime(fwd.x, t, 0.01); L.forwardY.setTargetAtTime(fwd.y, t, 0.01); L.forwardZ.setTargetAtTime(fwd.z, t, 0.01);
@@ -653,6 +657,7 @@ export class Audio {
   play(name, pos = null, o = {}) {
     if (!this.ready) return null;
     const list = this.buffers[name]; if (!list) return null;
+    if (pos && !(Number.isFinite(pos.x) && Number.isFinite(pos.y) && Number.isFinite(pos.z))) { this._lost(name, pos); return null; }   // one lost sound must not stop the frame
     const ctx = this.ctx;
     if (this.voices.length > 56) {   // steal the oldest one-shot; the ambience loops are never stolen
       const i = this.voices.findIndex((q) => !q.ambient);

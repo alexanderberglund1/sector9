@@ -1,0 +1,14 @@
+// a gun in daylight at Pier 9: hip, aim, aim at infected, fire, reload. args: <gun>; env PORT OUT
+import { chromium } from 'playwright';
+const k = process.argv[2] || 'l60', ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(); page.on('pageerror', (e) => console.log('[pageerror]', e.message)); page.setDefaultTimeout(60000);
+await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/?map=pier9`); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 90000, polling: 300 });
+await page.evaluate((k) => { const g = window.__game; g.testMode = true; g.startChapter('ch4', false); g.input.locked = true; g.player.god = true; g.mission.dispose(); g.mission = null; g.zombies.clear(); g.player.pos.set(60.3, 0, 19.2); g.player.yaw = Math.PI; g.player.pitch = -0.03; return g.weapons.need([k]); }, k);
+await page.waitForFunction((k) => window.__game.weapons.models[k]?.groups.lhand, k); await page.evaluate((k) => window.__game.weapons.give(k), k); await page.waitForTimeout(1500);
+const shot = (n) => page.screenshot({ path: `test-shots/aim_${k}_${n}.png` }), ev = (f, a) => page.evaluate(f, a);
+await page.addStyleTag({ content: '#message,.message,#radio,.radio{display:none!important}' }); await page.waitForTimeout(3000); await shot('hip'); await ev(() => { window.__game.input.mouse.right = true; }); await page.waitForTimeout(900); await shot('ads');
+await ev(() => { const g = window.__game, P = g.player; let best = [0, 0]; for (let a = 0; a < 6.28; a += 0.1) { let d = 2; while (d < 30 && g.level.los3(P.pos.x, 1.6, P.pos.z, P.pos.x - Math.sin(a) * d, 1.4, P.pos.z - Math.cos(a) * d)) d++; if (d > best[1]) best = [a, d]; } P.yaw = best[0]; window.__d = best[1]; g.still = 99;
+  for (const [d, o] of [[9, 0], [16, 1.6], [24, -1.5]]) if (d < best[1]) g.spawnZombie('walker', P.pos.x - Math.sin(best[0]) * d + Math.cos(best[0]) * o, P.pos.z - Math.cos(best[0]) * d - Math.sin(best[0]) * o, {}, 0); });
+await page.waitForTimeout(700); await shot('target'); await ev(() => { window.__game.input.mouse.left = true; window.__game.input.mouse.leftPressed = true; }); await page.waitForTimeout(450); await shot('fire'); await ev(() => { const I = window.__game.input; I.mouse.left = I.mouse.right = false; }); await page.waitForTimeout(400);
+await ev(() => { const W = window.__game.weapons; W.ammo[W.cur].mag = 20; W.reload(); }); for (const q of [0.3, 0.5, 0.7]) { await page.waitForFunction((q) => { const W = window.__game.weapons; return W.state !== 'reload' || W.t / W.reloadDur >= q; }, q, { polling: 'raf' }); await shot('r' + q * 100); }
+await ctx.close();

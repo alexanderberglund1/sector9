@@ -461,10 +461,11 @@ export class Effects {
     tick();
   }
 
-  muzzleSmoke(pos, dir, amount = 1) {
+  /** aim 0..1: down the sights it starts farther out and stays thin, so that a long burst does not fog the sight */
+  muzzleSmoke(pos, dir, amount = 1, aim = 0) {
     for (let i = 0; i < 2 * amount; i++) {
-      this.lit.emit({ pos: pos.clone().addScaledVector(dir, rand(0.02, 0.15)), vel: dir.clone().multiplyScalar(rand(0.4, 1.2)).add(new THREE.Vector3(rand(-0.1, 0.1), rand(0.15, 0.35), rand(-0.1, 0.1))),
-        life: rand(1.2, 2.2), size: 0.04, grow: 0.28, color: [0.62, 0.6, 0.58], alpha: 0.22 * amount, drag: 2.2, fade: 2 });
+      this.lit.emit({ pos: pos.clone().addScaledVector(dir, rand(0.02, 0.15) + aim * 0.5), vel: dir.clone().multiplyScalar(rand(0.4, 1.2) * (1 + aim)).add(new THREE.Vector3(rand(-0.1, 0.1), rand(0.15, 0.35), rand(-0.1, 0.1))),
+        life: rand(1.2, 2.2), size: 0.04, grow: 0.28, color: [0.62, 0.6, 0.58], alpha: 0.22 * amount * (1 - aim * 0.72), drag: 2.2, fade: 2 });
     }
   }
 
