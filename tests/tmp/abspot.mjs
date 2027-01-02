@@ -1,0 +1,6 @@
+// the average colour of a view a few times over, to compare two versions of the code. args: x,y,z,yaw  env: PORT TAG MAP
+import { chromium } from 'playwright';
+const E = process.env, [x, y, z, yaw] = process.argv[2].split(',').map(Number), ctx = await chromium.launchPersistentContext(E.PROFILE || 'test-profile', { headless: true, viewport: { width: 640, height: 360 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(); await page.goto(`http://127.0.0.1:${E.PORT || 5173}/?map=${E.MAP || 'pier9'}`); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 90000, polling: 300 });
+await page.evaluate(([x, y, z, yaw]) => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.flashOn = false; g.input.locked = true; g.waves.prepT = 1e9; g.weapons.root.visible = false; document.querySelector('#hud').style.display = 'none'; setInterval(() => { g.player.pos.set(x, y, z); g.player.vel.set(0, 0, 0); g.player.yaw = yaw; g.player.pitch = -0.1; }, 8); }, [x, y, z, yaw]); await page.waitForTimeout(2500);
+for (let i = 0; i < 6; i++) { await page.screenshot({ path: `test-shots/ab_${E.TAG || 'a'}_${i}.png` }); await page.waitForTimeout(900); } await ctx.close();

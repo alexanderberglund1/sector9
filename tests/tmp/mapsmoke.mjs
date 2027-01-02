@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = ctx.pages()[0] || await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 200)); });
-for (const map of ['sector9', 'marrow', 'staldric', 'metro']) {
+for (const map of (process.env.MAPS || 'sector9,marrow,staldric,metro,pier9').split(',')) {
   await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/?map=${map}`); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 300000, polling: 300 });
   await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard', null); g.input.locked = true; }); await page.addScriptTag({ path: 'tests/tmp/fighter.js' });
   await page.evaluate(() => { const g = window.__game; window.__survival = true; g.player.god = true; g.waves.prepT = 0.2; }); await page.waitForTimeout(22000); await page.screenshot({ path: `test-shots/smoke_${map}.png` });

@@ -86,8 +86,11 @@ export class PortKit {
   _box(f, len, color, o = {}) {
     const M = this.M, S = M.ship, r = this.r, long = len > 7, L = long ? 11.97 : len < 5.9 ? len - 0.03 : 5.97, short = L < 5.9 ? new THREE.Matrix4().makeScale(1, 1, L / 5.97) : null, E = new THREE.Matrix4(),   // short: a 10 ft box, only its body is squeezed
       at = (z, flip) => E.makeRotationY(flip ? Math.PI : 0).setPosition(0, 0, z), ends = o.ends || [true, true];
-    const line = o.line || (o.reefer ? 'coldreach' : pickLine(r, color)), mats = { skin: S.skin[color] || S.skin.gray, frame: S.frame[color] || S.frame.gray }, uvo = r(), q = { mats, uvo, uvV: r() < 0.5 ? 0 : 0.5, box: true };
+    const line = o.line || (o.reefer ? 'coldreach' : pickLine(r, color)), mats = { skin: S.skin[color] || S.skin.gray, frame: S.frame[color] || S.frame.gray }, uvo = r(), q = { mats, uvo, uvV: r() < 0.5 ? 0 : 0.5, box: true, cast: !!(o.open || o.dent) };
     if (!this.sets.c20) { f.box(0, H / 2, 0, W, H, L, M.corrugated[color] || M.corrugated.gray); return line; }   // model file missing
+    // the shadow of a closed box is that of a plain one, just inside its folds (a face in front of them would put them in the shade);
+    // towards a neighbour in the stack it closes the gap instead
+    if (!q.cast) { const sd = o.sides || [1, -1], x = (s) => W / 2 + (sd.includes(s) ? -0.07 : 0.03), z = (e) => L / 2 + (e ? -0.08 : 0.03); this.kit.gb.caster(-x(-1), -0.05, -z(ends[0]), x(1), H - 0.07, z(ends[1]), f.m); }
     this.part(f, o.reefer ? 'r40' : long ? 'c40' : o.dent ? 'c20d' : 'c20', short, q);
     if (o.under) this.part(f, long ? 'under40' : 'under20', short, q);
     this.part(f, o.reefer && ends[0] ? 'reef' : 'front', at(-L / 2, true), q);
@@ -194,11 +197,11 @@ export class PortKit {
     for (let i = 1; i < L / 3; i++) f.box(-s * 0.16, 0.141, i * 3, 0.325, 0.285, 0.018, M.darkSteel, { cast: false });   // joints
     let k = 0; for (let t = o.from ?? 4; t < L - 1; t += o.every ?? 9, k++) {
       this.part(f, 'bollard', this._lm(-s * 0.75, 0, t, k * 1.3)); const p = f.world(-s * 0.75, 0, t); this.level.addBox(V(p.x - 0.22, 0, p.z - 0.22), V(p.x + 0.22, 0.66, p.z + 0.22), { kind: 'metal', nav: false });
-      if (k % 3 === 1 && t + 3 < L) { this.part(f, 'ladder', this._lm(s * 0.02, 0, t + 3, s > 0 ? Math.PI / 2 : -Math.PI / 2)); }
-      if (k % 2 === 0 && t + 1.1 < L) this.part(f, 'coil', this._lm(-s * 1.15, 0, t + 1.3, k * 2.1));
+      if (k % 3 === 1 && t + 3 < L) { this.part(f, 'ladder', this._lm(s * 0.02, 0, t + 3, s > 0 ? Math.PI / 2 : -Math.PI / 2), { cast: false }); }
+      if (k % 2 === 0 && t + 1.1 < L) { const m = this._lm(-s * 1.15, 0, t + 1.3, k * 2.1); this.part(f, 'coil', m, { cast: false }); this.kit.gb.caster(-0.3, 0, -0.3, 0.3, 0.12, 0.3, m.premultiply(f.m)); }
       if (k % 4 === 2 && t + 4.4 < L) this.part(f, 'lifering', this._lm(-s * 0.16, 0.28, t + 4.4, s > 0 ? -Math.PI / 2 : Math.PI / 2));
     }
-    for (let t = 1.5; t < L; t += 3) this.part(f, 'tyre', this._lm(s * 0.02, -0.12 - 0.16 * Math.sin(t * 2.3), t, s > 0 ? Math.PI / 2 : -Math.PI / 2));
+    for (let t = 1.5; t < L; t += 3) this.part(f, 'tyre', this._lm(s * 0.02, -0.12 - 0.16 * Math.sin(t * 2.3), t, s > 0 ? Math.PI / 2 : -Math.PI / 2), { cast: false });
   }
   _lm(x, y, z, yaw = 0, rx = 0, rz = 0, k = 1) { return new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, yaw, rz, 'YXZ')), V(k, k, k)); }
   /** a slack rope or cable from a to b (world points), sag in metres */

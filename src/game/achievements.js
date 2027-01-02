@@ -24,7 +24,7 @@ export const ACHIEVEMENTS = [
   { id: 'hardall', group: 'CAMPAIGN', name: 'NO WAY BACK', desc: 'Finish every chapter on Hardened or Nightmare.', goal: PLAYABLE.length, val: () => chapters(2), finish: 'zero' },
   { id: 'wave5', group: 'SURVIVAL', name: 'STILL STANDING', desc: 'Clear wave 5.', goal: 5, val: () => n('wave'), finish: 'sand' },
   { id: 'win', group: 'SURVIVAL', name: 'FACILITY SECURED', desc: 'Clear all ten waves and put down Subject Zero.', goal: 1, val: () => Math.min(1, n('wins')) },
-  { id: 'maps', group: 'SURVIVAL', name: 'FOUR CORNERS', desc: 'Win a standard run on every map.', goal: MAP_INFO.length, val: () => MAP_INFO.filter((m) => record.win[m.id]).length, finish: 'hardened' },
+  { id: 'maps', group: 'SURVIVAL', name: 'EVERY CORNER', desc: 'Win a standard run on every map.', goal: MAP_INFO.length, val: () => MAP_INFO.filter((m) => record.win[m.id]).length, finish: 'hardened' },
   { id: 'wave15', group: 'SURVIVAL', name: 'NO RELIEF COMING', desc: 'Clear wave 15 in Endless.', goal: 15, val: () => n('endless') },
   { id: 'clean', group: 'SKILL', name: 'UNTOUCHED', desc: 'Clear wave 5 or later without taking any damage.', goal: 1, val: () => n('clean'), finish: 'nickel' },
   { id: 'streak', group: 'SKILL', name: 'STEADY HANDS', desc: 'Ten kills in a row, every one a headshot.', goal: 10, val: () => n('streak') },

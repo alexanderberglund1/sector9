@@ -82,6 +82,12 @@ export class GeoBuilder {
     }
   }
 
+  /** a plain box that only throws a shadow, in place of something detailed built with cast: false */
+  caster(x0, y0, z0, x1, y1, z1, matrix) {
+    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2).applyMatrix4(matrix); g.computeBoundingSphere();
+    (this.casters ||= []).push({ g, storey: this.storeyOf ? this.forceStorey ?? this.storeyOf(g.boundingSphere.center.y) : 0 });
+  }
+
   /** quad with explicit corners (counter-clockwise when viewed from the front) */
   quad(p0, p1, p2, p3, normal, mat, tile = 2, flags = {}) {
     const cx = Math.floor((p0.x + p2.x) * 0.5 / this.chunkSize), cz = Math.floor((p0.z + p2.z) * 0.5 / this.chunkSize);
@@ -184,6 +190,11 @@ export class GeoBuilder {
     // hundreds of per-material casters in every shadow pass. Alpha-tested materials keep casting
     // themselves (their cut-outs matter in the depth pass).
     const PROXY = 32, proxies = new Map();
+    const toProxy = (g, side, storey) => {
+      const c = g.boundingSphere.center, key = Math.floor(c.x / PROXY) + ':' + Math.floor(c.z / PROXY) + ':' + side + ':' + storey;
+      if (!proxies.has(key)) proxies.set(key, { side, storey, geos: [] });
+      proxies.get(key).geos.push(g);
+    };
     const selfCast = (m) => m.alphaTest > 0 || m.alphaMap || m.isShaderMaterial || this.shadowProxies === false;
     for (const { b, geos } of groups.values()) {
       if (!b.cast || b.layer) continue;
@@ -200,12 +211,10 @@ export class GeoBuilder {
       }
       b.cast = false;
       const side = b.mat.shadowSide ?? b.mat.side;
-      for (const g of geos) {
-        const c = g.boundingSphere.center, key = Math.floor(c.x / PROXY) + ':' + Math.floor(c.z / PROXY) + ':' + side + ':' + b.storey;
-        if (!proxies.has(key)) proxies.set(key, { side, storey: b.storey, geos: [] });
-        proxies.get(key).geos.push(g);
-      }
+      for (const g of geos) toProxy(g, side, b.storey);
     }
+    for (const { g, storey } of this.casters || []) toProxy(g, THREE.FrontSide, storey);
+    this.casters = null;
     for (const { side, storey, geos } of proxies.values()) {
       let nv = 0, ni = 0; for (const g of geos) { nv += g.attributes.position.count; ni += g.index.count; }
       const pos = new Float32Array(nv * 3), idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);

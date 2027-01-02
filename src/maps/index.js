@@ -7,7 +7,7 @@ export const MAPS = {
   floortest: () => import('./floortest/index.js'),   // engine test (stacked floors), not in the menu
   staldric: () => import('./staldric/index.js'),     // Chapter 2
   metro: () => import('./metro/index.js'),           // Chapter 3
-  pier9: () => import('./pier9/index.js'),           // Chapter 4 (being built: not in the menu)
+  pier9: () => import('./pier9/index.js'),           // Chapter 4
 };
 
 /** the firing range: only the dev server has it, a build leaves its code out altogether */
@@ -20,6 +20,7 @@ export const MAP_INFO = [
   { id: 'marrow', name: 'MARROW CREEK', sub: 'Quarantined town', tag: 'OUTDOOR · OPEN STREETS' },
   { id: 'staldric', name: 'ST. ALDRIC', sub: 'City hospital', tag: 'FOUR FLOORS · STAIRS AND ROOF' },
   { id: 'metro', name: 'HARBOUR STREET', sub: 'Subway station', tag: 'PLATFORM · TUNNELS · TRACK WORKERS' },
+  { id: 'pier9', name: 'PIER 9', sub: 'Container harbor', tag: 'OPEN YARD · RAIN · THE DROWNED' },
 ];
 
 export async function loadMap(id) {

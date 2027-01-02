@@ -161,7 +161,7 @@ export default {
   playerStart: [30.5, TRACK, 12.5],
   waveTypes: [['drowned', 1, 0.45, 0.04, 0.35, 'SOMETHING IN THE WATER']],
   survivalStart: { pos: [57, 0, 27], yaw: Math.PI },
-  menuStage: { at: [57, 24], yaw: 0, type: 'walker', maxE: 1.4 },
+  menuStage: { at: [103, 126], yaw: 0.1, type: 'drowned', maxE: 4, key: 0.1, cam: [2.7, 0.5, 1.0], tilt: 1.6, rimH: 4.9 },   // out on the pier, under the crane
   corpses: [[50, 20, 'walker'], [59, 28, 'runner'], [56, 41.5, 'walker'], [80, 53, 'walker'], [46, 52, 'walker'], [66, 76, 'runner'], [100, 92, 'walker'], [14, 64, 'walker'], [118, 60, 'walker'], [101, 118, 'walker']],
   dress: dressPier9,
 };

@@ -14,7 +14,7 @@ export class MenuStage {
     this.look = 0; this.lookT = 2.5; this.lookTo = 0; this.groanT = 4;
   }
 
-  /** stage from the map ({ at: [x, z], yaw, type, cam: [dist, side, height], aim }), or the best
+  /** stage from the map ({ at: [x, z], yaw, type, cam: [dist, side, height], aim, tilt, maxE, key, rimH }), or the best
    *  spot found near the player start: room for the camera in front, a long view behind */
   get stage() { return this._stage || (this._stage = this.g.map.menuStage || this._find()); }
 
@@ -74,7 +74,7 @@ export class MenuStage {
     const p = g.pipeline.params;
     p.density = (this.saved.p.density || 0.05) * 3.2;
     p.ambFog.setRGB(0.0009, 0.0007, 0.0007);
-    p.minE = 0.18; p.maxE = this.stage.maxE ?? 0.55; p.key = 0.032;   // a dark grade: the room falls away, the red rim carries the figure
+    p.minE = 0.18; p.maxE = this.stage.maxE ?? 0.55; p.key = this.stage.key ?? 0.032;   // a dark grade: the room falls away, the red rim carries the figure
     g.weapons.holder.visible = false; g.vmBounce.intensity = 0;
   }
 
@@ -103,7 +103,7 @@ export class MenuStage {
     cam.position.set(S.at[0] + fx * d + rx * (side + hx), h + hy, S.at[1] + fz * d + rz * (side + hx));
     // aim past the figure's left shoulder so it sits right of centre
     const aim = S.aim ?? 0.72;
-    _t.set(S.at[0] - rx * aim, 1.3 + Math.sin(T * 0.29) * 0.02, S.at[1] - rz * aim);
+    _t.set(S.at[0] - rx * aim, (S.tilt ?? 1.3) + Math.sin(T * 0.29) * 0.02, S.at[1] - rz * aim);
     cam.lookAt(_t);
     cam.rotateZ(Math.sin(T * 0.23) * 0.006);
     cam.fov = 40; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
@@ -139,7 +139,7 @@ export class MenuStage {
     // so the shaft reads in the haze; a cold fill low on the camera's left
     const F = g.flash, E = g.weapons.explLight;
     const flick = 1 - 0.06 * Math.max(0, Math.sin(T * 13.1) * Math.sin(T * 3.7));
-    F.position.set(S.at[0] - fx * 2.0 - rx * 1.2, 3.1, S.at[1] - fz * 2.0 - rz * 1.2);
+    F.position.set(S.at[0] - fx * 2.0 - rx * 1.2, S.rimH ?? 3.1, S.at[1] - fz * 2.0 - rz * 1.2);
     F.target.position.set(S.at[0] + fx * 0.5 + rx * 0.35, 1.0, S.at[1] + fz * 0.5 + rz * 0.35); F.target.updateMatrixWorld();
     F.intensity = 420 * flick * smooth(Math.min(1, T / 1.6));
     g.flashDir.copy(F.target.position).sub(F.position).normalize();

@@ -1,0 +1,12 @@
+// which meshes draw the triangles of a view, per pass (main, shadow, mirror). env: MAP PORT; args: x,y,z,yaw ...
+import { chromium } from 'playwright';
+const E = process.env, ctx = await chromium.launchPersistentContext(E.PROFILE || 'test-profile', { headless: true, viewport: { width: 1600, height: 900 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(); await page.goto(`http://127.0.0.1:${E.PORT || 5173}/?map=${E.MAP || 'pier9'}`); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 90000, polling: 300 });
+const V = process.argv.slice(2).map((s) => s.split(',').map(Number));
+const r = await page.evaluate(async (V) => {
+  const g = window.__game, R = g.pipeline.renderer, out = []; g.testMode = true; g.startRun('standard'); g.player.god = true; g.waves.prepT = 1e9; g.input.locked = true;
+  let pass = 'main', rec = null; const wrap = (o, k, n) => { const f = o[k].bind(o); o[k] = (...a) => { const p = pass; pass = n; const r = f(...a); pass = p; return r; }; }; wrap(R.shadowMap, 'render', 'shadow'); wrap(g.refl, 'render', 'mirror');
+  const rb = R.renderBufferDirect.bind(R); R.renderBufferDirect = (cam, sc, geo, mat, obj, grp) => { if (rec) { const n = (grp ? grp.count : Math.min(geo.drawRange.count, geo.index ? geo.index.count : geo.attributes.position.count)) / 3 * (obj.isInstancedMesh ? obj.count : 1); let q = obj, nm = obj.name; while (!nm && q.parent) { q = q.parent; nm = q.name; } const k = `${pass} ${nm || obj.type} ${mat.name || mat.type.slice(0, 8)}`; (rec[k] ||= [0, 0])[0] += n; rec[k][1]++; } return rb(cam, sc, geo, mat, obj, grp); };
+  for (const [x, y, z, yaw] of V) { const P = g.player; P.pos.set(x, y, z); P.yaw = yaw; P.pitch = -0.03; await new Promise((r) => setTimeout(r, 700)); rec = {}; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const q = rec; rec = null; const tot = {}; for (const [k, v] of Object.entries(q)) { const p = k.split(' ')[0]; (tot[p] ||= [0, 0])[0] += v[0]; tot[p][1] += v[1]; }
+    out.push([[x, z], Object.entries(tot).map(([k, v]) => `${k} ${Math.round(v[0] / 1e3)}k/${v[1]}`).join('  '), ...Object.entries(q).sort((a, b) => b[1][0] - a[1][0]).slice(0, 16).map(([k, v]) => `   ${Math.round(v[0] / 1e3)}k in ${v[1]}: ${k}`)].join('\n')); }
+  return out; }, V); console.log(r.join('\n')); await ctx.close();

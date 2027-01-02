@@ -1,0 +1,15 @@
+// Pier 9, the boss wave: does Subject Zero reach the player everywhere? SECS (22) per spot, no shooting. Also the supply terminal between waves. env: SPOTS='[[x,z,f],..]' PROFILE PORT
+import { chromium } from 'playwright';
+const E = process.env, ctx = await chromium.launchPersistentContext(E.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 200)); });
+await page.goto(`http://127.0.0.1:${E.PORT || 5173}/?map=pier9`); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 90000, polling: 300 });
+await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true; }); await page.waitForTimeout(600);
+await page.keyboard.press('KeyB'); await page.waitForTimeout(500); console.log('terminal', await page.evaluate(() => { const g = window.__game; if (!g.shopOpen) g.openShop(); return [g.shopOpen, document.querySelectorAll('#shop-list .shop-item').length]; })); await page.screenshot({ path: 'test-shots/p9_shop.png' });
+await page.evaluate(() => { const g = window.__game; g.closeShop(); g.input.locked = true; g.waves.wave = 10; g.waves.prepT = 0.1; });
+await page.waitForFunction(() => window.__game.zombies.active.some((z) => z.def.boss && !z.dead), null, { timeout: 30000 });
+await page.evaluate((s) => { window.__ms = s * 1000; }, +(E.SECS || 22)); let k = 0; for (const [x, z, f] of JSON.parse(E.SPOTS || '[[57,27,0],[78.8,48.2,0],[101,118,0]]')) {
+  const r = await page.evaluate(async ([x, z, f]) => { const g = window.__game, P = g.player, y = g.level.floorH(x, z, f), B = () => g.zombies.active.find((q) => q.def.boss && !q.dead), t0 = performance.now(); let min = 99, hit = 0, still = 0, worst = 0, lx = 0, lz = 0, lt = t0; const from = Math.round(Math.hypot(B().pos.x - x, B().pos.z - z));
+    while (performance.now() - t0 < (window.__ms || 22000)) { await new Promise((n) => requestAnimationFrame(n)); P.pos.set(x, y, z); P.vel.set(0, 0, 0); const b = B(); if (!b) return 'boss gone'; const d = b.pos.distanceTo(P.pos), t = performance.now(); min = Math.min(min, d); if (d < 3.2 && !hit) hit = (t - t0) / 1000; P.yaw = Math.atan2(-(b.pos.x - x), -(b.pos.z - z)); P.pitch = -0.05; if (Math.hypot(b.pos.x - lx, b.pos.z - lz) > 0.4) { lx = b.pos.x; lz = b.pos.z; lt = t; } else if (d > 4) worst = Math.max(worst, (t - lt) / 1000); }
+    const b = B(); return { spot: [x, +y.toFixed(1), z], from, reached: hit ? +hit.toFixed(1) + ' s' : 'NO', min: +min.toFixed(1), stoodStill: +worst.toFixed(1), boss: b.pos.toArray().map((v) => +v.toFixed(1)), state: b.state }; }, [x, z, f]);
+  console.log(JSON.stringify(r)); await page.screenshot({ path: `test-shots/p9_boss_${E.TAG || ''}${k++}.png` }); }
+console.log(errs.length ? [...new Set(errs)].join('\n') : 'no errors'); await ctx.close();

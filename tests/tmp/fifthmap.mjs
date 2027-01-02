@@ -1,0 +1,9 @@
+// the survival panel with every map, switching to Pier 9 from another map, its card, start and the saved run. env: PORT
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(); page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+await page.goto(`http://127.0.0.1:${process.env.PORT || 5173}/`); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 120000, polling: 300 }); await page.waitForTimeout(1500);
+const nav = await page.evaluate(() => [...document.querySelectorAll('#menu button')].filter((b) => b.offsetParent).map((b) => b.id + ':' + b.textContent.trim().slice(0, 20))); console.log(nav.join(' | '));
+await page.evaluate(() => [...document.querySelectorAll('#menu button')].find((b) => /^SURVIVAL/.test(b.textContent.trim())).click()); await page.waitForTimeout(900); await page.screenshot({ path: 'test-shots/fifth_0.png' });
+const t = Date.now(); await page.evaluate(() => document.querySelector('[data-map="pier9"]').click()); await page.waitForFunction(() => window.__game.map.id === 'pier9' && !window.__game._switching, null, { timeout: 90000, polling: 200 }); console.log('switched in', Date.now() - t, 'ms'); await page.waitForTimeout(3500); await page.screenshot({ path: 'test-shots/fifth_1.png' });
+await page.evaluate(() => document.querySelector('#btn-play').click()); await page.waitForTimeout(2500); await page.screenshot({ path: 'test-shots/fifth_2.png' }); console.log(await page.evaluate(() => JSON.stringify({ s: window.__game.state, map: window.__game.map.id, p: window.__game.player.pos.toArray().map((v) => +v.toFixed(1)) }))); await ctx.close();
