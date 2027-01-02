@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SECTOR 9 — Outbreak</title>
+<meta name="claude:search" content="A browser first-person zombie survival shooter set in a dark, abandoned industrial research facility. Fight waves of infected with pistols, shotguns and rifles, buy gear between waves, and face a final boss. Realistic lighting, volumetric fog and gore, similar to co-op wave shooters." />
+
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/" } }</script>
+  <script type="module" crossorigin src="./assets/index-B3rVRZfj.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CEm__qUf.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="view"></canvas>
+
+  <!-- ============ HUD ============ -->
+  <div id="hud" class="hidden">
+    <div id="damage-vignette"></div>
+    <div id="dmg-indicators"></div>
+    <div id="scope-overlay"><div class="scope-ring"></div></div>
+
+    <div id="crosshair">
+      <i class="ch t"></i><i class="ch b"></i><i class="ch l"></i><i class="ch r"></i><i class="dot"></i>
+    </div>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+
+    <div id="hud-top">
+      <div class="wave-block">
+        <div class="wave-label">WAVE</div>
+        <div class="wave-num"><span id="wave-num">1</span><span class="wave-of">/<span id="wave-max">10</span></span></div>
+      </div>
+      <div class="zeds-block">
+        <div class="zeds-num" id="zeds-left">0</div>
+        <div class="zeds-label">HOSTILES</div>
+      </div>
+      <div class="timer-block" id="timer-block">
+        <div class="zeds-num" id="prep-timer">30</div>
+        <div class="zeds-label">NEXT WAVE</div>
+      </div>
+    </div>
+
+    <div id="hud-score">
+      <div><span class="lbl">SCORE</span><span id="score">0</span></div>
+      <div><span class="lbl">KILLS</span><span id="kills">0</span></div>
+      <div class="cash"><span class="lbl">CREDITS</span><span id="cash">0</span></div>
+    </div>
+
+    <div id="hud-health">
+      <div class="vital">
+        <svg viewBox="0 0 24 24"><path d="M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7z"/></svg>
+        <div class="vital-num" id="hp-num">100</div>
+        <div class="bar"><div class="fill hp" id="hp-bar"></div><div class="ghost" id="hp-ghost"></div></div>
+      </div>
+      <div class="vital armor">
+        <svg viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.5 9.5-8 11-4.5-1.5-8-6-8-11V5z"/></svg>
+        <div class="vital-num" id="ar-num">0</div>
+        <div class="bar"><div class="fill ar" id="ar-bar"></div></div>
+      </div>
+      <div class="nades"><span class="nade-ico"></span><span id="nades">2</span></div>
+      <div id="hud-class"><svg viewBox="0 0 24 24"><path id="hc-icon" d=""/></svg><span id="hc-name"></span><span id="hc-lvl"></span><div class="hc-bar"><div id="hc-fill"></div></div></div>
+    </div>
+
+    <div id="hud-ammo">
+      <div class="weapon-name" id="weapon-name">SERVICE PISTOL</div>
+      <div class="ammo-row">
+        <span class="mag" id="ammo-mag">15</span><span class="slash">/</span><span class="reserve" id="ammo-res">60</span>
+      </div>
+      <div class="ammo-pips" id="ammo-pips"></div>
+      <div class="ammo-alt" id="ammo-alt"></div>
+      <div class="weapon-slots" id="weapon-slots"></div>
+    </div>
+
+    <div id="objective" class="hidden"><div class="ob-label">OBJECTIVE</div><div class="ob-row"><span id="ob-text"></span><span id="ob-prog"></span></div><div id="ob-sub"></div><div id="ob-clock"></div></div>
+    <div id="waypoint" class="hidden"><i></i><span id="wp-dist"></span></div>
+    <div id="radio"></div>
+    <div id="intel"><div id="in-kicker"></div><h3 id="in-title"></h3><div id="in-body"></div><div class="in-foot">[F] CLOSE</div></div>
+    <div id="hold-bar"><i id="hold-fill"></i></div>
+    <div id="interact-prompt"></div>
+    <div id="center-msg"><div class="cm-title" id="cm-title"></div><div class="cm-sub" id="cm-sub"></div></div>
+    <div id="kill-feed"></div>
+    <div id="award"><img alt=""><div><i>ACHIEVEMENT</i><b></b><span></span></div></div>
+    <div id="stats-overlay"></div>
+  </div>
+
+  <!-- ============ SHOP ============ -->
+  <div id="click-resume" class="hidden"><kbd>CLICK</kbd> OR PRESS ANY KEY TO CONTINUE</div>
+  <div id="shop" class="panel hidden">
+    <div class="panel-inner wide">
+      <div class="panel-head"><h2>SUPPLY TERMINAL</h2><button id="btn-shop-class" class="class-btn small">CHANGE CLASS</button><div class="shop-cash">CREDITS <span id="shop-cash">0</span></div></div>
+      <div id="shop-list"></div>
+      <div class="panel-foot">Press <b>B</b> or <b>ESC</b> to close &nbsp;·&nbsp; Next wave in <span id="shop-timer">0</span>s</div>
+    </div>
+  </div>
+
+  <!-- ============ MENUS ============ -->
+  <div id="menu" class="panel">
+    <div class="menu-bg"></div>
+    <div class="menu-shade"></div>
+    <div class="menu-bars"></div>
+    <div class="menu-col">
+      <div class="title-block">
+        <div class="title-pre">BIOLOGICAL CONTAINMENT FAILURE</div>
+        <h1>SECTOR&nbsp;9</h1>
+        <div class="title-sub">OUTBREAK</div>
+        <div class="title-rule"></div>
+      </div>
+      <div id="loading">
+        <div class="load-label" id="load-label">Initializing…</div>
+        <div class="load-bar"><div id="load-fill"></div></div>
+      </div>
+      <nav id="menu-buttons" class="menu-list hidden">
+        <button id="btn-continue" class="mi cont hidden" data-hint="Pick up your saved survival run where you left it."><span class="mi-t">CONTINUE</span><span class="mi-s" id="continue-sub"></span></button>
+        <button id="btn-campaign" class="mi" data-hint="Containment Breach — the story. Chapters, checkpoints, intel and supply caches. Your loadout carries forward."><span class="mi-t">CAMPAIGN</span><span class="mi-s" id="campaign-sub"></span></button>
+        <button id="btn-survival" class="mi" data-hint="Hold out against escalating waves on any map: ten waves and a boss, or endless."><span class="mi-t">SURVIVAL</span></button>
+        <button id="btn-mp" class="mi off" data-hint="Co-op survival and campaign for up to four players. It is being built — it needs servers, and it is not playable yet."><span class="mi-t">MULTIPLAYER</span><span class="mi-flag">IN DEVELOPMENT</span></button>
+        <button id="btn-class" class="mi" data-hint="Six classes, each leveling on its own: talents, perks and a signature loadout."><span class="mi-t">CLASSES</span><span class="mi-s" id="menu-class">BREACHER</span></button>
+        <button id="btn-armory" class="mi" data-hint="Your guns up close, the finishes you have earned for them, and your service record."><span class="mi-t">ARMORY</span><span class="mi-flag hidden" id="armory-new"></span></button>
+        <button id="btn-settings" class="mi" data-hint="Graphics quality, resolution, field of view, sensitivity, audio and your save code."><span class="mi-t">SETTINGS</span></button>
+        <button id="btn-controls" class="mi" data-hint="Keyboard and mouse."><span class="mi-t">CONTROLS</span></button>
+      </nav>
+    </div>
+    <div id="menu-hint" class="menu-hint"></div>
+    <div class="menu-foot"><div class="pf-class" id="pf-class"></div><div id="profile-line"></div><div>BUILD 0.4 · EARLY ACCESS</div></div>
+    <div id="survival-panel" class="menu-sub hidden">
+      <div class="sub-head">SURVIVAL</div>
+      <div class="sub-label">MAP</div>
+      <div id="map-row" class="map-row"></div>
+      <div class="sub-label">MODE</div>
+      <div class="mode-row">
+        <label><input type="radio" name="mode" value="standard" checked /> 10 WAVES + BOSS</label>
+        <label><input type="radio" name="mode" value="endless" /> ENDLESS</label>
+      </div>
+      <div class="sub-class"><span>CLASS · <b id="sv-class">BREACHER</b></span><button id="btn-sv-class">CHANGE</button></div>
+      <button id="btn-play" class="primary sub-go">START NEW RUN</button>
+      <div class="sub-stats" id="sv-stats"></div>
+    </div>
+    <div id="controls-panel" class="menu-sub hidden">
+      <div class="sub-head">CONTROLS</div>
+      <div class="ctl-grid">
+        <b>W A S D</b><span>Move</span><b>SHIFT</b><span>Sprint</span><b>CTRL / C</b><span>Crouch</span><b>SPACE</b><span>Jump · vault crawlers</span><b>Q / E</b><span>Lean</span>
+        <b>LMB</b><span>Fire</span><b>X / MMB</b><span>Second trigger (DB-2, R-203, MD-7)</span><b>RMB</b><span>Aim down sights</span><b>R</b><span>Reload</span><b>F</b><span>Flashlight · interact (hold)</span><b>G</b><span>Grenade</span>
+        <b>V</b><span>Melee</span><b>H</b><span>Stim</span><b>1–6 / WHEEL</b><span>Weapons</span><b>B</b><span>Supply terminal (wave breaks)</span><b>ENTER</b><span>Skip radio · start wave</span><b>ESC</b><span>Pause</span>
+      </div>
+    </div>
+    <div id="menu-toast" class="menu-toast"></div>
+  </div>
+
+  <div id="classes" class="panel screen cls-screen hidden">
+    <div class="cls-top"><div class="scr-kicker">OPERATORS</div><h2>CLASSES</h2></div>
+    <div id="cls-detail"></div>
+    <div id="cls-stats"></div>
+    <div id="cls-apply"><button id="btn-cls-apply" class="primary"></button></div>
+    <div id="cls-list"></div>
+    <button id="btn-cls-back" class="esc-back"><kbd>ESC</kbd>BACK</button>
+    <div class="cls-foot">Only the class you're playing earns XP, from damage and kills with its own weapons. Talents can be changed at any time.</div>
+  </div>
+
+  <div id="armory" class="panel screen cls-screen hidden" data-tab="finishes">
+    <div class="cls-top"><div class="scr-kicker">ISSUED AND EARNED</div><h2>ARMORY</h2></div>
+    <div id="ar-tabs"></div>
+    <div id="ar-pad" title="Drag to turn"></div>
+    <div id="ar-guns"></div>
+    <div id="ar-name"></div>
+    <div id="ar-fin"></div>
+    <div id="ar-fins"></div>
+    <div id="ar-record"></div>
+    <button id="btn-ar-back" class="esc-back"><kbd>ESC</kbd>BACK</button>
+    <div class="cls-foot">Finishes change looks, never stats. Everything here is earned by playing.</div>
+  </div>
+
+  <div id="campaign" class="panel screen hidden">
+    <div class="panel-inner wide">
+      <div class="panel-head"><div class="scr-title"><div class="scr-kicker">CONTAINMENT BREACH</div><h2>CAMPAIGN</h2></div><div class="cls-note">Class XP and talents are shared by all slots. Your loadout carries into the next chapter.</div></div>
+      <div id="ch-slots"></div>
+      <div id="ch-list"></div>
+      <div id="ch-detail"></div>
+      <div class="ch-diff" id="ch-diff"></div>
+      <div class="ch-buttons">
+        <button id="btn-ch-resume" class="primary">CONTINUE FROM CHECKPOINT</button>
+        <button id="btn-ch-start" class="primary">START CHAPTER</button>
+        
+      </div>
+    </div>
+    <button id="btn-ch-back" class="esc-back"><kbd>ESC</kbd>BACK</button>
+  </div>
+
+  <div id="pause" class="panel hidden">
+    <div class="panel-inner">
+      <h2>PAUSED</h2>
+      <button id="btn-resume" class="primary">RESUME<kbd>ESC</kbd></button>
+      <button id="btn-settings2">SETTINGS</button>
+      <button id="btn-savequit">SAVE &amp; QUIT</button>
+      <div class="save-hint">Your run is saved at the start of every wave break.</div>
+      <button id="btn-quit">ABANDON RUN</button>
+    </div>
+  </div>
+
+  <div id="settings" class="panel screen hidden">
+    <div class="panel-inner">
+      <div class="panel-head"><div class="scr-title"><div class="scr-kicker">SYSTEM</div><h2>SETTINGS</h2></div></div>
+      <div class="set-grid">
+        <label>Graphics Quality</label>
+        <select id="set-quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select>
+        <label>Render Resolution</label>
+        <select id="set-res"><option value="native">Native (device pixels)</option><option value="1">100% CSS</option><option value="0.85">85%</option><option value="0.7">70%</option><option value="0.5">50%</option></select>
+        <label>Field of View <span id="fov-val"></span></label>
+        <input type="range" id="set-fov" min="65" max="105" step="1" />
+        <label>Mouse Sensitivity <span id="sens-val"></span></label>
+        <input type="range" id="set-sens" min="0.2" max="3" step="0.05" />
+        <label>Master Volume <span id="vol-val"></span></label>
+        <input type="range" id="set-vol" min="0" max="1" step="0.01" />
+        <label>Brightness <span id="bri-val"></span></label>
+        <input type="range" id="set-bri" min="0.6" max="1.6" step="0.02" />
+        <label>Show FPS</label>
+        <input type="checkbox" id="set-fps" />
+        <label>Dismemberment <span class="set-sub">(limbs can be shot off)</span></label>
+        <input type="checkbox" id="set-gore" />
+        <label>Voices <span class="set-sub">(radio, announcements and survivors; subtitles always show)</span></label>
+        <input type="checkbox" id="set-voices" />
+      </div>
+      <div class="set-note">Quality changes rebuild shaders and may re-bake lighting.</div>
+      <div class="save-box">
+        <div class="save-title">SAVE DATA</div>
+        <div class="save-desc">Progress saves automatically in this browser. To move it to another browser or PC, copy your save code and load it there.</div>
+        <div class="save-row"><button id="btn-save-copy">COPY SAVE CODE</button><button id="btn-save-load">LOAD SAVE CODE</button></div>
+        <textarea id="save-code" spellcheck="false" placeholder="Paste a save code here, then press LOAD SAVE CODE"></textarea>
+        <div id="save-msg"></div>
+      </div>
+      
+    </div>
+    <button id="btn-set-back" class="esc-back"><kbd>ESC</kbd>BACK</button>
+  </div>
+
+  <div id="gameover" class="panel hidden">
+    <div class="panel-inner">
+      <h2 id="go-title">YOU DIED</h2>
+      <div id="go-sub"></div>
+      <div id="go-stats"></div>
+      <button id="btn-next" class="primary hidden">NEXT CHAPTER</button>
+      <button id="btn-checkpoint" class="primary hidden">RETRY FROM CHECKPOINT</button>
+      <button id="btn-retry" class="primary">TRY AGAIN</button>
+      <button id="btn-menu">MAIN MENU</button>
+    </div>
+  </div>
+
+  <div id="travel" class="hidden">
+    <div class="tv-in"><div id="tv-kicker"></div><div id="tv-title"></div><div class="tv-bar"><i id="tv-fill"></i></div></div>
+  </div>
+
+  <div id="fps"></div>
+</div>
+</body>
+</html>
