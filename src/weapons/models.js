@@ -49,6 +49,7 @@ export function weaponMaterials(texgen) {
     skin: mk({ color: 0x8d6650, metalness: 0, roughness: 0.6 }, null),
     brass: mk({ color: 0xc09a4a, metalness: 1, roughness: 0.3 }, null),
     shell: mk({ color: 0x8a1c14, metalness: 0.1, roughness: 0.5 }, null),
+    signal: mk({ color: 0xc23c0c, metalness: 0, roughness: 0.62 }, pm, 0.4, { bare: 0x6e5f55, rough: 0.7, metal: 0, cavity: 0.7 }),   // rescue orange, moulded in
     dot: new THREE.MeshBasicMaterial({ color: new THREE.Color(40, 2, 1) }),
     tritium: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 4, 1.2) }),
     medshell: mk({ color: 0x7f857b, metalness: 0, roughness: 0.8 }, pm, 0.5, { bare: 0x3d3f3c, rough: 0.5, metal: 0.2, cavity: 0.7 }),   // pale moulded plastic, dirty at the edges
@@ -754,6 +755,10 @@ const v45 = late('v45', { mag: V(0, -0.02, -0.098), lhand: V(0, -0.02, -0.17) },
   { sight: V(0, 0.101, 0), muzzle: V(0, 0.019, -0.28), eject: V(0.03, 0.032, -0.085), hip: V(0.125, -0.135, -0.33), adsZ: -0.2, magDrop: V(-0.01, -0.24, 0.01), magPose: { x: -0.05, y: 0.13, z: -0.08, rx: 0.08, ry: 0.4, rz: -0.95 } });
 const s17 = late('s17', { mag: V(0, -0.02, -0.111), lhand: V(0, 0.03, -0.31), carrier: V(0.012, 0.055, -0.052) },
   { sight: V(0, 0.129, 0), muzzle: V(0, 0.058, -0.65), eject: V(0.03, 0.055, -0.05), hip: V(0.13, -0.165, -0.34), adsZ: -0.2, magDrop: V(0, -0.25, 0), carrierRun: 0.05, magPose: { x: -0.05, y: 0.085, z: -0.03, rx: 0.03, ry: 0.34, rz: -0.9 } });
+const BELT = [[-0.0215, 0.0712], [-0.0342, 0.0706], [-0.0462, 0.0662], [-0.0552, 0.0575], [-0.0598, 0.046], [-0.0602, 0.0336], [-0.0578, 0.0214], [-0.0544, 0.0095], [-0.0506, -0.0022]];   // the same places as in l60.py
+const l60 = late('l60', { cover: V(0, 0.078, -0.224), mag: V(-0.046, -0.02, -0.1), lhand: V(0, 0.03, -0.31), carrier: V(0.012, 0.0525, -0.095), ...Object.fromEntries(BELT.map(([x, y], i) => ['b' + i, V(x, y, -0.1)])) },
+  { sight: V(0, 0.115, 0), muzzle: V(0, 0.05, -0.69), eject: V(0.03, 0.05, -0.09), hip: V(0.135, -0.165, -0.33), adsZ: -0.2, magDrop: V(-0.06, -0.3, 0.05), carrierRun: 0.055, beltPose: { x: -0.06, y: 0.03, z: -0.06, rx: 0.08, ry: 0.42, rz: 0.12 },
+    beltHand: [[0, 0, 0, 0], [0.075, -0.035, 0.03, 0.27], [0.16, -0.045, 0.15, 0.2], [0.24, -0.055, -0.11, 0.2], [0.35, -0.13, -0.42, 0.26], [0.42, -0.13, -0.42, 0.26], [0.505, -0.055, -0.11, 0.2], [0.56, -0.075, 0.0, 0.2], [0.68, -0.045, 0.045, 0.2], [0.72, -0.045, 0.14, 0.21], [0.785, -0.035, 0.045, 0.26], [0.83, -0.035, 0.03, 0.26], [0.95, 0, 0, 0], [1, 0, 0, 0]] });
 const md12 = (M) => ({ ...medical('md12')(M), muzzle: V(0, 0.052, -0.518), magDrop: V(-0.01, -0.22, 0.02) });
 const drumAxis = V(0, 0.03, 0), port = V(-0.0381, 0.008, -0.075);
 const m32 = late('m32', { cyl: drumAxis, ...Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => ['r' + i, drumAxis])), lhand: V(0, 0.01, -0.262), fresh0: port, loadhand: port },
@@ -777,7 +782,7 @@ export function buildGunProp(name, M) {
   return root;
 }
 
-export const MODEL_BUILDERS = { pistol, smg, rifle, shotgun, sniper, knife, revolver, ak, pdw, dbarrel, launcher, lever, md7, r203, m32, as20, am50, v45, s17, md12 };
+export const MODEL_BUILDERS = { pistol, smg, rifle, shotgun, sniper, knife, revolver, ak, pdw, dbarrel, launcher, lever, md7, r203, m32, as20, am50, v45, s17, l60, md12 };
 export function buildGrenadeMesh(M, layer = 0) {
   const file = modelFile('grenade');
   const b = new Builder(M, 0.6); if (!file) grenade(b);
@@ -788,6 +793,9 @@ export function buildGrenadeMesh(M, layer = 0) {
 }
 
 /** first-person left hand holding a grenade (for the throw animation) */
+/** the signal pistol in a right hand, or null without its file */
+export function buildSignalHand(M) { const file = modelFile('flaregun'); return file ? buildModel(file, M).body : null; }
+
 export function buildThrowHand(M) {
   const file = modelFile('throw'); if (file) return buildModel(file, M).body;
   const b = new Builder(M, 0.6);

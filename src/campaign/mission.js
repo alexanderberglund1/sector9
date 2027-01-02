@@ -5,13 +5,14 @@ import { settings } from '../core/settings.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 import { Shutter, Gate, buildPickup, disposeGroup, ownMat } from './props.js';
+import { buildGunProp, weaponMaterials } from '../weapons/models.js';
 import { patchMaterial } from '../render/materials.js';
 import { Survivor } from './survivor.js';
 import { Helicopter } from './heli.js';
 import { FlowField } from '../game/nav.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
-const INTERACT_R = 1.7;
+const INTERACT_R = 1.7, TAKES = ['keycard', 'drive', 'note', 'case', 'guncase', 'lmg', 'recorder'];
 
 /** file name of a recorded line (tools/voice/record.py computes the same one) */
 export function voiceKey(who, text) {
@@ -53,7 +54,7 @@ export class Radio {
   async preload(chapter) {
     this.clips.clear();
     const todo = [], walk = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) for (let i = 0; i + 1 < o.length; i++) if (SPEAKERS[o[i]] && typeof o[i + 1] === 'string') todo.push([o[i], o[i + 1]]); for (const v of Object.values(o)) walk(v); };
-    walk({ steps: chapter.steps, npcs: chapter.npcs });
+    walk({ steps: chapter.steps, npcs: chapter.npcs, clock: chapter.clock });
     const run = this._run = {}, next = async () => { while (todo.length && this._run === run) await this._load(...todo.shift()); };
     for (let i = 0; i < 4; i++) next();
   }
@@ -93,13 +94,13 @@ export class Radio {
 }
 
 export class Mission {
-  constructor(game, chapter, stepIndex = 0, taken = [], used = []) {
+  constructor(game, chapter, stepIndex = 0, taken = [], used = [], clock = null) {
     this.g = game;
     this.ch = chapter;
     this.i = stepIndex - 1;
     this.markers = [];          // markers for the current step's points
     this._fixtures = [];        // cabinets/panels from finished steps
-    this.done = false;
+    this.done = false; this.clock = clock; this._clockSaid = 0; this.mates = []; game.mates = this.mates; game.still = 0;   // clock: seconds the chapter still has (step.clock), or null
     this._usedAt = used;         // points of the resumed step that were done before its checkpoint (step.saves)
     this.taken = new Set(taken); // optional pickups already used (caches; intel lives in campaign save)
     this.diff = game.campaignDiff || { hpMul: 1, dmgMul: 1, speedMul: 1 };
@@ -122,14 +123,17 @@ export class Mission {
     // survivors this chapter escorts: built now, behind the chapter title, not mid-fight
     this.npcs = {};
     for (const [id, n] of Object.entries(chapter.npcs || {})) {
-      const npc = new Survivor(n.variant || 'soldier', n.look, { name: n.name, hp: n.hp, walk: n.walk, jog: n.jog, lead: n.lead, wounded: n.wounded, chemlight: n.chemlight, gunMat: n.rifle === false ? null : game.world.mats.darkSteel });
+      const npc = new Survivor(n.variant || 'soldier', n.look, { name: n.name, hp: n.hp, walk: n.walk, jog: n.jog, lead: n.lead, wounded: n.wounded, armed: n.armed, chemlight: n.chemlight, gunMat: n.rifle === false ? null : game.world.mats.darkSteel });
       npc.id = id; npc.def_ = n; this.npcs[id] = npc;
+      if (n.armed) { const gun = buildGunProp('pistol', weaponMaterials(game.world.texgen)); if (gun) npc.holdGun(gun); }
     }
     // authoring check: escort paths must be straight walkable segments (the survivor does not path-find)
     for (const st of chapter.steps) if (st.type === 'escort' && st.path) {
       const pts = [st.npcAt || st.path[0], ...st.path];
       for (let k = 1; k < pts.length; k++) if (!game.level.walkLine(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1])) console.warn(`[mission] escort path blocked: ${st.obj} segment ${k - 1}->${k}`, pts[k - 1], pts[k]);
     }
+    // the dead a chapter names: bodies: [{ variant, at: [x, y, z], yaw, look, pose }]
+    this.bodies = (chapter.bodies || []).map((b) => { const n = new Survivor(b.variant || 'soldier', b.look, { chemlight: false, gunMat: null }); n.spawn(b.at[0], b.at[2], { yaw: b.yaw || 0, y: b.at[1] }); n.slump(b.at[1]); n.setLOD(3, 1); n.active = false; game.scene.add(n.mesh); return n; });
     this.npc = null; this._barkT = 0;
     // voices: a survivor you can walk up to talks to you directly, not over the radio
     game.radio.preload(chapter);
@@ -145,7 +149,7 @@ export class Mission {
       this._power(st.powerDone, true);
     }
     // things of the map a point sets off (point.event): already done on a resume
-    chapter.steps.forEach((st, j) => (st.points || []).forEach((p, k) => { if (p.event) game.level.events?.[p.event]?.(j < stepIndex || (j === stepIndex && used.includes(k)), true); }));
+    chapter.steps.forEach((st, j) => { (st.points || []).forEach((p, k) => { if (p.event) this._event(p.event, j < stepIndex || (j === stepIndex && used.includes(k)), true); }); for (const [, e] of st.acts || []) this._event(e, j < stepIndex, true); });
     for (const k of used) this._power(chapter.steps[stepIndex].points?.[k]?.power, true);
     const RD = game.level.ride; this._speed0 = RD?.speed; this._speed = RD ? chapter.steps.slice(0, stepIndex).reduce((v, q) => q.speed ?? v, RD.speed) : 0; if (RD) RD.speed = this._speed;
     // optional pickups (caches, intel)
@@ -167,6 +171,9 @@ export class Mission {
     }
   }
 
+  /** things of the map (level.events): on, and whether it is long done (now) */
+  _event(name, on = true, now = false) { const g = this.g; g.level.events?.[name]?.(on, now, g.audio, g); }
+
   get step() { return this.ch.steps[this.i] || null; }
 
   start() { this._next(); }
@@ -176,6 +183,7 @@ export class Mission {
     const s = this.step; if (!s) return null;
     let prog = '';
     if (s.type === 'interact') prog = s.points.length > 1 ? `${this.used}/${s.points.length}` : '';
+    else if (s.type === 'clear' && s.still && this._calm > 0) prog = '';
     else if (s.type === 'survive') prog = `${Math.ceil(Math.max(0, this.timer))}s`;
     else if (s.type === 'kill') prog = this.targets.length > 1 ? `${this.targets.filter((z) => z.dead).length}/${this.targets.length}` : '';
     else if (s.type === 'clear') prog = String(this.g.zombies.alive);
@@ -192,7 +200,7 @@ export class Mission {
         else sub = s.sub || 'STAY INSIDE THE AREA';
       }
     }
-    return { text: s.obj, prog, sub, warn, complete: this.complete };
+    return { text: this._calm > 0 && s.still?.obj || s.obj, prog, sub, warn, complete: this.complete };
   }
 
   _zoneCenter(key) {
@@ -203,6 +211,7 @@ export class Mission {
 
   // stacked maps: a step, point or door names its storey with f (nothing changes on single-floor maps)
   _fy(f) { const L = this.g.level; return L.multi && f != null ? L.base[f] : 0; }
+  _gy(x, z, f) { const L = this.g.level; return L.relief ? L.floorH(x, z, f ?? 0) : this._fy(f); }   // the ground a marker stands on (a map with relief: that spot's height)
   _onFloor(f, p = this.g.player.pos) { const L = this.g.level; return !L.multi || f == null || L.floorAt(p.x, p.y, p.z) === f; }
 
   /** a goal on another storey: the marker stands at the next stair on the way there and says which way to go */
@@ -237,7 +246,7 @@ export class Mission {
     if (s.type === 'reach') {
       const z = s.zone && this.g.level.map.zones.find((q) => q.key === s.zone);
       this.waypointLabel = s.label || (z ? z.name : 'DESTINATION');
-      return this._route(s.at ? this._wp.set(s.at[0], this._fy(s.f) + 1.2, s.at[1]) : this._zoneCenter(s.zone), s.at ? s.f : z?.f);
+      return this._route(s.at ? this._wp.set(s.at[0], this._gy(s.at[0], s.at[1], s.f) + 1.2, s.at[1]) : this._zoneCenter(s.zone), s.at ? s.f : z?.f);
     }
     if (s.type === 'interact') {
       const p = this._nearestPoint(Infinity); if (!p) return null;
@@ -252,12 +261,12 @@ export class Mission {
       const n = this.npc, far = Math.hypot(P.x - n.pos.x, P.z - n.pos.z) > 9;
       if (far || !s.to) { this.waypointLabel = n.name; return this._wp.set(n.pos.x, n.pos.y + 2.05, n.pos.z); }
       this.waypointLabel = s.label || 'DESTINATION';
-      return this._route(this._wp.set(s.to[0], this._fy(s.f) + 1.2, s.to[1]), s.f);
+      return this._route(this._wp.set(s.to[0], this._gy(s.to[0], s.to[1], s.f) + 1.2, s.to[1]), s.f);
     }
     if (s.type === 'hold') {
       if (Math.hypot(P.x - s.at[0], P.z - s.at[1]) < s.r && this._onFloor(s.f)) return null;   // the floor ring is the marker once inside
       this.waypointLabel = s.label || 'HOLD AREA';
-      return this._route(this._wp.set(s.at[0], this._fy(s.f) + 1.2, s.at[1]), s.f);
+      return this._route(this._wp.set(s.at[0], this._gy(s.at[0], s.at[1], s.f) + 1.2, s.at[1]), s.f);
     }
     if (s.type === 'shoot') { this.waypointLabel = s.label || 'TARGET'; return this._wp.set(s.target.at[0], s.target.at[1], s.target.at[2]); }
     if (s.type === 'kill') {
@@ -307,10 +316,12 @@ export class Mission {
     if (!s) { this.done = true; this.g.onChapterComplete(); return; }
     this.complete = false; this.pauseT = 0;
     this.spawned = 0; this.spawnCd = 1.2; this.timer = s.time || 0;
-    this.holdT = 0; this._holdState = ''; this.stepT = 0; this._said = 0;
+    this.holdT = 0; this._holdState = ''; this.stepT = 0; this._said = 0; this._acted = 0; this._calm = 0;
+    if (s.clock !== undefined) { this.clock = s.clock; this._clockSaid = 0; }
     if (s.type === 'hold') this._ring = this._holdRing(s);
     if (s.npc) this._bringNpc(s);
     if (s.npcLeave) this._dismissNpc();
+    this._bringMates(s);
     if (s.speed != null) this._speed = s.speed;
     if (s.sound) this.g.audio.play(s.sound, null, { vol: 0.8, rateVar: 0 });
     if (s.type === 'cut') { this._cut = { t: 0, moved: false, god: this._cut ? this._cut.god : this.g.player.god }; document.body.classList.add('riding'); }
@@ -333,8 +344,48 @@ export class Mission {
     // unplayed instructions from the previous step are stale now; story lines from 'done' stay
     this.g.radio.drop('brief');
     if (s.radio) this.g.radio.say(s.radio, 'brief');
-    if (s.checkpoint && !before.length) this.g.saveCheckpoint(this.i, [...this.taken]);
+    if (s.checkpoint && !before.length) this._save(s);
+    if (s.still) this._stillness(s.still);
     this.g.onObjective(s);
+  }
+
+  /** a retry can always be won: a checkpoint never keeps less time than the step says it needs */
+  _save(s, used = []) { this.g.saveCheckpoint(this.i, [...this.taken], used, this.clock == null ? null : Math.max(this.clock, s.clockMin || 150)); }
+
+  /** step.with: { id: [x, z, floor, yaw] | null }: others who are there too. A place: they stand (or sit: step.seats) there; null: they come along */
+  _bringMates(s) {
+    const g = this.g, W = s.with || {};
+    for (const n of [...this.mates]) if (!(n.id in W) || n === this.npc) { this.mates.splice(this.mates.indexOf(n), 1); if (n !== this.npc) { n.active = false; n.mesh.removeFromParent(); } }
+    for (const [id, at] of Object.entries(W)) {
+      const n = this.npcs[id]; if (!n || n === this.npc) continue;
+      if (!this.mates.includes(n)) {
+        const p = at || [(this.npc || g.player).pos.x + 0.9, (this.npc || g.player).pos.z + 0.6], y = at && at[2] != null ? g.level.floorH(at[0], at[1], at[2]) : (this.npc || g.player).pos.y;
+        n.spawn(p[0], p[1], { yaw: at?.[3] ?? 0, y }); g.scene.add(n.mesh); this.mates.push(n);
+      } else if (at) { n.pos.set(at[0], g.level.floorH(at[0], at[1], at[2] || 0), at[1]); n.vel.set(0, 0, 0); if (at[3] != null) n.yaw = at[3]; }
+      n.safe = true; n.mode = (at && !s.follow) || s.npcStay ? 'hold' : 'follow'; n.drive = at?.[3] ?? null; n.seat = s.seats?.[id] || null;
+    }
+    if (this.npc) this.npc.seat = s.seats?.[this.npc.id] || null;
+  }
+
+  /** everything that walks stops where it is and turns to face the sea; then all of them come. { time, yaw, n, minD } */
+  _stillness(o) {
+    const g = this.g; this._calm = o.time; g.still = o.time; g.stillYaw = o.yaw || 0; g.audio.play('stillness', null, { vol: 1, verb: 0.3, rateVar: 0 }); g.player.shake = Math.max(g.player.shake, 0.3);
+    // still.at: [[x, z]] places in the open; only those you are not looking at, so they are simply there when you turn round
+    const P = g.player, fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw), open = (o.at || []).filter(([x, z]) => { const dx = x - P.pos.x, dz = z - P.pos.z, d = Math.hypot(dx, dz); return d > (o.minD || 11) && g.level.walkable(Math.floor(x), Math.floor(z), 0) && ((dx * fx + dz * fz) / d < 0.45 || !g.level.los3(P.pos.x, P.pos.y + 1.6, P.pos.z, x, g.level.floorH(x, z, 0) + 1.5, z)); }).sort(() => Math.random() - 0.5), spot = () => { const q = open.pop(); return q && { x: q[0], z: q[1], y: g.level.floorH(q[0], q[1], 0) }; };
+    for (let i = 0; i < (o.n || 0) && g.zombies.alive < g.q.maxZombies; i++) { const p = spot() || g.waves.spawnPoint(o.minD || 11); if (p) g.spawnZombie(pick(this.step.horde.mix), p.x + rnd(-1, 1), p.z + rnd(-1, 1), this._mods(this.step), p.y); }
+  }
+  _calmUpdate(dt) {
+    const g = this.g; this._calm -= dt; g.still = Math.max(0, this._calm); g.player.shake = Math.max(g.player.shake, 0.12);
+    if (this._calm > 0) return;
+    g.audio.play('scream', { x: g.player.pos.x, y: 3, z: g.player.pos.z + 26 }, { vol: 1.4, ref: 12, occlude: false, rate: 0.7, verb: 2 }); g.player.shake = Math.max(g.player.shake, 0.6);
+    for (const z of g.zombies.active) if (!z.dead && !z.decor) { z.aggro = 6; z.groanT = Math.random() * 0.8; }
+  }
+
+  /** the chapter's own clock: it runs through steps and checkpoints until a step stops it (clock: null) */
+  _clockUpdate(dt) {
+    const g = this.g, C = this.ch.clock || {}; this.clock -= dt;
+    while (C.lines && this._clockSaid < C.lines.length && this.clock <= C.lines[this._clockSaid || 0][0]) { const l = C.lines[this._clockSaid = this._clockSaid || 0]; this._clockSaid++; if (this.clock > l[0] - 3) g.radio.say([[l[1], l[2]]]); }
+    if (this.clock <= 0) { this.clock = 0; g.onMissionFail(C.fail || 'OUT OF TIME', C.failLines); }
   }
 
   /** put the step's survivor in the world (or keep the one already walking with you) */
@@ -363,7 +414,7 @@ export class Mission {
     // npcTo: she has gone ahead while you were elsewhere; npcSafe: behind a door, the infected leave her alone
     if (s.npcTo) { n.pos.set(s.npcTo[0], g.level.floorH(s.npcTo[0], s.npcTo[1], s.npcTo[2] || 0), s.npcTo[1]); n.vel.set(0, 0, 0); }
     n.safe = !!s.npcSafe; n.drive = s.npcDrive ?? null;
-    n.mode = s.path ? 'path' : s.hold || s.npcStay ? 'hold' : 'follow';
+    n.mode = s.path ? 'path' : (s.hold && !s.npcFollow) || s.npcStay ? 'hold' : 'follow';
     n.path = s.path || null; n.pathI = 0; n.arrived = false;
     if (s.npcHp) n.hp = Math.min(n.maxHp, n.hp + n.maxHp * s.npcHp);
   }
@@ -511,10 +562,10 @@ export class Mission {
     this.complete = true;
     if (s.blast) this._blast(s.blast);
     if (s.spill) this._makeSpill(s.spill);
-    this.pauseT = Math.min(s.pause || 0.5, 1.5);
+    this.pauseT = s.wait || Math.min(s.pause || 0.5, 1.5);   // wait: seconds until the next step, and its done lines only then
     for (const l of (s.lines || []).slice(this._said)) this.g.radio.say([[l[1], l[2]]]);   // story lines you outran
     this._said = s.lines?.length || 0;
-    if (s.done) this.g.radio.say(s.done);
+    if (s.done && !s.wait) this.g.radio.say(s.done);
     if (s.shriek) this._shriek(s.shriek);
     if (s.wake) this._wake(s.wake);
     this._openDoors(s.open);
@@ -526,6 +577,8 @@ export class Mission {
   update(dt, input) {
     const g = this.g, P = g.player.pos;
     for (const d of Object.values(this.doors)) d.update(dt);
+    if (this._calm > 0) this._calmUpdate(dt);
+    if (this.clock != null && !this.done && !this.complete) this._clockUpdate(dt);
     if (this.heli && !this._ride) { this.heli.update(dt, g.time); this._clearPad(dt); }
     if (this.fires.length) this._updateFires(dt);
     if (this._spill && this._spill.userData.k < 1) { const u = this._spill.userData; u.k = Math.min(1, u.k + dt / 5); const e = Math.sqrt(u.k); this._spill.scale.set(u.r * e * 1.15, u.r * e, 1); }
@@ -555,13 +608,14 @@ export class Mission {
     if (this.complete) {
       // short beat, then the next objective (and its pin) right away; closing radio lines keep playing
       this.pauseT -= dt;
-      if (this.pauseT <= 0) this._next();
+      if (this.pauseT <= 0) { if (s.wait && s.done) g.radio.say(s.done); this._next(); }
       return;
     }
     this._horde(dt, s);
     // lines and events tied to the clock of this step (a hold: to its progress in seconds)
     this.stepT += dt; const clock = s.type === 'hold' ? this.holdT : this.stepT;
     while (s.lines && this._said < s.lines.length && clock >= s.lines[this._said][0]) { const l = s.lines[this._said++]; g.radio.say([[l[1], l[2]]]); }
+    while (s.acts && this._acted < s.acts.length && clock >= s.acts[this._acted][0]) this._event(s.acts[this._acted++][1]);
     if (s.heli && !s.heli.landed && this.heli.state === 'away' && s.type === 'hold' && this.holdT >= s.time * s.heli.from) this.heli.arrive(Math.min(38, s.time * (1 - s.heli.from) - 2));
     switch (s.type) {
       case 'reach': {
@@ -663,6 +717,7 @@ export class Mission {
   // ------------------------------------------------------------------ the ride out
   get riding() { return !!this._ride; }
   _board(s) {
+    if (s.boat) return this._cast(s);
     const g = this.g, H = this.heli; H.arrive(1, true); H.update(1.5, g.time); H.depart(s.time + 3);
     this._ride = { t: 0, s, i: 0, idle: 9, py: g.player.yaw, pp: g.player.pitch, yaw: H.yaw, god: g.player.god }; g.player.god = true;
     if (this.npc) { this.npc.mode = 'ride'; }
@@ -671,6 +726,7 @@ export class Mission {
   }
   /** called by the game in place of walking: you sit in the open door and can look (and shoot) around */
   rideUpdate(dt) {
+    if (this._ride.boat) return this._sail(dt);
     const g = this.g, P = g.player, H = this.heli, R = this._ride, s = R.s; R.t += dt;
     H.update(dt, g.time);
     H.seat(P.pos); P.pos.y -= 0.72; P.vel.set(0, 0, 0); P.onGround = true; P.crouching = false; P.bobAmt = 0; P.sprinting = false;
@@ -696,6 +752,41 @@ export class Mission {
     if (R.t >= s.time && !this.complete) { g.radio.drop('brief'); this._finish(); }
   }
 
+  // ------------------------------------------------------------------ the ride on the tug
+  /** { type: 'ride', boat: true, time, seat: [x, y, z] on her deck, way: [[x, z]], look: [[sec, x, y, z]], crew: { id: [x, y, z, yaw, sit] }, shells, lines } */
+  _cast(s) {
+    const g = this.g, T = g.level.tug, P = g.player; T.g = g; T.audio = g.audio; T.state = 'out'; T.group.visible = true; if (g.level.seaDoor) g.level.seaDoor.visible = true;
+    const way = new THREE.CatmullRomCurve3(s.way.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal'), d = way.getTangentAt(0), yaw = Math.atan2(d.x, d.z);
+    this._ride = { boat: T, way, len: way.getLength(), u: 0, t: 0, s, i: 0, idle: 9, yaw, god: P.god }; P.god = true; P.yaw = s.yaw ?? yaw + Math.PI; P.pitch = -0.04; this._ride.py = P.yaw; this._ride.pp = P.pitch; g.zombies.clear();
+    for (const [id] of Object.entries(s.crew || {})) { const n = this.npcs[id]; if (!n) continue; if (n !== this.npc && !this.mates.includes(n)) { n.spawn(0, 0, {}); g.scene.add(n.mesh); this.mates.push(n); } n.safe = true; n.seat = null; n.drive = null; }
+    this._veil(1); g.weapons.stow = true; document.body.classList.add('riding'); this._sail(0);
+  }
+  _sail(dt) {
+    const g = this.g, P = g.player, R = this._ride, s = R.s, T = R.boat; R.t += dt;
+    const k = clamp(R.t / s.time, 0, 1), u = clamp(k + (s.slow ?? 0.07) * Math.sin(k * Math.PI), 0, 1), p = R.way.getPointAt(u), d = R.way.getTangentAt(Math.min(0.999, u)), want = Math.atan2(d.x, d.z), dy = Math.atan2(Math.sin(want - R.yaw), Math.cos(want - R.yaw)), turn = dt ? dy * Math.min(1, dt * 1.6) : dy;
+    R.yaw += turn; if (dt) T.speed = Math.max(0, u - R.u) * R.len / dt; R.u = u; T.place(p.x, p.z, R.yaw);
+    // you stand at the seat, or walk over her deck: walk: [[sec, x, z]]
+    let [sx, sy, sz] = s.seat; const W = s.walk || []; let j = W.findIndex((q) => R.t < q[0]);
+    if (W.length && j !== 0) { const b = W[j < 0 ? W.length - 1 : j], a = j < 0 ? b : W[j - 1], q = b === a ? 1 : (R.t - a[0]) / (b[0] - a[0]), v = b === a ? 0 : Math.hypot(b[1] - a[1], b[2] - a[2]) / (b[0] - a[0]); sx = a[1] + (b[1] - a[1]) * q; sz = a[2] + (b[2] - a[2]) * q; R.bob = (R.bob || 0) + ((v > 0.3 ? 1 : 0) - (R.bob || 0)) * Math.min(1, dt * 4); R.step = (R.step || 0) + v * dt; sy = T.deck(sz) + 0.05 + R.bob * 0.035 * Math.abs(Math.sin(R.step * 2.1)); const n = Math.floor(R.step / 1.5); if (n > (R.stepN || 0)) { R.stepN = n; g.audio.play('step_metal', null, { vol: 0.35 }); } }
+    T.at(sx, sy, sz, P.pos); P.vel.set(0, 0, 0); P.onGround = true; P.crouching = false; P.bobAmt = 0; P.sprinting = false; if (dt) P.yaw += turn;
+    for (const [id, c] of Object.entries(s.crew || {})) { const n = this.npcs[id]; if (!n?.active) continue; n.mode = c[4] ? 'ride' : 'deck'; T.at(c[0], c[1], c[2], n.pos); n.yaw = R.yaw + (c[3] || 0); n.vel.set(0, 0, 0); }
+    // left alone, your eyes go where things happen; the mouse always wins
+    if (Math.abs(P.yaw - R.py - turn) + Math.abs(P.pitch - R.pp) > 1e-4) R.idle = 0; else R.idle += dt;
+    let L = null; for (const q of s.look || []) if (R.t >= q[0]) L = q;
+    if (L && R.idle > 1.1) { if (L[4]) T.at(L[1], L[2], L[3], this._wp); else this._wp.set(L[1], L[2], L[3]); const wx = this._wp.x - P.pos.x, wy = this._wp.y - P.pos.y - 1.6, wz = this._wp.z - P.pos.z, q = Math.min(1, dt * 1.1) * Math.min(1, R.idle - 1.1), ty = Math.atan2(-wx, -wz), a = Math.atan2(Math.sin(ty - P.yaw), Math.cos(ty - P.yaw)); P.yaw += clamp(a, -0.9, 0.9) * q; P.pitch += (clamp(Math.atan2(wy, Math.hypot(wx, wz)) * 0.8, -0.5, 0.3) - P.pitch) * q; }
+    R.py = P.yaw; R.pp = P.pitch;
+    while (R.i < (s.shells || []).length && R.t >= s.shells[R.i][0]) this._shell(s.shells[R.i++]);
+    this._fade.style.opacity = String(Math.max(Math.min(1, Math.max(0, 1 - (R.t - 1.4) / 1.8)), Math.min(1, Math.max(0, (R.t - s.time + 1.6) / 1.5))));
+    if (R.t >= s.time && !this.complete) { g.radio.drop('brief'); this._finish(); }
+  }
+  /** a round of Harker's guns. [sec, x, y, z, { sea, near }]: on land it burns, in the water it throws up a column */
+  _shell([, x, y, z, o = {}]) {
+    const g = this.g, at = new THREE.Vector3(x, y, z), d = at.distanceTo(g.player.pos);
+    if (o.sea) { for (let i = 0; i < 3; i++) g.fx.waterBlast(x + rnd(-1.6, 1.6), y, z + rnd(-1.6, 1.6)); g.audio.play('explosion', { x, y, z }, { vol: 1.3, ref: 22, occlude: false, rate: 0.8 }); g.audio.play('splash', { x, y, z }, { vol: 1.3, ref: 14, occlude: false, rate: 0.6 }); }
+    else { g.weapons.explode(at, false, { R: 12, DM: 4, noCluster: true, big: true, scale: 2.1, light: 16000, reach: 60 }); this.fires.push({ pos: at.clone(), area: [3.2, 3.2], rate: 1.1, t: 0, life: Infinity, emit: 0, smoke: 0, k: 2.6 }); if (this.fires.length > 5) this.fires.shift(); g.weapons.setFire(at.clone().setY(at.y + 3), 2600, 60); }
+    const k = clamp(1.3 - d / 90, 0.15, 1.2); g.player.shake = Math.max(g.player.shake, k); g.pipeline.fx.flash = Math.max(g.pipeline.fx.flash, k * 0.5);
+  }
+
   _use(u, s) {
     const g = this.g;
     u.used = true;
@@ -707,7 +798,7 @@ export class Mission {
     }
     this.used++;
     const m = this.markers.find((q) => q.point === u);
-    const takes = ['keycard', 'drive', 'note', 'case'].includes(u.kind);
+    const takes = TAKES.includes(u.kind);
     if (m) {
       if (takes) disposeGroup(m.model.group);
       else if (m.model.accent) m.model.accent.material.color.setRGB(...(u.fail ? [3.2, 0.16, 0.05] : [0.22, 3.2, 0.45]));
@@ -718,9 +809,10 @@ export class Mission {
     if (u.radio) g.radio.say(u.radio);
     this._power(u.power);
     if (u.burst) this._burst(u.burst);
-    if (u.event) g.level.events?.[u.event]?.(true, false, g.audio);
+    if (u.kind === 'flare') { if (m?.model.lying) m.model.lying.visible = false; g.weapons.signal(() => { g.player.shake = Math.max(g.player.shake, 0.35); this._event(u.event); }); } else if (u.event) this._event(u.event);
+    if (u.weapon) g.onPickup({ kind: 'guncase', weapon: u.weapon, story: true });
     // jobs that can be done in any order, far apart: each one is kept
-    if (s.saves && this.used < s.points.length) g.saveCheckpoint(this.i, [...this.taken], s.points.flatMap((p, k) => (p.used ? [k] : [])));
+    if (s.saves && this.used < s.points.length) this._save(s, s.points.flatMap((p, k) => (p.used ? [k] : [])));
   }
 
   /** hold progress 0..1 for the HUD bar (0 when not holding) */
@@ -732,10 +824,11 @@ export class Mission {
     if (this.spawned >= (h.total ?? Infinity)) return;
     this.spawnCd -= dt;
     if (this.spawnCd > 0 || g.zombies.alive >= Math.min(h.cap || 8, g.q.maxZombies)) return;
+    const type = pick(h.mix); this.spawnCd = rnd(...(h.rate || [2, 4]));
+    if (type === 'drowned' && g.fromSea(1, this._mods(s), h.sea).length) { this.spawned++; return; }   // up the quay; away from the water somebody else comes instead
     const p = g.waves.spawnPoint(h.minD || 12);
-    this.spawnCd = rnd(...(h.rate || [2, 4]));
     if (!p) return;
-    g.spawnZombie(pick(h.mix), p.x, p.z, this._mods(s), p.y);
+    g.spawnZombie(type === 'drowned' ? 'walker' : type, p.x, p.z, this._mods(s), p.y);
     this.spawned++;
   }
 
@@ -767,7 +860,7 @@ export class Mission {
   _clearMarkers() {
     for (const m of this.markers) {
       if (m.glow) disposeGroup(m.glow);
-      const takes = ['keycard', 'drive', 'note', 'case'].includes(m.point.kind);
+      const takes = TAKES.includes(m.point.kind);
       // persistent fixtures (cabinets, keypads, console strips) stay in the world until the chapter ends
       if (takes) { if (!m.point.used) disposeGroup(m.model.group); }
       else this._fixtures.push(m.model.group);
@@ -803,7 +896,9 @@ export class Mission {
     if (this._ride) { this.g.player.god = this._ride.god; this._ride = null; }
     if (this._cut) { this.g.player.god = this._cut.god; this._cut = null; }
     if (this.g.level.ride) this.g.level.ride.speed = this._speed0;
-    for (const f of Object.values(this.g.level.events || {})) f(false, true);
+    for (const f of Object.values(this.g.level.events || {})) f.rest ? f.rest() : f(false, true, null, this.g);
+    if (this.g.level.seaDoor) this.g.level.seaDoor.visible = false; this.g.still = 0;
+    for (const n of this.mates) n.active = false; this.mates.length = 0;
     this.g.weapons.stow = false; document.body.classList.remove('riding');
     this._fade?.remove(); this._fade = null;
     this.heli?.dispose(); this.heli = null; this.nav = null;
@@ -814,7 +909,7 @@ export class Mission {
     for (const m of this._warm || []) if (m.material !== Mission._burnt && !m.isSkinnedMesh) disposeGroup(m);
     this._warm = null;
     this._dismissNpc();
-    for (const n of Object.values(this.npcs)) { n.mesh.removeFromParent(); n.material.dispose(); }
+    for (const n of [...Object.values(this.npcs), ...this.bodies]) { n.mesh.removeFromParent(); n.material.dispose(); } this.bodies = [];
     this.npcs = {};
     if (this._ring) { disposeGroup(this._ring); this._ring = null; }
     for (const m of this.markers) { if (m.glow) disposeGroup(m.glow); disposeGroup(m.model.group); }

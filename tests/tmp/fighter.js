@@ -6,7 +6,7 @@
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)); let last = performance.now(), wob = 0, wobP = 0, tw = 0, lastHp = 100, press = 0;
   const loop = () => {
     requestAnimationFrame(loop); const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now;
-    const P = g.player, I = g.input, L = g.level, W = g.weapons, M = g.mission; if (g.state !== 'playing' || !M || P.dead) { I.keys.clear(); I.mouse.left = I.mouse.right = false; lastHp = P.hp; return; }
+    const P = g.player, I = g.input, L = g.level, W = g.weapons, M = g.mission; if (g.state !== 'playing' || (!M && !window.__survival) || P.dead) { I.keys.clear(); I.mouse.left = I.mouse.right = false; lastHp = P.hp; return; }
     if (P.hp < lastHp) B.stats.hurt += lastHp - P.hp; lastHp = P.hp; B.stats.minHp = Math.min(B.stats.minHp, P.hp);
     if (document.body.classList.contains('riding')) { I.keys.clear(); I.mouse.left = false; return; }
     const ey = P.pos.y + P.eyeHeight; let best = null, bs = 1e9; B.near = 99; let close = 0;

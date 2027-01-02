@@ -10,6 +10,7 @@ CAST = {   # voices blended by weight, language, speed, pitch (1 = as is; lower 
     'HOLLIS': ({'af_heart': .75, 'af_bella': .25}, 'en-us', 1.0, 1.03, "I checked on them every hour, the whole night. Some of them held my hand. I kept telling them somebody would come, and I think I stopped believing it myself. I am all right. I am just tired. Tell me where to go, and I will be right behind you."),
     'PILOT': ({'bm_daniel': 1.}, 'en-gb', 1.08, 1.0, "Copy that, we are two miles out and coming in low. Wind is out of the west, visibility is poor, and there is smoke all over the river. I can give you one pass. Mark your position, keep your heads down, and be ready to move."),
     'HARKER': ({'am_onyx': .8, 'am_adam': .2}, 'en-us', .94, .94, "I have read the report, and I have made my decision. This was never about one building or one town. In six hours there will be nothing left to contain. You have your orders, and you will carry them out. History can judge me when there is somebody left to write it."),
+    'RUNA': ({'bf_alice': .6, 'af_kore': .4}, 'en-gb', .98, .93, "I have run this harbor for nineteen years, in weather a good deal worse than this. You keep your hands off the rail, you keep your feet wide, and you do what I say the first time. I have lost a brother and a barge this month. I am not losing anybody else."),
 }
 if __name__ == '__main__':
     K = Kokoro(sys.argv[1], sys.argv[2])

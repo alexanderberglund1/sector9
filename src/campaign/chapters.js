@@ -1,6 +1,7 @@
 // Campaign "Containment Breach": chapter list and mission scripts.
 import { ch2 } from './ch2.js';
 import { ch3 } from './ch3.js';
+import { ch4 } from './ch4.js';
 //
 // A chapter is a list of steps run in order by Mission (mission.js). Step fields:
 //   obj        objective text shown in the HUD
@@ -50,6 +51,7 @@ export const SPEAKERS = {
   HOLLIS: { name: 'TESS HOLLIS', color: '#8fe0d0' },
   PILOT: { name: 'DUSTOFF TWO', color: '#c9d3a0' },
   HARKER: { name: 'COL. A. HARKER', color: '#e0705c' },
+  RUNA: { name: 'RUNA ARONSEN', color: '#9fc4ff' },
 };
 
 const GEN_A = [8.45, 1.05, 36.5], GEN_B = [8.45, 1.05, 47.0], BREAKER = [16.45, 1.25, 50.1];
@@ -382,7 +384,7 @@ export const CHAPTERS = [
   ch1,
   ch2,
   ch3,
-  planned(4, 'ch4', 'SALTWATER', 'Pier 9 container yard · 11:20', 'A boat is waiting at the harbor. It will not wait long. Okoye\'s unit has gone quiet.'),
+  ch4,
   planned(5, 'ch5', 'ORIGIN', 'Halvard deep lab · ??:??', 'Beneath the harbor lies the lab where the strain was born — and the first infected, Subject Zero.'),
 ];
 

@@ -485,7 +485,7 @@ export function survivorLook(mat, o = {}) {
   u.zCoat.value.setRGB(...(o.coat || [0.6, 0.6, 0.57]));
   u.zCloth.value = o.cloth ?? OUTFIT.CIVIL;
   u.zSleeve.value = o.sleeve ?? 0.97; u.zPantsLo.value = 0.1;
-  u.zTear.value = -1.6; u.zBlood.value = 0; u.zGore.value = 0; u.zRot.value = 0;
+  u.zTear.value = -1.6; u.zBlood.value = o.blood ?? 0; u.zGore.value = 0; u.zRot.value = 0;
   u.zFat.value = o.fat ?? 0.001; u.zBare.value = 0; u.zAge.value = o.age ?? 0.3;
   u.zGear.value.setRGB(...(o.gear || [0.2, 0.2, 0.15]));
   u.zCamo.value = o.camo ? 1 : 0; u.zGlove.value = o.gloves ? 1 : 0; u.zHood.value = o.hood ? 1 : 0;

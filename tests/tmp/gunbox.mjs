@@ -1,0 +1,4 @@
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || 'test-profile', { headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] }); const page = ctx.pages()[0];
+await page.goto('http://127.0.0.1:5173/?map=pier9'); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 200000, polling: 300 });
+console.log(await page.evaluate(async () => { const m = await import('/src/weapons/models.js'); const g = m.buildGunProp('pistol', m.weaponMaterials(window.__game.world.texgen)); const out = {}; for (const c of g.children) { c.geometry.computeBoundingBox(); const b = c.geometry.boundingBox; out[(c.material.name || '') + out.length + Object.keys(out).length] = [b.min, b.max].map((v) => v.toArray().map((q) => +q.toFixed(3))); } return JSON.stringify(out); })); await ctx.close();

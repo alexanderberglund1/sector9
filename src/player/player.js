@@ -95,7 +95,7 @@ export class Player {
     const am = this.mods.aimMove;
     let target = this.crouching ? 4.1 - 2.0 * am : this.sprinting ? 6.4 : 4.1;
     target *= 1 - this.ads * 0.38 * am;
-    target *= this.mods.speed * (this.buffT > 0 ? 1.25 : 1);
+    target *= this.mods.speed * (this.buffT > 0 ? 1.25 : 1) * (opts.carry || 1);
     if (this.hp < 25) target *= 0.92;
     target *= 1 - Math.abs(this.lean) * 0.35;
     if (opts.slow) target *= opts.slow;

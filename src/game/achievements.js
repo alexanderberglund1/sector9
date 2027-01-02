@@ -18,7 +18,7 @@ const best = () => Math.max(...CLASS_ORDER.map(levelOf));
 
 /** val() against goal; finish: the look it unlocks */
 export const ACHIEVEMENTS = [
-  ...PLAYABLE.map((c) => ({ id: c.id, group: 'CAMPAIGN', name: c.title, desc: `Finish Chapter ${c.num}.`, goal: 1, val: () => +!!record.ch[c.id], finish: { ch0: 'field', ch1: 'woodland', ch2: 'winter', ch3: 'city' }[c.id] })),
+  ...PLAYABLE.map((c) => ({ id: c.id, group: 'CAMPAIGN', name: c.title, desc: `Finish Chapter ${c.num}.`, goal: 1, val: () => +!!record.ch[c.id], finish: { ch0: 'field', ch1: 'woodland', ch2: 'winter', ch3: 'city', ch4: 'harbor' }[c.id] })),
   { id: 'intel', group: 'CAMPAIGN', name: 'THE WHOLE STORY', desc: 'Find every piece of intel in the campaign so far.', goal: INTEL.length, val: () => INTEL.filter((i) => record.intel[i]).length, finish: 'tiger' },
   { id: 'hard1', group: 'CAMPAIGN', name: 'THE HARD WAY', desc: 'Finish any chapter on Hardened or Nightmare.', goal: 1, val: () => Math.min(1, chapters(2)), finish: 'hazard' },
   { id: 'hardall', group: 'CAMPAIGN', name: 'NO WAY BACK', desc: 'Finish every chapter on Hardened or Nightmare.', goal: PLAYABLE.length, val: () => chapters(2), finish: 'zero' },

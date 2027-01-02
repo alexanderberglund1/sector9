@@ -15,6 +15,7 @@ export const FINISHES = {
   tiger: { name: 'TIGER STRIPE', desc: 'Long dark strokes over faded green. Old pattern, old war.', kind: 2, a: 0x4c5038, b: 0x2c3022, c: 0x6b6040, d: 0x0e0f0d, scale: 1, rough: 0.84, chip: 0.1, on: ['metal', 'furn', 'wood'] },
   city: { name: 'CITY BLOCK', desc: 'Square greys for concrete, smoke and stairwells.', kind: 3, a: 0x54585a, b: 0x34383a, c: 0x7b7f7e, d: 0x17191a, scale: 1, rough: 0.8, chip: 0.1, on: ['metal', 'furn', 'wood'] },
   winter: { name: 'WHITEWASH', desc: 'Lime wash from a bucket. Most of it is still on.', kind: 5, a: 0xa9aaa4, b: 0x86877f, rough: 0.92, chip: 0.2, on: ['metal', 'furn', 'wood'] },
+  harbor: { name: 'HULL PAINT', desc: 'What was left in the tin after the Kittiwake. It keeps the salt out, mostly.', kind: 5, a: 0x274a42, b: 0x6a3520, rough: 0.72, chip: 0.24, on: ['metal', 'furn', 'wood'] },
   hazard: { name: 'HAZARD LINE', desc: 'Sector 9 marked everything dangerous. Someone was thorough.', kind: 4, a: 0x9c7318, b: 0x1b1c1c, scale: 1, rough: 0.74, chip: 0.18, on: ['metal', 'furn', 'wood'] },
   nickel: { name: 'SATIN NICKEL', desc: 'Plated, polished, carried by someone who never missed.', kind: 0, a: 0x8f8a80, b: 0x7d786f, rough: 0.3, metal: 1, chip: 0, on: ['metal'] },
   hardened: { name: 'CASE COLOURS', desc: 'Bone charcoal and cold water leave blue, straw and plum in the steel. No two alike.', kind: 6, a: 0x3a4a5c, b: 0x7a6338, c: 0x4a3440, d: 0x6d7276, scale: 1, rough: 0.3, metal: 1, chip: 0.02, on: ['metal'] },

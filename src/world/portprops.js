@@ -282,12 +282,21 @@ export class PortKit {
     { const f = this.F(xm - 2.3, H1 + 2.05, hz, -Math.PI / 2); this.louvre(f, -1.9, 2.0, 1.6, 1.2); this.louvre(f, 1.9, 2.0, 1.6, 1.2); const g = this.F(xm, H1 + 2.05, hz + 3.5, 0); this.steelDoor(g, 1.2, 0, M.painted.gray, 0.9); void W2; }
     // trolley, driver's cab, hoist ropes, spreader and its load
     const tz = o.trolley ?? z1 + 4, hy = o.hook ?? 14;
-    k2.box(xm, H1 - 0.05, tz, 4.5, 0.5, 3.4, M.port.dark, { col: false }); for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.kit.gb.add(cyl(20), new THREE.Matrix4().compose(V(xm + sx * 2.1, H1 + 0.7, tz + sz * 1.3), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)), V(0.32, 0.2, 0.32)), M.rusty, 1.5); for (const sx of [-0.9, 0.9]) this.kit.gb.add(cyl(24), new THREE.Matrix4().compose(V(xm + sx, H1 + 0.4, tz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)), V(0.5, 0.5, 0.5)), M.port.dark, 1.5);
-    this.part(this.F(xm - 1.2, H1 - 0.3, tz - 3.1, 0), 'cranecab');
-    for (const sx of [-0.9, 0.9]) for (const sz of [-0.42, 0.42]) for (const e of [-0.3, 0.3]) this.kit.tube(V(xm + sx, hy + 1.24, tz + sz + e), V(xm + sx, H1, tz + sz + e), 0.018, M.darkSteel, { seg: 5, cast: false });
-    const sp = this.F(xm, hy, tz, 0.05); this.part(sp, 'spreader');
-    if (o.load) { const f = this.F(xm, hy - 2.62, tz, Math.PI / 2 + 0.05); this._box(f, 6, o.load, { under: true, line: o.line }); }
-    return { xm, H1 };
+    // o.detach(fn): builds fn's pieces as a group of their own, so that a mission can move them
+    const own = o.detach || ((fn) => { fn(); return null; }), out = { xm, H1, tz, hy };
+    out.trolley = own(() => {
+      k2.box(xm, H1 - 0.05, tz, 4.5, 0.5, 3.4, M.port.dark, { col: false }); for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.kit.gb.add(cyl(20), new THREE.Matrix4().compose(V(xm + sx * 2.1, H1 + 0.7, tz + sz * 1.3), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)), V(0.32, 0.2, 0.32)), M.rusty, 1.5); for (const sx of [-0.9, 0.9]) this.kit.gb.add(cyl(24), new THREE.Matrix4().compose(V(xm + sx, H1 + 0.4, tz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)), V(0.5, 0.5, 0.5)), M.port.dark, 1.5);
+      this.part(this.F(xm - 1.2, H1 - 0.3, tz - 3.1, 0), 'cranecab');
+    });
+    out.ropes = own(() => { for (const sx of [-0.9, 0.9]) for (const sz of [-0.42, 0.42]) for (const e of [-0.3, 0.3]) this.kit.tube(V(xm + sx, hy + 1.24, tz + sz + e), V(xm + sx, H1, tz + sz + e), 0.018, M.darkSteel, { seg: 5, cast: false }); });
+    out.spreader = own(() => this.part(this.F(xm, hy, tz, 0.05), 'spreader'));
+    if (o.load) out.load = own(() => this._box(this.F(xm, hy - 2.62, tz, Math.PI / 2 + 0.05), 6, o.load, { under: true, line: o.line }));
+    // a 40 ft box for the mission, and the spreader's arms run out to reach its corners
+    if (o.detach && o.long) {
+      out.arms = own(() => { const f = this.F(xm, hy, tz, 0); for (const s of [-1, 1]) { for (const z of [-0.28, 0.28]) f.box(s * 4.35, 0.37, z, 3.3, 0.2, 0.14, M.port.yellow); f.box(s * 5.95, 0.28, 0, 0.14, 0.36, 2.4, M.port.yellow); for (const z of [-1.12, 1.12]) { f.box(s * 5.95, 0.08, z, 0.2, 0.16, 0.2, M.port.dark); f.cyl(s * 5.95, -0.03, z, 0.03, 0.22, M.port.dark, { seg: 10 }); } } });
+      out.long = own(() => this._box(this.F(xm, hy - 2.62, tz, Math.PI / 2), 12, o.long, { under: true, line: o.line }));
+    }
+    return out;
   }
 
   /** the tug Kittiwake as a group of its own, afloat: { group, lamps }. K: the kit that hangs up drawings. Move the group; update(t) lets her ride the swell */

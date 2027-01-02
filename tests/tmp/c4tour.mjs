@@ -1,0 +1,21 @@
+// Chapter 4: every crate, document and mission object from where a player would use it: reachable on foot? in range? picture. Then how Hollis follows out of the station.
+import { chromium } from 'playwright';
+const E = process.env, ctx = await chromium.launchPersistentContext(E.PROFILE || 'test-profile', { headless: true, viewport: { width: 960, height: 540 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(), errs = [];
+page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message + (e.stack || '').split('\n').slice(1, 3).join(' ')));
+page.on('console', (m) => { if (/\[mission\]|zombie model/.test(m.text())) errs.push(m.text()); });
+await page.goto('http://127.0.0.1:5173/?map=pier9'); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 400000, polling: 300 });
+await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startChapter('ch4', false); g.player.god = true; g.input.locked = true; g.flashOn = false; });
+if (E.FOLLOW !== '0') {   // she follows while the player walks the way a player does, no infected
+  const tr = await page.evaluate(async () => { const g = window.__game, out = []; g.zombies.spawn && 0; window.__nav = new g.flow.constructor(g.level); const w = {}; const t0 = performance.now(); let last = 0; while (performance.now() - t0 < 16000) { await new Promise((r) => requestAnimationFrame(r)); for (const z of g.zombies.active) z.dead = z.dead; const P = g.player; window.__nav.update(57, 24, 0.1); window.__nav.waypoint(P.pos.x, P.pos.z, w, 0); P.yaw = Math.atan2(-(w.x - P.pos.x), -(w.z - P.pos.z)); if (Math.hypot(P.pos.x - 57, P.pos.z - 24) > 1) g.input.keys.add('KeyW'); else g.input.keys.delete('KeyW'); if (performance.now() - last > 1000) { last = performance.now(); const n = g.mission.npcs.hollis; out.push([P.pos.x, P.pos.z, n.pos.x, n.pos.y, n.pos.z, Math.hypot(n.vel.x, n.vel.z)].map((v) => +v.toFixed(1)).join(' ') + ' ' + n.mode + ' d' + n.distToPlayer?.toFixed(1)); } } g.input.keys.delete('KeyW'); return out; });
+  console.log('player x z | hollis x y z speed mode\n' + tr.join('\n'));
+}
+const list = await page.evaluate(() => { const g = window.__game, L = g.level, M = g.mission, ch = M.ch, N = window.__nav = new g.flow.constructor(L), out = []; L.events.crane(true, true, null, g); N.update(44.5, 12.5, 0.1);
+  const use = [...ch.pickups.map((p) => ({ ...p, n: p.id })), ...ch.steps.flatMap((s, i) => (s.points || []).map((p) => ({ ...p, n: 's' + i + '_' + p.label.replace(/\W/g, '') })))];
+  for (const p of use) { let b = null, bd = 99; for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) { const X = Math.floor(p.at[0]) + dx + 0.5, Z = Math.floor(p.at[2]) + dz + 0.5; if (!L.walkable(X - 0.5, Z - 0.5, 0)) continue; const y = L.floorH(X, Z, 0); if (Math.abs(y + 1 - p.at[1]) > 1.55) continue; if (!isFinite(N.distAt(X, Z, 0))) continue; const d = Math.hypot(X - p.at[0], Z - p.at[2]), s = Math.abs(d - 1.1) - (p.face ? 0.5 * ((X - p.at[0]) * p.face[0] + (Z - p.at[2]) * p.face[1]) / (d || 1) : 0); if (s < bd) { bd = s; b = [X, Z, y, d]; } } out.push([p.n, p.at, b && b.map((v) => +v.toFixed(2)), b && Math.round(N.distAt(b[0], b[1], 0))]); } return out; });
+for (const [n, at, b, d] of list) {
+  console.log(n, at.join(','), b ? `stand ${b[0]},${b[1]} y ${b[2]} at ${b[3]} m, walk ${d}` : 'NOT REACHABLE'); if (!b || E.PICS === '0') continue;
+  await page.evaluate(([b, a]) => { const g = window.__game, P = g.player; clearInterval(window.__h); g.weapons.stow = true; const px = b[0] + (b[0] - a[0]) * 0.35, pz = b[1] + (b[1] - a[2]) * 0.35, w = g.level.walkable(Math.floor(px), Math.floor(pz), 0); window.__h = setInterval(() => { P.vel.set(0, 0, 0); P.pos.set(w ? px : b[0], b[2], w ? pz : b[1]); P.yaw = Math.atan2(-(a[0] - P.pos.x), -(a[2] - P.pos.z)); P.pitch = Math.atan2(a[1] + 0.1 - P.pos.y - 1.62, Math.hypot(a[0] - P.pos.x, a[2] - P.pos.z)); for (const z of g.zombies.active) z.mesh.visible = false; }, 4); }, [b, at]);
+  await page.waitForTimeout(420); await page.screenshot({ path: `test-shots/tour_${n}.png` });
+}
+console.log(errs.length ? errs.slice(0, 8).join('\n') : 'no errors'); await ctx.close();

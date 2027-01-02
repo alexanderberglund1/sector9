@@ -231,6 +231,9 @@ button.primary:hover { background: rgba(190,40,24,.55); }
 #objective #ob-prog { font-family: 'Share Tech Mono', monospace; color: #ffcf7a; }
 #objective #ob-sub { font-size: 12px; letter-spacing: 2px; color: #b9c0b4; margin-top: 3px; min-height: 0; }
 #objective #ob-sub:empty { display: none; }
+#ob-clock { display: none; align-items: baseline; gap: 10px; margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(255,207,122,.22); font-size: 11px; letter-spacing: 3px; color: #b9c0b4; }
+#ob-clock.on { display: flex; } #ob-clock b { font: 400 25px/1 'Share Tech Mono', monospace; letter-spacing: 1px; color: #ffe2b0; text-shadow: 0 0 12px rgba(255,176,64,.35), 0 2px 6px #000; }
+#ob-clock.low b { color: #ff6a4c; text-shadow: 0 0 14px rgba(255,80,50,.6), 0 2px 6px #000; animation: obwarn 1s steps(2) infinite; }
 #objective.warn { border-left-color: #ff5a40; }
 #objective.warn #ob-sub { color: #ff8a70; animation: obwarn 1s steps(2) infinite; }
 @keyframes obwarn { 50% { opacity: .55; } }

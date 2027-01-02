@@ -14,11 +14,13 @@ const _wp = { x: 0, z: 0 };
 
 const DEF = { hp: 1, speed: [1.45, 1.45], dmg: 0, reach: 0, atkTime: 1, scale: [1, 1], gait: 'walk', stride: 1.38, mass: 1.2, radius: 0.3, score: 0, cash: 0 };
 
+const GRIP = { along: 0.117, up: 0.055 };     // where the sidearm lies in the hand
+
 const assets = {};
 /** geometry is built once per variant and kept for the session (about a second of work) */
 export function survivorAssets(variant) { return assets[variant] || (assets[variant] = buildZombieGeometry(variant)); }
 /** people sculpted in Blender (tools/blender/human.py) are fetched while the game loads; without the files the generated body is used */
-const SCULPTED = ['nurse'];
+const SCULPTED = ['nurse', 'captain'];
 export async function loadSurvivors(variants) {
   await Promise.all(variants.filter((v) => SCULPTED.includes(v) && !assets[v]).map(async (v) => { const m = await loadZombieModel(v); if (m) { m.variant.jaw = 0; assets[v] = m; } }));
 }
@@ -69,6 +71,13 @@ export class Survivor extends Zombie {
     this.b.chest.add(g); this.rifle = g;
   }
 
+  /** a sidearm in the right hand: the barrel runs on along the forearm, its top towards where the arm points when raised */
+  holdGun(gun) {
+    const a = armAngle(this.assets.variant), D = new THREE.Vector3(-Math.sin(a), -Math.cos(a), 0), Y = new THREE.Vector3(0, 0, 1), Z = D.clone().negate(), X = new THREE.Vector3().crossVectors(Y, Z);
+    gun.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+    gun.position.copy(D).multiplyScalar(GRIP.along).addScaledVector(Y, GRIP.up); gun.traverse((o) => { if (o.isMesh) o.castShadow = true; }); this.b.handR.add(gun); this.gun = gun;
+  }
+
   spawn(x, z, opts = {}) {
     super.spawn(x, z, { riseDur: 0, ...opts });
     survivorLook(this.material, this.look);
@@ -78,8 +87,18 @@ export class Survivor extends Zombie {
     this.mode = opts.mode || 'follow';     // 'follow' the player | 'path' lead along waypoints | 'hold' stay put
     this.path = opts.path || null; this.pathI = 0;
     this.hurtT = 0; this.fear = 0; this.look_ = 0; this.lookT = 0;
-    this.waiting = false; this.arrived = false; this.sit = 0;
+    this.waiting = false; this.arrived = false; this.sit = 0; this.aim = 0; this.aimK = 0; this.seat = null;
     this.mesh.visible = true;
+  }
+
+  /** sitting dead against something behind: legs out, chin on the chest, hands open in the lap */
+  slump(y = 0) {
+    const B = this.b; for (const b of this.bones) b.rotation.set(0, 0, 0); const a0 = armAngle(this.assets.variant), R = (n, x, yy = 0, z = 0) => B[n].rotation.set(x, yy, z);
+    B.hips.position.copy(B.hips.userData.restLocal); B.hips.position.y -= B.hips.userData.restLocal.y - 0.13;
+    R('hips', -0.28, 0, 0.03); R('spine', 0.14, 0.04, 0.05); R('chest', 0.16, 0.05, 0.06); R('neck', 0.42, 0.1, 0.1); R('head', 0.38, 0.18, 0.14);
+    R('thighL', -1.24, 0.1, 0.2); R('shinL', 0.16); R('footL', 0.3, 0.3, 0); R('thighR', -1.42, -0.1, -0.16); R('shinR', 0.72); R('footR', 0.2, -0.3, 0);
+    R('uarmL', -0.28, 0, -a0 * 0.72); R('farmL', -0.95, -0.35, 0); R('uarmR', -0.05, 0, a0 * 0.6); R('farmR', -0.35, 0.2, 0);
+    this.mesh.position.set(this.pos.x, y, this.pos.z); this.mesh.rotation.set(0, this.yaw, 0); this.mesh.visible = true; this.mesh.updateMatrixWorld(true);
   }
 
   get done() { return this.mode === 'path' && this.arrived; }
@@ -105,6 +124,10 @@ export class Survivor extends Zombie {
     this.stateT += dt;
     if (this.dead) { this._updateDeath(dt, ctx); return; }
     const P = ctx.player.pos, me = this.pos;
+    if (this.seat || this.mode === 'deck') {   // sitting wounded in a room, or standing on a deck: the mission places them
+      const S = this.seat; this.sit += ((S ? 1 : 0) - this.sit) * Math.min(1, dt * 6); if (S) { me.set(S[0], S[1], S[2]); this.yaw = S[3]; }
+      const dx = P.x - me.x, dz = P.z - me.z; this.distToPlayer = Math.hypot(dx, dz); this.fear += (0.1 - this.fear) * Math.min(1, dt); this.look_ += (clamp(this.distToPlayer < 9 ? angDiff(this.yaw, Math.atan2(dx, dz)) : 0, -1.1, 1.1) - this.look_) * Math.min(1, dt * 4); this._animate(dt, 0, ctx); return;
+    }
     if (this.mode === 'ride') { this.sit += (1 - this.sit) * Math.min(1, dt * 6); this.fear = 0.3; this._animate(dt, 0, ctx); return; }   // strapped in: the mission places it
     const L = ctx.level, fl = L.multi ? L.floorAt(me.x, me.y, me.z) : 0, same = !L.multi || L.floorAt(P.x, P.y, P.z) === fl;
     const pdx = P.x - me.x, pdz = P.z - me.z;
@@ -158,6 +181,7 @@ export class Survivor extends Zombie {
       if (d2 < rr * rr && d2 > 1e-6) { const d = Math.sqrt(d2); sx += (ex / d) * (rr - d) / rr * w; sz += (ez / d) * (rr - d) / rr * w; }
     };
     if (Math.abs(P.y - me.y) < 1.7) push(P.x, P.z, 0.85, 3);
+    for (const q of ctx.people || []) if (q !== this && q.active && !q.dead && Math.abs(q.pos.y - me.y) < 1.7) push(q.pos.x, q.pos.z, 1.15, 2.6);
     for (const z of ctx.zombies) if (!z.dead && z.active && !z.decor && Math.abs(z.pos.y - me.y) < 1.7) push(z.pos.x, z.pos.z, this.radius + z.radius + 0.1, 3);
 
     let ddx = tx - me.x, ddz = tz - me.z;
@@ -186,7 +210,17 @@ export class Survivor extends Zombie {
     else if (pd < 5) lookTo = angDiff(this.yaw, Math.atan2(pdx, pdz));
     else { if (this.lookT <= 0) { this.lookT = 1.5 + Math.random() * 3; this._idleLook = (Math.random() - 0.5) * 1.2; } lookTo = this._idleLook || 0; }
     this.look_ += (clamp(lookTo, -1.1, 1.1) - this.look_) * Math.min(1, dt * 5);
+    if (this.opts.armed) this._cover(dt, ctx, vlen);
     this._animate(dt, vlen, ctx);
+  }
+
+  /** opts.armed: { dmg, every, range } — too hurt to fight in the yard, but her sidearm still works */
+  _cover(dt, ctx, vlen) {
+    const A = this.opts.armed, me = this.pos; this.aim = Math.max(0, (this.aim || 0) - dt); this.shotT = (this.shotT ?? 1) - dt;
+    let t = null, td = A.range; for (const z of ctx.zombies) { if (z.dead || z.decor || !z.active || z.state === 'lie' || z.state === 'swim' || z.state === 'climb' || Math.abs(z.pos.y - me.y) > 2.5) continue; const d = Math.hypot(z.pos.x - me.x, z.pos.z - me.z); if (d < td) { td = d; t = z; } }
+    if (!t) return; this.aim = 0.7; const to = Math.atan2(t.pos.x - me.x, t.pos.z - me.z); this.yaw += angDiff(this.yaw, to) * Math.min(1, 7 * dt);
+    if (this.shotT > 0 || vlen > 2.4 || Math.abs(angDiff(this.yaw, to)) > 0.2 || !ctx.level.los(me.x, me.z, t.pos.x, t.pos.z, 1.5, me.y, t.pos.y)) return;
+    this.shotT = A.every * (0.8 + Math.random() * 0.5); this.kick = 1; ctx.onCover?.(this, t, A);
   }
 
   // ================================================================== human animation
@@ -250,12 +284,18 @@ export class Survivor extends Zombie {
     if (this.drive != null && !(fear > 0.8)) {   // one hand on the handle, the other on the edge of the desk
       B.uarmR.rotation.x = -0.62; B.farmR.rotation.x = -0.75; B.uarmL.rotation.x = -0.5; B.farmL.rotation.x = -0.6; B.uarmL.rotation.z += 0.12; A('spine', 0.08, 0, 0);
     }
+    if (this.opts.armed) {   // the sidearm held out in both hands
+      const k = this.aimK = (this.aimK || 0) + ((this.aim > 0 ? 1 : 0) - (this.aimK || 0)) * Math.min(1, dt * 9); this.kick = Math.max(0, (this.kick || 0) - dt * 6);
+      if (k > 0.01) for (const [L, sg] of [['L', 1], ['R', -1]]) { const u = B['uarm' + L].rotation, f = B['farm' + L].rotation; u.x += (-1.28 - this.kick * 0.12 - u.x) * k; u.z += (sg * -0.12 - u.z) * k; u.y += (sg * -0.42 - u.y) * k; f.x += (-0.28 - f.x) * k; f.y += (0 - f.y) * k; }
+    }
     if (this.sit > 0) {   // on a bench: thighs level, feet down, hands on the edge
       const k = this.sit; A('spine', 0.1 * k, 0, 0); for (const L of ['L', 'R']) { A('thigh' + L, -1.5 * k, 0, 0); A('shin' + L, 1.45 * k, 0, 0); A('uarm' + L, -0.35 * k, 0, 0); A('farm' + L, -0.7 * k, 0, 0); }
     }
     // wounded: the right hand stays pressed to the thigh wound instead of swinging
     const Wa = this.opts.wounded * (fear > 0.55 ? 0 : 1);
-    if (Wa > 0) { const r = B.uarmR.rotation; r.x = r.x * (1 - Wa) + 0.12 * Wa; B.farmR.rotation.x = B.farmR.rotation.x * (1 - Wa) - 0.55 * Wa; B.handR.rotation.x += 0.4 * Wa; }
+    if (Wa > 0 && this.opts.armed) {   // shot in the side: the left hand holds the dressing, unless she needs it to aim
+      const k = Wa * (1 - (this.aimK || 0)) / 0.75, u = B.uarmL.rotation, f = B.farmL.rotation; u.x += (0.18 - u.x) * k; u.z += (-a0 * 0.55 - u.z) * k; u.y += (-0.35 - u.y) * k; f.x += (-1.25 - f.x) * k; f.z += (-0.95 - f.z) * k; B.handL.rotation.x += -0.1 * k; A('spine', 0.05 * k, 0, -0.06 * k);
+    } else if (Wa > 0) { const r = B.uarmR.rotation; r.x = r.x * (1 - Wa) + 0.12 * Wa; B.farmR.rotation.x = B.farmR.rotation.x * (1 - Wa) - 0.55 * Wa; B.handR.rotation.x += 0.4 * Wa; }
     A('jaw', 0.01 + (fear > 0.7 ? 0.04 : 0), 0, 0);
     if (this.hurtT > 0) { const k = Math.sin((this.hurtT / 0.45) * Math.PI); A('spine', -0.25 * k, 0.2 * k, 0); A('head', -0.2 * k, 0, 0.15 * k); A('uarmL', -0.7 * k, 0, 0); A('uarmR', -0.7 * k, 0, 0); }
     this.mesh.position.set(this.pos.x, this.pos.y, this.pos.z);

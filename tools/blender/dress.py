@@ -32,7 +32,7 @@ def make(g, body_field, levels=2, gear=None):
         dv = np.minimum.reduce([np.where(ax > .14, .026 - L, .05), np.where(front, 1.318 + 1.30 * ax - y, 1.478 - y), y - (.925 + .012 * np.sin(x * 21))]); vest = sstep(0, .0016, dv); lift = lift * (1 - vest) + .0024 * vest + .0010 * line(dv - .004, .0032) * vest; seam = seam * (1 - vest); btn = btn * (1 - vest); zip_ = line(ax, .0042) * front * vest; lift = lift + .0008 * zip_
         band = np.minimum(np.minimum(np.abs(y - 1.010), np.abs(y - 1.140)), np.where(y > 1.140, np.abs(ax - .092 - .10 * np.maximum(y - 1.38, 0)), 9)); lift = lift + .0006 * vest * sstep(.0270, .0262, band)
     P += N * (.0006 * (fib - .5) + .0009 * (fuzz - .5) - .0010 * seam + lift + .0016 * btn)[:, None]
-    P += np.random.RandomState(3).normal(0, .0016 if KIND != 'nurse' else .0002, P.shape) * sstep(.25, 1, r)[:, None]          # frayed rim
+    P += np.random.RandomState(3).normal(0, .0016 if KIND not in ('nurse', 'captain') else .0002, P.shape) * sstep(.25, 1, r)[:, None]          # frayed rim
     base = np.tile(np.float32(LOOK[g]), (n, 1)) * (.62 + .30 * fib + .40 * F_(22, 3, 4.))[:, None]; mix = lambda a, b, t: a + (np.asarray(b, np.float32) - a) * np.clip(np.asarray(t), 0, 1)[:, None]
     if KIND == 'patient': u_ = (x + .5 * y) / .021 + (np.floor(y / .0182) % 2) * .5; base *= (1 - .55 * sstep(.0052, .0034, np.hypot((u_ % 1 - .5) * .021, (y / .0182 % 1 - .5) * .0182)))[:, None]          # the ward's printed dots
     if vest.any():
@@ -40,7 +40,9 @@ def make(g, body_field, levels=2, gear=None):
         hv = mix(hv, np.float32([.330, .420, .022]) * (.7 + .4 * fib)[:, None], sstep(.0270, .0262, band)); tape = sstep(.0172, .0166, band) * (1 - .85 * sstep(.60, .72, F_(30, 3, 77.))); hv = mix(hv, np.float32([.370, .380, .375]) * (.86 + .22 * (np.sin((x + y) * 1900) * np.sin((x - y) * 1900) > 0))[:, None], tape)
         hv = mix(hv, (.030, .030, .030), np.maximum(zip_, sstep(.0075, .0068, dv) * .9)); base = mix(base, hv, vest)
     base *= (1 - .45 * seam)[:, None]; base = mix(base, base.mean(1, keepdims=True) * np.float32([1.25, 1.2, 1.12]), .5 * sstep(.45, .7, F_(8, 3, 9.)))                                   # faded where it rubs
-    clean = .38 if KIND == 'nurse' else 1.
+    if KIND == 'captain':        # field uniform: brown and black-green patches over olive
+        c1, c2 = F_(8, 3, 41.) + .10 * (F_(40, 2, 5.) - .5), F_(10, 3, 83.) + .10 * (F_(44, 2, 9.) - .5); base = mix(base, np.float32([.070, .046, .026]) * (.66 + .5 * fib)[:, None], sstep(.535, .550, c1)); base = mix(base, np.float32([.026, .031, .020]) * (.66 + .5 * fib)[:, None], sstep(.575, .590, c2))
+    clean = .38 if KIND == 'nurse' else .55 if KIND == 'captain' else 1.
     dirt = clean * np.clip(sstep(.40, .68, F_(7, 4, 21.)) * .75 + sstep(.60, .05, y) * .75 + sstep(1.0, .86, y) * .25 * (g == 'shirt') + sstep(.4, 1, r) * .45, 0, 1); base = mix(base, base * np.float32([.36, .28, .19]), dirt); base = mix(base, (.045, .036, .022), .55 * sstep(.58, .74, F_(15, 4, 51.)))
     if KIND == 'drowned':        # soaked through: darker, with slime climbing up from the hems and salt dried white along the folds
         base = base * .72; base = mix(base, (.040, .054, .022), np.clip(sstep(.42, .66, F_(9, 4, 14.)) * .7 + sstep(.75, .25, y) * .35, 0, .85)); base = mix(base, (.25, .26, .235), .35 * sstep(.62, .78, F_(20, 3, 61.)))

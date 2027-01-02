@@ -4,7 +4,7 @@
 // tracers, casings, grenades.
 import * as THREE from 'three';
 import { loadModelFiles, modelFile } from './modelfile.js';
-import { MODEL_BUILDERS, buildRound, weaponMaterials, buildGrenadeMesh, buildThrowHand } from './models.js';
+import { MODEL_BUILDERS, buildRound, weaponMaterials, buildGrenadeMesh, buildThrowHand, buildSignalHand } from './models.js';
 import { dress, partMods, PARTS } from './attach.js';
 import { paint } from './finishes.js';
 
@@ -46,6 +46,9 @@ export const WEAPONS = {
     spread: 0.0045, hip: 0.022, move: 0.02, recoil: [0.0075, 0.008], vmKick: 0.022, pen: 1, range: [14, 38], head: 2, price: 2200, ammoPrice: 40, flash: 0.8, desc: 'Heavy .45 at nineteen rounds a second, with the kick aimed straight back. Empties fast, and so does the room.' },
   s17: { name: 'S-17 BATTLE RIFLE', slot: 18, model: 's17', snd: 's17', dmg: 104, rpm: 480, auto: true, mag: 20, reserve: 100, maxReserve: 200, reload: 2.4, reloadEmpty: 2.95,
     spread: 0.0014, hip: 0.036, move: 0.036, recoil: [0.031, 0.012], vmKick: 0.058, pen: 4, range: [45, 110], head: 2.4, price: 2600, ammoPrice: 48, flash: 1.3, desc: 'Full-power 7.62 with a clear prism sight. Twenty rounds that each count, through three bodies and still going.' },
+  // belt: fed from a box on its left; heavy: slow to raise, slow to aim, and it slows you down
+  l60: { name: 'L-60 LIGHT MACHINE GUN', slot: 20, model: 'l60', snd: 'l60', dmg: 68, rpm: 620, auto: true, mag: 100, reserve: 200, maxReserve: 300, reload: 5.2, reloadEmpty: 6.0, belt: true, heavy: 0.86,
+    spread: 0.0034, hip: 0.042, move: 0.045, recoil: [0.0155, 0.0125], vmKick: 0.04, pen: 3, range: [35, 90], head: 2, price: 2900, ammoPrice: 90, flash: 1.3, desc: 'A hundred linked rounds of 7.62. Nothing holds open ground like it, but it is heavy and the belt takes its time.' },
   md12: { name: 'MD-12 MEDICAL SHOTGUN', slot: 19, model: 'md12', snd: 'as20', dmg: 22, pellets: 9, rpm: 210, auto: false, mag: 10, reserve: 60, maxReserve: 100, reload: 2.3, reloadEmpty: 2.75, inject: { heal: 45, fill: 1300 },
     spread: 0.044, hip: 0.058, move: 0.025, recoil: [0.055, 0.018], vmKick: 0.085, pen: 2, range: [7, 19], head: 1.6, price: 2100, ammoPrice: 36, flash: 1.2, hint: 'X OR MIDDLE MOUSE INJECTS THE SERUM', desc: 'Self-loading 12 gauge with a serum vial. Clear the room, then patch yourself up with what it cost them.' },
   // drum: turns one chamber after every shot; rounds go in one at a time at the port on its left
@@ -58,12 +61,14 @@ export const WEAPONS = {
   r203: { name: 'R-203 RIFLE & LAUNCHER', slot: 13, model: 'r203', snd: 'r203', dmg: 42, rpm: 620, auto: true, mag: 30, reserve: 150, maxReserve: 270, reload: 2.4, reloadEmpty: 2.85, tube: { reserve: 6, max: 12, price: 18, load: 2.5 },
     spread: 0.0022, hip: 0.03, move: 0.032, recoil: [0.0175, 0.0095], vmKick: 0.037, pen: 2, range: [28, 75], head: 2.2, price: 1500, ammoPrice: 34, flash: 1.05, hint: 'X OR MIDDLE MOUSE FIRES THE LAUNCHER', desc: 'A service rifle with a 40 mm tube underneath. X or middle mouse fires the grenade, and loads the next one.' },
 };
-const ORDER = ['pistol', 'smg', 'md7', 'pdw', 'v45', 'shotgun', 'dbarrel', 'as20', 'md12', 'rifle', 'ak', 's17', 'r203', 'sniper', 'am50', 'revolver', 'lever', 'launcher', 'm32'];
+const ORDER = ['pistol', 'smg', 'md7', 'pdw', 'v45', 'shotgun', 'dbarrel', 'as20', 'md12', 'rifle', 'ak', 's17', 'l60', 'r203', 'sniper', 'am50', 'revolver', 'lever', 'launcher', 'm32'];
 /** guns only the survival terminal sells: their models are fetched once the menu is up, not during loading */
-const LATE = ['launcher', 'pdw', 'dbarrel', 'ak', 'lever', 'md7', 'r203', 'm32', 'as20', 'am50', 'v45', 's17', 'md12'];
+const LATE = ['launcher', 'pdw', 'dbarrel', 'ak', 'lever', 'md7', 'r203', 'm32', 'as20', 'am50', 'v45', 's17', 'l60', 'md12'];
 const _Z = new THREE.Vector3(0, 0, 1), _F = new THREE.Vector3(0, 0, -1);
 const _v = new THREE.Vector3(), _u = new THREE.Vector3();
 const INJECT = 1.5;   // seconds the MD-7's needle takes
+/** a hand's way through keyframes [k, x, y, z] */
+const along = (K, k, out) => { let i = 0; while (i < K.length - 2 && k > K[i + 1][0]) i++; const a = K[i], b = K[i + 1], s = ss(a[0], b[0], k); return out.set(a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s, a[3] + (b[3] - a[3]) * s); };
 const ZONE_MUL = { head: 1, torso: 1, arms: 0.65, legs: 0.72 };
 
 function flashTexture() {
@@ -117,6 +122,7 @@ export class WeaponSystem {
     this.explLight.layers.enableAll();
     this.scene.add(this.explLight);
     this.grenadeMeshes = [];
+    this.sig = null; this.signalHand = null;   // the signal pistol of chapter 4 (signal())
     this.throwHand = buildThrowHand(this.M); this.throwHand.visible = false; this.root.add(this.throwHand);
     this.grenades = [];
     this._got = new Set(); this._lateQ = Promise.resolve();   // guns fetched after the start, see need()
@@ -150,6 +156,24 @@ export class WeaponSystem {
     if (!this._parts0) { await loadModelFiles(['attach']); this._parts0 = true; for (const q of ORDER) if (this.parts[q]) this._dress(q); }
     await loadModelFiles([k]); if (!modelFile(k)) { setTimeout(() => this._got.delete(k), 5000); return; }   // no connection: try again when it is wanted
     this._mount(k); await new Promise((r) => setTimeout(r, 60));
+  }
+  /** the gun goes down, a hand brings up the signal pistol, aims it at the sky and fires once: fire() is called at the shot */
+  signal(fire) {
+    if (!this.signalHand) { const h = buildSignalHand(this.M); if (!h) return fire(); this.signalHand = h; this.root.add(h);
+      // its own flash: red, straight out of the barrel
+      const fl = this.flash.clone(), m = this.flashMat.clone(); m.color.setRGB(9, 2.2, 1.1); fl.traverse((o) => { if (o.isMesh) { o.material = m; o.layers.set(1); o.frustumCulled = false; } }); fl.position.set(0, 0.0405, -0.145); fl.scale.setScalar(1.7); fl.children[1].position.z = fl.children[2].position.z = -0.045; fl.visible = false; h.add(fl); h.userData.flash = fl; }
+    if (this.state === 'reload' || this.state === 'throw') this.state = 'ready';
+    this.sig = { t: 0, fire };
+  }
+  _signal(dt) {
+    const S = this.sig, H = this.signalHand; if (!S) { if (H) H.visible = false; return 0; }
+    S.t += dt; const t = S.t; if (S.fire && t > 1.02) { const f = S.fire; S.fire = null; S.shot = 0; f(); const F = H.userData.flash; F.rotation.z = Math.random() * 6.28; H.updateWorldMatrix(true, false); const at = H.localToWorld(F.position.clone()), dir = new THREE.Vector3(0, 0, -1).transformDirection(H.matrixWorld); this.fx.muzzleSmoke(at, dir, 4); } if (S.shot != null) S.shot += dt;
+    const up = ss(0.28, 0.78, t) * (1 - ss(2.05, 2.5, t)), kick = S.shot != null ? Math.exp(-S.shot * 7) * Math.min(1, S.shot * 60) : 0;
+    H.visible = up > 0.002; H.position.set(0.20 - up * 0.075, -0.52 + up * 0.345 - kick * 0.012 + Math.sin(t * 2.1) * 0.0015, -0.30 - up * 0.12 + kick * 0.045);
+    H.rotation.set(-0.5 + up * 1.17 + kick * 0.24, 0.10 * up, 0.05 - up * 0.10, 'YXZ');
+    H.userData.flash.visible = S.shot != null && S.shot < 0.09; if (S.shot != null) { this.muzzleLight.position.copy(H.localToWorld(H.userData.flash.position.clone())); this.muzzleLight.color.setRGB(1, 0.2, 0.08); this.muzzleLight.intensity = Math.max(0, 1 - S.shot / 0.45) * 26; }
+    if (t > 2.6) { this.sig = null; H.visible = false; this.muzzleLight.color.set(0xffb070); this.muzzleLight.intensity = 0; }
+    return ss(0, 0.26, t) * (1 - ss(2.3, 2.6, t));
   }
   /** every gun there is (tests) */
   loadLate() { return this.need(LATE); }
@@ -270,14 +294,14 @@ export class WeaponSystem {
 
   // ======================================================================= update
   update(dt, input, P, time, bob) {
-    const d = this.def, a = this.ammo[this.cur];
+    const d = this.def, a = this.ammo[this.cur], swap = this.mods.swap * (d.heavy ? 0.5 : 1);   // a machine gun takes its time
     const cam = this.camera;
     if (!this._got.has(this.cur)) this.need([this.cur]);
     this.t += dt;
     this.fireCd -= dt; this.sinceShot += dt;
 
     // ---- input
-    if (!P.dead && input.locked && !this.stow) {
+    if (!P.dead && input.locked && !this.stow && !this.sig) {
       this.slots().forEach((k, i) => { if (input.hit('Digit' + (i + 1))) this.switchTo(k); });
       if (input.mouse.wheel) this.cycle(input.mouse.wheel > 0 ? 1 : -1);
       if (input.hit('KeyR')) this.reload();
@@ -289,9 +313,9 @@ export class WeaponSystem {
     // ---- state machine
     switch (this.state) {
       case 'holster':
-        if (this.t > 0.22 / this.mods.swap) { this.models[this.cur].groups.body.visible = false; this.cur = this.next; this.next = null; this.models[this.cur].groups.body.visible = true; this.state = 'draw'; this.t = 0; }
+        if (this.t > 0.22 / swap) { this.models[this.cur].groups.body.visible = false; this.cur = this.next; this.next = null; this.models[this.cur].groups.body.visible = true; this.state = 'draw'; this.t = 0; }
         break;
-      case 'draw': if (this.t > 0.38 / this.mods.swap) this.state = 'ready'; break;
+      case 'draw': if (this.t > 0.38 / swap) this.state = 'ready'; break;
       case 'reload': this._updateReload(dt); break;
       case 'tube': this._updateTube(d, a); break;
       case 'inject': this._updateInject(d, P); break;
@@ -315,15 +339,15 @@ export class WeaponSystem {
     if (P.dead) this.state = 'dead';
 
     // ---- firing
-    const trig = input.locked && input.mouse.left && !P.dead && !this.stow;
-    const trigP = input.locked && input.mouse.leftPressed && !P.dead && !this.stow;
+    const trig = input.locked && input.mouse.left && !P.dead && !this.stow && !this.sig;
+    const trigP = input.locked && input.mouse.leftPressed && !P.dead && !this.stow && !this.sig;
     if (this.state === 'reload' && d.shellReload && trigP && a.mag > 0) { this.state = 'ready'; }  // interrupt shell reload
     if (this.state === 'tube' && trigP && a.mag > 0 && this.t < d.tube.load * 0.3) this.state = 'ready';   // zombies come first
-    const altP = !!(d.tube || d.inject) && input.locked && !P.dead && !this.stow && !P.sprinting && this.state === 'ready' && (input.mouse.middlePressed || input.hit('KeyX'));
+    const altP = !!(d.tube || d.inject) && input.locked && !P.dead && !this.stow && !this.sig && !P.sprinting && this.state === 'ready' && (input.mouse.middlePressed || input.hit('KeyX'));
     if (altP && d.tube) { if (a.tube > 0) { if (this.fireCd <= 0) { this._fire(P, false, true); this.firing = true; } } else if (!this._loadTube()) this.audio.play('dry', null, { vol: 0.6 }); }
     if (altP && d.inject) this._inject(P);
     if (this.state === 'ready' && d.tube && !a.tube && a.tres > 0 && !trig && !this.adsWant && this.sinceShot > 2.5) this._loadTube();
-    const bothP = !!d.both && input.locked && !P.dead && !this.stow && (input.mouse.middlePressed || input.hit('KeyX'));
+    const bothP = !!d.both && input.locked && !P.dead && !this.stow && !this.sig && (input.mouse.middlePressed || input.hit('KeyX'));
     this.firing = false;
     if (this.state === 'ready' && ((d.auto ? trig : trigP) || bothP) && this.fireCd <= 0 && !P.sprinting) {
       if (a.mag > 0) {
@@ -336,7 +360,7 @@ export class WeaponSystem {
     if (this.state === 'ready' && a.mag === 0 && a.res > 0 && !trig && this.fireCd < -0.15) this.reload();
 
     // ---- ADS
-    this.ads = damp(this.ads, this.adsWant ? 1 : 0, d.scope ? 11 : 14, dt);
+    this.ads = damp(this.ads, this.adsWant ? 1 : 0, d.scope ? 11 : d.heavy ? 7 : 14, dt);
     P.ads = this.ads;
     const zoom = d.scope ? (this.ads > 0.85 ? d.scope : 1 + (0.25 * this.ads)) : 1 + 0.28 * this.ads;
     this.zoom = zoom;
@@ -393,6 +417,13 @@ export class WeaponSystem {
       S('open', 0.1, 'breakOpen'); S('in', 0.57, d.breaks === 'shells' ? 'shellIn' : 'roundIn', 0.95); S('shut', 0.8, 'breakShut', 1);
       if (!this._snd.cases && k > 0.17) { this._snd.cases = 1; this.spent = d.mag - a.mag; for (let i = 0; i < this.spent; i++) this._kickCase(i, d); }
       if (!this._snd.ammo && k > 0.62) { this._snd.ammo = 1; const take = Math.min(d.mag - a.mag, a.res); a.mag += take; a.res -= take; this.barrel = 0; }
+      if (k >= 1) this.state = 'ready';
+      return;
+    }
+    if (d.belt) {   // cover up, old box off, new box on, belt into the feedway, cover down, charge it if it ran dry
+      S('open', 0.1, 'coverOpen'); S('out', 0.25, 'magOut', 0.9); S('in', 0.5, 'magIn', 1); S('lay', 0.61, 'beltLay', 0.9); S('shut', 0.785, 'coverShut', 1);
+      if (!this._snd.ammo && k > 0.72) { this._snd.ammo = 1; const take = Math.min(d.mag - a.mag, a.res); a.mag += take; a.res -= take; }
+      if (this.reloadEmpty) { S('bb', 0.875, 'boltBack', 0.95); S('bf', 0.925, 'boltFwd', 0.95); }
       if (k >= 1) this.state = 'ready';
       return;
     }
@@ -801,7 +832,7 @@ export class WeaponSystem {
 
   // ------------------------------------------------------------------ animation
   _animate(dt, input, P, time, bob) {
-    const d = this.def, m = this.model, G = m.groups, R = m.rest;
+    const d = this.def, m = this.model, G = m.groups, R = m.rest, swap = this.mods.swap * (d.heavy ? 0.5 : 1);
     const cam = this.camera;
     // vm root follows camera exactly
     this.root.position.copy(cam.position); this.root.quaternion.copy(cam.quaternion);
@@ -852,10 +883,17 @@ export class WeaponSystem {
 
     // state-specific
     const t = this.t;
-    let tubeW = null, lhand = null, magOff = null, magVis = true, magRock = 0, throwPose = -1, wheel = null, brk = null, gate = null, lev = 0;
-    if (this.state === 'holster') { const k = ss(0, 0.22 / this.mods.swap, t); py -= k * 0.25; rx -= k * 0.8; }
-    else if (this.state === 'draw') { const k = 1 - ss(0, 0.38 / this.mods.swap, t); py -= k * 0.25; rx -= k * 0.8; rz += k * 0.3; }
-    else if (this.state === 'reload' && !d.shellReload && !d.wheel && !d.breaks) {
+    let tubeW = null, lhand = null, magOff = null, magVis = true, magRock = 0, throwPose = -1, wheel = null, brk = null, gate = null, lev = 0, belt = null;
+    if (this.state === 'holster') { const k = ss(0, 0.22 / swap, t); py -= k * 0.25; rx -= k * 0.8; }
+    else if (this.state === 'draw') { const k = 1 - ss(0, 0.38 / swap, t); py -= k * 0.25; rx -= k * 0.8; rz += k * 0.3; }
+    else if (this.state === 'reload' && d.belt) {
+      // laid over to show its left side and the feedway; it sinks under the new box and jumps when the cover is slapped shut
+      const k = clamp(t / this.reloadDur, 0, 1), q = ss(0, 0.09, k) * (1 - ss(0.86, 1, k)), T = m.beltPose, sag = bump(0.45, 0.56, k), slap = bump(0.765, 0.84, k), pull = this.reloadEmpty ? bump(0.85, 0.94, k) : 0;
+      px += T.x * q; py += T.y * q - sag * 0.014 - slap * 0.012; pz += T.z * q + pull * 0.012; rx += T.rx * q + sag * 0.03 - slap * 0.05; ry += T.ry * q; rz += T.rz * q + sag * 0.04 - pull * 0.05;
+      belt = { k, cover: ss(0.075, 0.16, k) * (1 - ss(0.72, 0.785, k)) };
+      magOff = _u.copy(m.magDrop).multiplyScalar(ss(0.25, 0.35, k) * (1 - ss(0.42, 0.505, k))).clone(); magVis = !(k > 0.35 && k < 0.42);
+      if (G.lhand) lhand = along(m.beltHand, k, new THREE.Vector3()).add(R.lhand);
+    } else if (this.state === 'reload' && !d.shellReload && !d.wheel && !d.breaks) {
       const k = clamp(t / this.reloadDur, 0, 1);
       const tilt = ss(0, 0.15, k) * (1 - ss(0.85, 1, k));
       rz += tilt * 0.55; rx += tilt * 0.22; px -= tilt * 0.03; py -= tilt * 0.02; ry += tilt * 0.12;
@@ -975,6 +1013,7 @@ export class WeaponSystem {
     if (G.fluid) G.fluid.scale.z = Math.max(0.015, this.serum);
     if (d.lever && G.lever) this._lever(G, R, m, lev, gate);
     if (d.drum && G.cyl) this._drum(G, R, gate, dt);
+    if (d.belt && G.b0) this._belt(G, R, belt, magOff);
     if (!gate) this.gateK = 0;
     // a carrier that runs with every shot; its handle is pulled back once on an empty reload
     if (G.carrier) {
@@ -984,6 +1023,8 @@ export class WeaponSystem {
     if (G.mag) { G.mag.position.copy(R.mag).add(magOff || new THREE.Vector3()); G.mag.visible = magVis; if (m.magRock) G.mag.rotation.x = magRock; }
     if (G.lhand) G.lhand.position.copy(lhand || R.lhand);
     if (this.cur === 'sniper' && G.bolt && this.state !== 'reload' && this.state !== 'action') { G.bolt.rotation.z = 0; G.bolt.position.z = R.bolt.z; }
+
+    { const k = this._signal(dt); if (k > 0) { py -= k * 0.34; px += k * 0.05; rx -= k * 0.5; } }   // the gun is out of the way while the signal pistol is up
 
     // test hook: hold a fixed pose ({x, y, z, rx, ry, rz}) for screenshots of the model
     if (this.inspect) { const I = this.inspect; px = I.x; py = I.y; pz = I.z; rx = I.rx || 0; ry = I.ry || 0; rz = I.rz || 0; }
@@ -1031,6 +1072,20 @@ export class WeaponSystem {
     const come = ss(0.34, 0.5, k), push = ss(0.52, 0.62, k), leave = ss(0.63, 0.73, k), low = 1 - come + leave;
     LH.position.copy(R.loadhand); LH.position.x -= low * 0.13; LH.position.y -= low * 0.2; LH.position.z += low * 0.05 - push * 0.02 * (1 - leave);
     G.fresh0.position.copy(R.fresh0); if (k < 0.62) G.fresh0.position.add(LH.position).sub(R.loadhand); else G.fresh0.position.z -= 0.02 * (1 - ss(0.78, 0.86, k));
+  }
+
+  /** belt: b0 lies in the feedway, b8 in the mouth of the box. Every shot moves each round one place on; the last nine go one by one. w = { k, cover } while reloading */
+  _belt(G, R, w, off) {
+    const mag = this.ammo[this.cur].mag, k = w ? w.k : 1, step = 1 - ss(0, 0.075, this.sinceShot), lay = w ? ss(0.56, 0.68, k) : 1, fresh = w && k > 0.35 && k < 0.72;
+    if (G.cover) G.cover.rotation.x = -1.18 * (w ? w.cover : 0);
+    const n = !w || k < 0.35 || k >= 0.72 ? mag : Math.min(this.def.mag, mag + this.ammo[this.cur].res), L = R.b8;
+    for (let i = 0; i < 9; i++) {
+      const b = G['b' + i], a = R['b' + i], c = R['b' + Math.min(8, i + 1)], s = w ? 0 : step;
+      b.visible = i < n && !(w && k > 0.35 && k < 0.42);
+      b.position.set(a.x + (c.x - a.x) * s, a.y + (c.y - a.y) * s - (i === 8 ? 0.012 * s : 0), a.z);
+      if (fresh && lay < 1) { const u = 8 - i; b.position.set(L.x - 0.004 * (u % 2) + (a.x - L.x) * lay, L.y + 0.0045 * u + (a.y - L.y - 0.0045 * u) * lay + Math.sin(lay * Math.PI) * 0.012 * u / 8, a.z); }   // it lies folded on the box, then a hand draws it over
+      if (w && off && k < 0.56) b.position.add(k < 0.35 && i < 8 ? _v.copy(off).multiplyScalar(ss(0.25, 0.29, k)) : off);
+    }
   }
 
   /** lever gun: the lever swings with the right hand in its loop, the bolt slides back, the hammer cocks; rounds go in at the gate */

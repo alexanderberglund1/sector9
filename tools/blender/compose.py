@@ -3,7 +3,7 @@ shown in the live window. headless Blender: compose.py -- <view,...>"""
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy, numpy as np, time, ghoul, shots, dress, livemesh
 from concurrent.futures import ThreadPoolExecutor
-W = os.environ['WORK']; T = time.time(); views = sys.argv[sys.argv.index('--') + 1].split(','); shots.new(); B = ghoul.Walker(); parts = {}; gear = B.gear if B.gear.ops and ghoul.KIND in ('riot', 'nurse', 'lineman', 'drowned') else None
+W = os.environ['WORK']; T = time.time(); views = sys.argv[sys.argv.index('--') + 1].split(','); shots.new(); B = ghoul.Walker(); parts = {}; gear = B.gear if B.gear.ops and ghoul.KIND in ('riot', 'nurse', 'captain', 'lineman', 'drowned') else None
 z = np.load(f'{W}/Walker_hi.npz'); parts['body'] = (z['P'], z['q'], z['C'], z['R'])
 f = lambda P: B.h.at(P)
 for g in ghoul.K['garments']:

@@ -87,6 +87,8 @@ export const VARIANTS = {
   soldier:  { height: 1.01, girth: 1.04, arm: 1.0, leg: 1.0, gaunt: 0.0, belly: 0.0, mouth: 0, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 83, human: 1, gear: 'soldier' },
   // Tess Hollis, the last nurse of St. Aldric: scrubs, surgical mask, theatre cap (sculpted in Blender: kinds.py)
   nurse:    { height: 0.95, girth: 0.86, arm: 1.0, leg: 1.0, gaunt: 0.0, belly: 0.0, mouth: 0, legsMissing: false, hair: 0.0, growths: 0, female: 1, seed: 29, human: 1 },
+  // Captain Mara Okoye of Checkpoint Four, and Sergeant Reyes: helmet, dust scarf, plate carrier (sculpted in Blender: human.py)
+  captain:  { height: 0.99, girth: 0.92, arm: 1.0, leg: 1.0, gaunt: 0.0, belly: 0.0, mouth: 0, legsMissing: false, hair: 0.0, growths: 0, female: 1, seed: 61, human: 1, gear: 'soldier' },
   // Marrow Creek's police, turned in their riot kit: helmet, raised visor, armour, shin guards (shield and baton: riotgear.js)
   riot:     { height: 1.02, girth: 1.1, arm: 1.0, leg: 1.0, gaunt: 0.15, belly: 0.25, mouth: 0.8, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 97, gear: 'riot' },
   boss:     { height: 1.0, girth: 1.7, arm: 1.3, leg: 0.95, gaunt: 0.0, belly: 0.6, mouth: 1.2, legsMissing: false, hair: 0.0, growths: 9, female: 0, seed: 67, barefoot: 1 },

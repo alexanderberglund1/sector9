@@ -1,0 +1,8 @@
+// how high above the floor the lowest point of each person's skin is, standing (and the walker, to compare)
+import { chromium } from 'playwright';
+const ctx = await chromium.launchPersistentContext('test-profile', { headless: true, viewport: { width: 640, height: 360 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(); await page.goto('http://127.0.0.1:5173/?map=pier9'); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 300000, polling: 300 });
+await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startChapter('ch4', false); g.input.locked = true; g.player.god = true; const K = g.mission.constructor; g.mission.dispose(); g.zombies.clear(); g.player.pos.set(100.6, 0, 106.4); g.mission = new K(g, g.chapter, 17, []); g.mission.start(); });
+await page.waitForTimeout(3000);
+console.log(await page.evaluate(() => { const g = window.__game, V = g.player.pos.constructor, out = []; for (const n of [g.mission.npc, ...g.mission.mates]) { let lo = 9, hi = -9, sk = []; n.mesh.updateMatrixWorld(true); n.mesh.traverse((o) => { if (o.isSkinnedMesh) sk.push(o); }); const o = sk.find((s) => s.visible) || n.mesh, v = new V(), P = o.geometry?.attributes.position; if (!P || !o.getVertexPosition) { out.push(n.id + ' no skin ' + o.type); continue; } for (let i = 0; i < P.count; i += 2) { o.getVertexPosition(i, v); v.applyMatrix4(o.matrixWorld); lo = Math.min(lo, v.y); hi = Math.max(hi, v.y); } out.push(`${n.id} floor ${g.level.floorH(n.pos.x, n.pos.z, 0).toFixed(3)} pos ${n.pos.y.toFixed(3)} lowest ${lo.toFixed(3)} highest ${hi.toFixed(3)}`); } return out.join('\n'); }));
+await ctx.close();

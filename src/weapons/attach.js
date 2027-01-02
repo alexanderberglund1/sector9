@@ -29,6 +29,7 @@ export const FIT = {
   am50: { parts: ['hot'] },
   v45: { parts: ['sup', 'comp', 'hot'], muzzle: { y: 0.019, z: -0.236 } },
   s17: { parts: ['sup', 'comp', 'hot'], muzzle: { y: 0.058, z: -0.588 } },
+  l60: { parts: ['comp', 'hot'], muzzle: { y: 0.05, z: -0.63 } },
   md12: { parts: ['hot'] },
   dbarrel: { parts: ['choke', 'action', 'hot'], muzzle: { y: 0.0555, z: -0.633, s: 0.9, x: 0.0125, on: 'barrels' } },
   launcher: { parts: ['action', 'hot'] },

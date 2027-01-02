@@ -33,7 +33,7 @@ import { CLASSES, CLASS_ORDER, TIERS, WEAPON_CLASS, unlockLevel, progress, loadP
 const $ = (id) => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
 /** how hard each gun is on arms and legs, on top of its damage */
-const SEVER = { pistol: 0.5, pdw: 0.5, smg: 0.6, md7: 0.6, rifle: 1, r203: 1, ak: 1.15, s17: 1.4, v45: 0.6, shotgun: 1.6, dbarrel: 2.2, as20: 1.4, md12: 1.4, revolver: 1.8, lever: 2, sniper: 3, am50: 4, launcher: 2, m32: 2 };
+const SEVER = { pistol: 0.5, pdw: 0.5, smg: 0.6, md7: 0.6, rifle: 1, r203: 1, ak: 1.15, s17: 1.4, l60: 1.1, v45: 0.6, shotgun: 1.6, dbarrel: 2.2, as20: 1.4, md12: 1.4, revolver: 1.8, lever: 2, sniper: 3, am50: 4, launcher: 2, m32: 2 };
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _fr = new THREE.Frustum(), _pm = new THREE.Matrix4();
 
@@ -111,7 +111,7 @@ export class Game {
     this.world = new World(this.pipeline, this.q, this.map);
     await loadModelFiles(this.map.models || []);   // built into the level, so needed first
     const extra = loadModelFiles(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => c.models || []));   // the helicopter
-    const people = loadSurvivors(this._people());
+    const people = Promise.all([loadSurvivors(this._people()), loadModelFiles([...new Set(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => c.models || []))])]);   // models: things only a chapter needs
     await this.world.build((p, l) => prog(p * 0.78, l));
     this.level = this.world.level;
     this.scene = this.world.scene;
@@ -247,7 +247,7 @@ export class Game {
     this.flashOn = true; this.flashI = 0; this.flashDir = new THREE.Vector3(0, 0, -1);
   }
 
-  _people() { return [...new Set(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => Object.values(c.npcs || {}).map((n) => n.variant || 'soldier')))]; }
+  _people() { return [...new Set(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => [...Object.values(c.npcs || {}), ...(c.bodies || [])].map((n) => n.variant || 'soldier')))]; }
 
   /** the living people of this map's chapters: their bodies are built (and their shader compiled) while loading, not at the chapter's first frame */
   _castWarm() {
@@ -739,7 +739,7 @@ export class Game {
   }
 
   /** the campaign has no shop: you play it with your class's own guns and the sidearm */
-  _classOwns(k) { return k === 'pistol' || this.mods.extraStart.includes(k) || (!!campaign.found?.[k] && WEAPON_CLASS[k] === progress.selected); }
+  _classOwns(k) { return k === 'pistol' || (!!this.chapter && campaign.lent?.[k] === this.chapter.id) || this.mods.extraStart.includes(k) || (!!campaign.found?.[k] && WEAPON_CLASS[k] === progress.selected); }
 
   /** a chapter start or a retry: every gun you own is full, magazine and reserve; l: grenades, armor and the gun in hand carried from the previous chapter */
   _applyLoadout(l) {
@@ -760,7 +760,7 @@ export class Game {
     if (this._switching) return;
     if (ch.map !== this.map.id) { this._travel(ch.map, `CHAPTER ${ch.num}`, ch.title).then(() => { this.startChapter(id, fromCheckpoint); this._arrive(); }); return; }
     const cp = fromCheckpoint && campaign.checkpoint?.chapter === id ? campaign.checkpoint : null;
-    this.chapter = ch;
+    this.chapter = ch; if (!cp) campaign.lent = {}; if (ch.guns) this.weapons.need(ch.guns);   // guns everybody gets to use in this chapter
     this._cpDiff = cp?.diff || campaign.difficulty;
     this.campaignDiff = DIFFICULTY[this._cpDiff] || DIFFICULTY.standard;
     this.startRun('campaign', cp?.snap || null);
@@ -770,7 +770,7 @@ export class Game {
       this._applyLoadout(campaign.carry?.[ch.id]);
     } else this._applyLoadout(null);
     this._clockMark = this.stats.time;
-    this.mission = new Mission(this, ch, cp ? cp.step : 0, cp?.taken || [], cp?.used || []);
+    this.mission = new Mission(this, ch, cp ? cp.step : 0, cp?.taken || [], cp?.used || [], cp?.clock ?? null);
     this.mission.start();
     this._warmUp(this.mission.warmObjects(), false);
     this._lastObj = null;
@@ -778,8 +778,8 @@ export class Game {
     else this.message(`CHAPTER ${ch.num}`, ch.title, 4.5);
   }
 
-  saveCheckpoint(step, taken = [], used = []) {
-    campaign.checkpoint = { chapter: this.chapter.id, step, taken, used, diff: this._cpDiff, snap: this._snapshot(), savedAt: Date.now() };
+  saveCheckpoint(step, taken = [], used = [], clock = null) {
+    campaign.checkpoint = { chapter: this.chapter.id, step, taken, used, clock, diff: this._cpDiff, snap: this._snapshot(), savedAt: Date.now() };
     this._campaignClock(); saveCampaign(); saveProgress();
     if (step > 0) this.message('', 'CHECKPOINT SAVED', 1.4);
   }
@@ -799,9 +799,9 @@ export class Game {
       this.audio.play('buy', null, { vol: 0.8 }); this.audio.play('magIn', null, { vol: 0.6 });
       this.message('', 'SUPPLY CACHE — AMMO · ARMOR · GRENADE', 2.2);
     } else if (p.kind === 'guncase') {
-      const W = this.weapons, d = W.defs[p.weapon]; (campaign.found ||= {})[p.weapon] = true; saveCampaign();
+      const W = this.weapons, d = W.defs[p.weapon], mine = WEAPON_CLASS[p.weapon] === progress.selected; if (p.story) (campaign.lent ||= {})[p.weapon] = this.chapter.id; if (mine || !p.story) (campaign.found ||= {})[p.weapon] = true; saveCampaign();
       W.give(p.weapon, false); W.ammo[p.weapon].mag = d.mag; W.ammo[p.weapon].res = d.maxReserve; W.switchTo(p.weapon);
-      this.audio.play('magIn', null, { vol: 0.8 }); this.message(d.name, 'ADDED TO YOUR CLASS LOADOUT', 3.5);
+      this.audio.play('magIn', null, { vol: 0.8 }); this.message(d.name, mine || !p.story ? 'ADDED TO YOUR CLASS LOADOUT' : 'YOURS FOR THIS CHAPTER', 3.5);
     } else if (p.kind === 'intel') {
       campaign.intel[p.id] = true; saveCampaign(); record.intel[p.id] = true; this._awards();
       const all = (this.chapter.pickups || []).filter((q) => q.kind === 'intel');
@@ -848,6 +848,7 @@ export class Game {
       $('objective').classList.toggle('done', !!o.complete);
       $('objective').classList.toggle('warn', !!o.warn && !o.complete);
     }
+    { const c = M.clock, el = $('ob-clock'), q = c == null ? '' : `${Math.floor(Math.ceil(c) / 60)}:${String(Math.ceil(c) % 60).padStart(2, '0')}`; if (q !== this._clockShown) { this._clockShown = q; el.classList.toggle('on', !!q); el.classList.toggle('low', c != null && c < 60); if (q) el.innerHTML = `<b>${q}</b>${this.chapter.clock?.label || 'TIME LEFT'}`; } }
     const wp = M.waypoint, wel = $('waypoint');
     const P = this.player.pos;
     if (!wp) wel.classList.add('hidden');
@@ -1251,7 +1252,7 @@ export class Game {
     if (headK && this.mods.focus && this.focusCd <= 0 && Math.random() < 0.25) { this.slowT = 0.45; this.focusCd = 10; this.pipeline.fx.flash = Math.max(this.pipeline.fx.flash, 0.15); }
     this._feed(z, headK, z.def.cash + (headK ? 5 : 0));
     // gore
-    const strong = h.dmg > 70 || ['shotgun', 'dbarrel', 'as20', 'md12', 'sniper', 'am50', 'launcher'].includes(h.weapon) || ['rifle', 'ak', 's17', 'r203'].includes(h.weapon) && Math.random() < 0.5;
+    const strong = h.dmg > 70 || ['shotgun', 'dbarrel', 'as20', 'md12', 'sniper', 'am50', 'launcher'].includes(h.weapon) || ['rifle', 'ak', 's17', 'l60', 'r203'].includes(h.weapon) && Math.random() < 0.5;
     if (headK && strong) this._takeOff(z, 'head', h.dir, !['shotgun', 'dbarrel', 'as20', 'md12'].includes(h.weapon) && Math.random() < 0.35);
     this._limbs(h);
     this.audio.play(z.def.mass > 3 ? 'groanDeep' : 'grunt', z.pos.clone().setY(1.2), { vol: 0.8, rate: z.type === 'screamer' ? 1.6 : 0.8 });
@@ -1328,6 +1329,8 @@ export class Game {
       onBossRage: (z) => { A.play('roar', zpos(z, 2), { vol: 1.6, ref: 8, occlude: false }); this.message('SUBJECT ZERO IS ENRAGED', '', 2.5, true); },
       onBossCharge: (z) => A.play('roar', zpos(z, 2), { vol: 1.2, ref: 6, rate: 1.15 }),
       onBossSlam: (z) => { A.play('explosion', zpos(z, 1), { vol: 0.7, rate: 1.5 }); const d = z.pos.distanceTo(P.pos); P.shake = Math.max(P.shake, clamp(1.3 - d / 12, 0, 1)); },
+      onCover: (n, z, a) => { const at = new THREE.Vector3(0, 0.047, -0.21); if (n.gun) { n.gun.updateWorldMatrix(true, false); n.gun.localToWorld(at); } else at.set(n.pos.x + Math.sin(n.yaw) * 0.62, n.pos.y + 1.45, n.pos.z + Math.cos(n.yaw) * 0.62); A.play('shot_pistol', at, { vol: 0.8, ref: 5 }); this.fx.add.emit({ pos: new THREE.Vector3(at.x, at.y, at.z), life: 0.05, size: 0.22, color: [1, 0.7, 0.35], glow: 8 }); this.fx.add.emit({ pos: new THREE.Vector3(at.x, at.y, at.z), life: 0.04, size: 0.5, color: [1, 0.55, 0.25], glow: 2 });
+        const d = new THREE.Vector3(z.pos.x - at.x, 0, z.pos.z - at.z).normalize(), p = new THREE.Vector3(z.pos.x - d.x * 0.2, z.pos.y + 1.3 * z.scale, z.pos.z - d.z * 0.2); z.damage(a.dmg, 'torso', p, d, {}); A.play('imp_flesh', { x: p.x, y: p.y, z: p.z }, { vol: 0.5, ref: 2 }); },
       onWake: (z) => { A.play('snarl', zpos(z, 0.5), { vol: 1.3, ref: 3, rate: 1.12 }); A.play('mech', zpos(z, 0.3), { vol: 0.7, rate: 0.55 }); },
       onFall: (z) => A.play('zstepHeavy', zpos(z), { vol: 0.7, ref: 2, rate: z.pos.y > 1 ? 1.25 : 1 }),
       onClimb: (z) => { A.play('mech', zpos(z, 0.6), { vol: 0.35, rate: 0.5 }); if (Math.random() < 0.6) A.play('snarl', zpos(z), { vol: 0.7, ref: 2.5 }); },
@@ -1447,7 +1450,7 @@ export class Game {
     if (alive && this.mission?.riding) this.mission.rideUpdate(dt);   // in the helicopter's door
     else if (alive) {
       P.update(dt, I, {
-        blockSprint: W.state === 'reload' && false, firing: W.firing,
+        blockSprint: W.state === 'reload' && false, firing: W.firing, carry: W.def.heavy || 1,
         onStep: (sprint, crouch) => {
           const L = this.level, zd = L.zoneData(P.pos.x, P.pos.z, P.pos.y);
           const fy = L.multi ? L.floorH(P.pos.x, P.pos.z, L.floorAt(P.pos.x, P.pos.y, P.pos.z)) : 0;
@@ -1482,12 +1485,13 @@ export class Game {
     this.world.update(dt, this.time, this.camera.position); this.world.rain?.update(dt, this.time, this.camera, this.pipeline.h);
     this.flow.update(P.pos.x, P.pos.z, P.pos.y);
     const zc = this._zombieCtx(); zc.time = this.time; zc.noise = this.noise = Math.max(0, (this.noise || 0) - dt);
-    zc.escort = this.escort && this.escort.active && !this.escort.safe ? this.escort : null; zc.zombies = this.zombies.active;
+    zc.escort = this.escort && this.escort.active && !this.escort.safe ? this.escort : null; zc.zombies = this.zombies.active; zc.still = this.still || 0; zc.stillYaw = this.stillYaw || 0;
     if (!this.freezeAI) { this.zombies.update(dt, zc, this.camera); this.world.capBeams?.update(dt, this.zombies.active, this.camera.position, this.level); }
     if (this.escort?.active) {
-      const n = this.escort;
-      if (!this.freezeAI) n.update(dt, zc);
-      n.setLOD(this.camera.position.distanceTo(n.pos), 1);
+      const n = this.escort, list = zc.people = this.mates?.length ? [n, ...this.mates.filter((q) => q.active && q !== n)] : [n];
+      // the infected climb over containers, people do not: on a map with ledges they get a way of their own
+      let c = zc; if (this.flow.climb) { const F = this._walkFlow?.level === this.level ? this._walkFlow : (this._walkFlow = new FlowField(this.level)); F.update(P.pos.x, P.pos.z, P.pos.y); c = this._pctx ||= {}; Object.assign(c, zc); c.flow = F; }
+      for (const q of list) { if (!this.freezeAI) q.update(dt, c); q.setLOD(this.camera.position.distanceTo(q.pos), 1); }
     }
     if (alive) this._bodyBlock();
     this._zombieAudio(dt);
@@ -1614,7 +1618,7 @@ export class Game {
     else if (this.range) prompt = this.shopOpen ? '' : this.range.prompt;
     else if (Wv.phase === 'prep' && !this.shopOpen) prompt = `[B] SUPPLY TERMINAL   ·   [ENTER] START WAVE NOW`;
     else if (h.mag === 0 && h.res === 0) prompt = 'OUT OF AMMO — SWITCH WEAPON';
-    else if (h.mag <= Math.ceil(h.magMax * 0.2) && !h.reloading && h.res > 0) prompt = '[R] RELOAD';
+    else if (h.mag <= Math.min(h.magMax - 1, Math.ceil(h.magMax * 0.2)) && !h.reloading && h.res > 0) prompt = '[R] RELOAD';
     else if (P.medCharge >= 1 && P.hp < 50) prompt = '[H] INJECT STIM';
     this._set('interact-prompt', prompt);
     if (this.shopOpen && !this.range) { this._set('shop-timer', String(Math.ceil(Wv.prepT))); if (!this._shopAllowed()) this.closeShop(); }

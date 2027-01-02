@@ -272,6 +272,30 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
         put(-0.06, 0.09, 0.062, 0.11, 0.035, 0.055, M.painted.red); put(-0.06, 0.09, 0.097, 0.09, 0.002, 0.03, M.painted.yellow);                                                 // ammunition
         break;
       }
+      case 'recorder': {
+        // a soldier's field recorder: rubber edges, a grille, a tape window, the lamp still blinking
+        const put = (u, v, h, w, hh, d, m) => { const [px, pz] = P(u, v); k.box(px, y + h, pz, w, hh, d, m, { rot: yaw, col: false, cast: false }); };
+        put(0, 0, 0, 0.082, 0.028, 0.146, M.plasticBlack); put(0, 0, 0.004, 0.088, 0.018, 0.13, M.painted.green); put(0, -0.034, 0.028, 0.06, 0.003, 0.046, M.darkSteel); for (let i = 0; i < 5; i++) put(0, -0.05 + i * 0.008, 0.031, 0.052, 0.0015, 0.003, M.plasticBlack);
+        put(0, 0.018, 0.028, 0.056, 0.002, 0.032, M.screen); for (const u of [-0.022, 0, 0.022]) put(u, 0.052, 0.028, 0.014, 0.005, 0.012, M.steel); put(0.052, 0.03, 0.006, 0.02, 0.006, 0.09, M.fabric);
+        const [ax, az] = P(0.028, -0.064); accent = { size: [0.008, 0.005, 0.008], pos: [ax, y + 0.03, az], color: [6, 0.5, 0.15], yaw }; break;
+      }
+      case 'lmg': {
+        // the L-60 where it was last used: over the sandbags, barrel out, three loose links beside it
+        const gun = buildGunProp('l60', weaponMaterials(world.texgen)); if (gun) { gun.rotation.set(0.05, yaw + Math.PI, 0.03, 'YXZ'); gun.position.set(x, y + 0.13, z); lying = gun; }
+        for (const [u, v, r] of [[0.2, -0.05, 0.4], [0.26, 0.05, 1.3], [-0.22, 0.02, 2.2]]) { const [px, pz] = P(u, v); k.cyl(px, y + 0.008, pz, 0.006, 0.05, M.brass, { rz: Math.PI / 2, ry: r, col: false, seg: 10, cast: false }); }
+        break;
+      }
+      case 'flare': {
+        // the pier's distress box on its post: lid open, a flare pistol in the foam, two spare cartridges
+        k.box(x, y - 0.98, z, 0.09, 0.98, 0.09, M.galvanized, { rot: yaw, col: false }); k.box(x, y - 0.98, z, 0.26, 0.02, 0.26, M.galvanized, { rot: yaw, col: false });
+        const put = (u, v, h, w, hh, d, m, r = 0) => { const [px, pz] = P(u, v); k.box(px, y + h, pz, w, hh, d, m, { rot: yaw + r, col: false, cast: false }); };
+        k.box(x, y, z, 0.46, 0.13, 0.32, M.painted.orange, { rot: yaw, col: false }); put(0, 0, 0.13, 0.42, 0.006, 0.28, M.plasticBlack); { const [lx, lz] = P(0, -0.19); k.box(lx, y + 0.11, lz, 0.46, 0.31, 0.05, M.painted.orange, { rot: { x: -0.25, y: yaw, z: 0 }, col: false }); } { const [lx, lz] = P(0, -0.155); k.box(lx, y + 0.19, lz, 0.3, 0.14, 0.004, M.plasticWhite, { rot: { x: -0.25, y: yaw, z: 0 }, col: false, cast: false }); }
+        const sig = buildGunProp('flaregun', weaponMaterials(world.texgen));
+        if (sig) { const [px, pz] = P(0.045, -0.02); sig.rotation.set(0, yaw - Math.PI / 2, Math.PI / 2, 'YXZ'); sig.position.set(px, y + 0.155, pz); lying = sig; }
+        else { const [px, pz] = P(-0.04, -0.045); k.cyl(px, y + 0.155, pz, 0.021, 0.17, M.painted.orange, { rz: Math.PI / 2, ry: yaw, col: false, seg: 18 }); put(-0.125, -0.045, 0.134, 0.012, 0.046, 0.046, M.darkSteel); put(0.06, -0.03, 0.136, 0.06, 0.03, 0.05, M.plasticBlack); put(0.085, 0.03, 0.136, 0.042, 0.028, 0.11, M.plasticBlack, -0.25); put(0.03, 0.015, 0.136, 0.05, 0.008, 0.03, M.darkSteel); }
+        for (const v of [0.05, 0.09]) { const [px, pz] = P(-0.1, v); k.cyl(px, y + 0.148, pz, 0.014, 0.075, M.painted.red, { rz: Math.PI / 2, ry: yaw, col: false, seg: 14 }); const [qx, qz] = P(-0.058, v); k.cyl(qx, y + 0.148, qz, 0.0155, 0.014, M.brass, { rz: Math.PI / 2, ry: yaw, col: false, seg: 14 }); }
+        break;
+      }
       case 'panel': {
         // wall keypad / card reader
         // conduit down from the ceiling run, back plate, armored card reader with keypad
@@ -301,7 +325,7 @@ export function buildPickup(world, kind, at, face = [0, -1]) {
   }
   if (lying) g.add(lying);
   world.scene.add(g);
-  return { group: g, accent: accentMesh };
+  return { group: g, accent: accentMesh, lying };
 }
 
 export function disposeGroup(g) {

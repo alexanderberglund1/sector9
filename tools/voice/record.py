@@ -16,7 +16,7 @@ def key(who, text):
     for c in (who + '|' + text): h = (h * 33 + ord(c)) & 0xffffffff
     return f'{who.lower()}_{h:08x}'
 # exaggeration, cfg weight (lower = freer and slower), temperature
-STYLE = {'VALE': (.50, .45, .75), 'OKOYE': (.48, .5, .7), 'PA': (.22, .6, .5), 'REYES': (.60, .45, .8), 'HOLLIS': (.62, .42, .8), 'PILOT': (.50, .5, .7), 'HARKER': (.36, .5, .65)}
+STYLE = {'VALE': (.50, .45, .75), 'OKOYE': (.48, .5, .7), 'PA': (.22, .6, .5), 'REYES': (.60, .45, .8), 'HOLLIS': (.62, .42, .8), 'PILOT': (.50, .5, .7), 'HARKER': (.36, .5, .65), 'RUNA': (.50, .45, .75)}
 def style(who, text):
     e, c, t = STYLE[who]; n = text.count('!')
     if n and who != 'PA': e = min(.95, e + .14 + .06 * n); c = max(.3, c - .1)
@@ -27,7 +27,7 @@ def spoken(t):
     t = re.sub(r'^[ .,]+', '', re.sub(r'\s+', ' ', t)); t = re.sub(r'([!?])[ ]*[.,]', r'\1', t); return t[0].upper() + t[1:]
 NUM = {'9': 'nine', '09': 'oh nine', '42': 'forty two', '90': 'ninety', '30': 'thirty', '70': 'seventy', '60': 'sixty', '50': 'fifty', '19': 'nineteen', '0917': 'oh nine one seven', '917': 'nine one seven', '2': 'two', '3': 'three', 'dr': 'doctor', 'st': 'saint', 'sgt': 'sergeant', 'ok': 'okay', 'im': 'im'}
 # names a recogniser cannot know are not held against a take
-NAMES = {'okoye', 'rook', 'reyes', 'halvard', 'aldric', 'hollis', 'dustoff', 'harker', 'vale', 'marsh', 'hale', 'shriekers', 'tess'}
+NAMES = {'okoye', 'rook', 'reyes', 'halvard', 'aldric', 'hollis', 'dustoff', 'harker', 'vale', 'marsh', 'hale', 'shriekers', 'tess', 'runa', 'kittiwake', 'mara', 'jonas', 'aronsen', 'eli'}
 def words(t): return [x for w in re.sub(r"[^a-z0-9 ]", ' ', t.lower().replace("'", '').replace('-', ' ')).split() for x in NUM.get(w, w).split()]
 def wrong(want, got):
     a, b = words(want), words(got); m = difflib.SequenceMatcher(None, a, b, autojunk=False); bad = 0

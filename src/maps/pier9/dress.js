@@ -10,6 +10,7 @@ import { Fire } from '../../world/fire.js';
 import { Afloat, Tarp } from '../../world/storm.js';
 import { C, OFFICE, TRACK, STACKS, TOPS, SEA } from './index.js';
 import { horizon } from './horizon.js';
+import { setPieces } from './events.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z), PI = Math.PI;
 
@@ -117,11 +118,11 @@ export function dressPier9(kit, lights) {
   // ------------------------------------------------------------------ harbor office
   P.steelStair(zn('officeStair')); P.rail([112, 75], [114, 75], OFFICE); P.rail([112, 77], [114, 77], OFFICE);
   for (const [x, z] of [[119, 74], [125, 74], [119, 79.5], [125, 79.5]]) { const k = { 119: [1, 0], 125: [0, 1] }[x][z < 77 ? 0 : 1]; if (k) lights.add('fluoroWarm', V(x, OFFICE + 2.8, z), { intensity: 34 }); kit.box(x, OFFICE + 2.84, z, 1.24, 0.06, 0.28, M.plasticCream, { col: false }); kit.box(x, OFFICE + 2.825, z, 1.16, 0.03, 0.2, k ? lights.lampMat(x, z, 'fluoroWarm', 'lampWhite', false, OFFICE + 2) : M.plasticWhite, { col: false, cast: false }); }   // two of the four tubes are dead
-  office(kit, K, P, sign, paper);
+  office(kit, K, P, sign, paper, lights);
 
   // ------------------------------------------------------------------ apron, pier, mole
   P.track([6, 82], [130, 82], 0.9); P.track([6, 97], [130, 97], 0.9);
-  P.crane(93, 109, 82, 97, 136, { trolley: 88, hook: 15, load: 'red' });
+  const own = (fn) => T.detached(kit.scene, fn).group, crane = P.crane(93, 109, 82, 97, 136, { trolley: 88, hook: 15, load: 'red', long: 'blue', detach: own });
   P.quay([26, 100], [96, 100], -1); P.quay([106, 100], [130, 100], -1); P.quay([4, 100], [14, 100], -1); P.quay([22, 100], [26, 100], -1, { from: 99 });
   P.quay([96, 100], [96, 126], -1); P.quay([106, 100], [106, 126], 1); P.quay([90, 126], [90, 136], -1); P.quay([112, 126], [112, 136], 1); P.quay([90, 136], [112, 136], -1); P.quay([90, 126], [96, 126], 1, { from: 99 }); P.quay([106, 126], [112, 126], 1, { from: 99 });
   P.quay([14, 100], [14, 124], -1, { from: 99 }); P.quay([22, 100], [22, 124], 1, { from: 99 }); P.quay([10, 124], [10, 134], -1); P.quay([26, 124], [26, 134], 1); P.quay([10, 134], [26, 134], -1); P.quay([10, 124], [14, 124], 1, { from: 99 }); P.quay([22, 124], [26, 124], 1, { from: 99 });
@@ -137,7 +138,9 @@ export function dressPier9(kit, lights) {
   kit.boxStack(99, 108, 0.1, 0, 2); kit.boxStack(104, 117, 0, 0, 3); kit.crate(98, 120, 1.1, 0.2); kit.crate(103.8, 106, 1, 0.4); kit.drum(97.6, 112, M.painted.green); T.jersey(101, 113, 0.1); T.sandbags([97.5, 103.5], [100.5, 103.5]);
   // the storm chain: from its winch over the edge and across the harbor mouth, a string of floats where it lies
   P.prop('winch', 22.5, 0, 129, 0, 1.0, 1.5, 1.35); P.chain(V(22.5, 1.2, 129.2), V(22.5, 0.36, 133.7), 0.25); P.chain(V(22.5, 0.36, 133.7), V(24.2, -1.75, 134.9), 0.05);
+  const chain = own(() => {
   P.rope(V(24.2, -1.5, 134.9), V(91.5, -1.5, 136.6), 0.0, 0.07, M.rusty, 20); for (let i = 0; i < 17; i++) { const t = (i + 0.5) / 17, f = P.F(24.2 + 67.3 * t, -1.46, 134.9 + 1.7 * t, Math.sin(i * 7) * 0.4, 0, Math.sin(i * 5) * 0.2); f.cyl(0, 0, 0, 0.34, 1.1, i % 4 === 2 ? M.port.red : M.port.yellow, { rz: PI / 2, seg: 16 }); for (const q of [-0.56, 0.56]) f.cyl(q, 0, 0, 0.16, 0.08, M.port.dark, { rz: PI / 2, seg: 12 }); }
+  });
   P.prop('beacon', 101, 0, 134.4, 0, 0.6, 0.6, 2.9); P.part(P.F(101, 0, 134.4), 'beaconlamp', null, { mats: { lamp: blink(M.lampSodium, 3.2, 0.9) } });
   { const f = P.front([14, 122], [18, 122], 3.2, { gaps: [[2.3, 3.5]] }); P.steelDoor(f, 2.9, 0, M.port.red, 0.95); P.panes(f, 1.1, 1.2, 2, 0.7, 0.9); P.front([14, 116], [14, 122], 3.2); P.front([18, 122], [18, 116], 3.2, { pipes: [0.5] }); P.panes(P.front([18, 116], [14, 116], 3.2), 2, 1.2, 3, 0.7, 0.9, { broken: [0] }); }
   P.truck(50, 93, PI / 2, { load: 'blue', cab: 0 }); P.truck(50, 86, PI / 2, { cab: 3 }); P.truck(86, 90, PI / 2, { load: 'tank', cab: 2 });
@@ -149,8 +152,8 @@ export function dressPier9(kit, lights) {
   marks(kit, K);
   horizon(kit, T, P, blink);
   storm(kit, K, P, T, blink);
-  // the tug comes with the mission (phase 4); ?map=pier9&tug shows her alongside
-  if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('tug')) { const t = P.tug(T, K, 110.9, 112.5, 0.02, -1.5); kit.dynamic?.push({ update(dt) { t.update(this.t = (this.t || 0) + dt); } }); }
+  // what the mission moves: crane, chain, flare, and the tug (?map=pier9&tug shows her alongside)
+  setPieces(kit, { crane, chain, own, P, K, T, M });
 }
 
 /** the wrecked train in the sunken terminal */
@@ -179,11 +182,17 @@ function terminal(kit, K, P, sign, paper) {
 }
 
 /** the harbor office: radio, charts, a desk by the window to the sea */
-function office(kit, K, P, sign, paper) {
+function office(kit, K, P, sign, paper, lights) {
   const M = kit.M, Y = OFFICE;
   for (const [x, z, yaw] of [[119, 80.6, 0], [124, 80.6, 0], [122, 75, 0]]) { K.table(x, Y, z, yaw, 2.0, 0.8); }
-  K.officeChair(119.3, Y, 79.6, 0.3); K.officeChair(124.6, Y, 79.4, -0.6, true); K.officeChair(121.4, Y, 74.0, 2.8);
+  K.officeChair(119.11, Y, 79.34, -1.9); K.officeChair(124.6, Y, 79.4, -0.6, true); K.officeChair(121.4, Y, 74.0, 2.8);
   for (const [x, z, r] of [[118.5, 80.8, PI], [123.4, 80.8, PI + 0.2]]) kit.monitor(x, Y + 0.75, z, r, M.plasticBlack);
+  // a battery lantern on the corner of the captain's desk: the tube over her is dead, and this is the light on her face
+  { const x = 118.16, z = 80.36, f = K.F(x, Y + 0.765, z, 0.5), glow = lights.lampMat(x, z, 'flood', 'lampWhite', false, Y + 1);
+    f.cyl(0, 0.03, 0, 0.066, 0.06, M.port.dark, { seg: 20 }); f.cyl(0, 0.066, 0, 0.058, 0.014, M.stainless, { seg: 20 }); f.cyl(0, 0.135, 0, 0.040, 0.125, glow, { seg: 18, cast: false }); f.cyl(0, 0.206, 0, 0.060, 0.018, M.port.dark, { seg: 20 }); f.cyl(0, 0.224, 0, 0.040, 0.022, M.port.dark, { seg: 18 });
+    for (let i = 0; i < 4; i++) { const a = i * PI / 2 + 0.4; f.cyl(Math.cos(a) * 0.053, 0.135, Math.sin(a) * 0.053, 0.0032, 0.135, M.stainless, { seg: 6, cast: false }); }
+    f.box(-0.058, 0.262, 0, 0.006, 0.08, 0.010, M.stainless, { cast: false }); f.box(0.058, 0.262, 0, 0.006, 0.08, 0.010, M.stainless, { cast: false }); f.box(0, 0.302, 0, 0.122, 0.008, 0.014, M.port.dark, { cast: false });
+    lights.add('flood', V(x + 0.05, Y + 0.765 + 0.17, z - 0.07), { dir: V(1, 0.16, -0.80), color: 0xffd9a6, intensity: 17, angle: 1.25, range: 9, added: true, volMul: 0.5 }); }
   // the radio, its handset and a lamp; the chart lies on the middle table
   { const f = K.F(124.5, Y + 0.75, 80.8, PI); f.rbox(0, 0.14, 0, 0.62, 0.28, 0.34, 0.02, M.port.dark); f.box(-0.12, 0.17, 0.172, 0.24, 0.1, 0.004, M.port.sign, { cast: false }); f.box(-0.12, 0.17, 0.175, 0.16, 0.04, 0.003, M.lampRed, { cast: false }); for (const q of [0.1, 0.18, 0.26]) f.cyl(q, 0.18, 0.18, 0.022, 0.03, M.stainless, { rx: PI / 2, seg: 14 }); for (let i = 0; i < 6; i++) f.box(0.18, 0.05 + i * 0.012, 0.172, 0.18, 0.004, 0.004, M.stainless, { cast: false }); f.rbox(0.48, 0.04, 0.1, 0.07, 0.07, 0.2, 0.02, M.plasticBlack); f.pipe([V(0.48, 0.05, 0.0), V(0.44, 0.02, -0.08), V(0.36, 0.03, -0.05), V(0.3, 0.06, 0)], 0.008, M.plasticBlack, { seg: 6 }); }
   K.art(K.F(122, Y + 0.757, 75, 0), PORT.chart, 0, 0, 0, 0.95, { id: 'p_chart', rx: -PI / 2 }); paper('chart', 128.97, Y + 1.65, 76.5, -PI / 2, 2.1, 0); paper('tides', 128.97, Y + 1.6, 78.2, -PI / 2, 0.45); paper('boat', 128.97, Y + 1.6, 79.0, -PI / 2, 0.5, -0.03); paper('halvard', 126.5, Y + 1.6, 71.02, 0, 0.5); paper('roster', 124.6, Y + 1.6, 71.02, 0, 0.7);
@@ -259,7 +268,7 @@ function storm(kit, K, P, T, blink) {
   const vest = (f) => { for (const s of [-1, 1]) { f.rbox(s * 0.13, 0.02, 0.05, 0.22, 0.11, 0.46, 0.04, hi); f.rbox(s * 0.12, 0.05, -0.27, 0.11, 0.10, 0.2, 0.035, hi); f.box(s * 0.13, 0.079, 0.02, 0.2, 0.004, 0.05, M.plasticWhite, { cast: false }); } f.box(0, 0.06, 0.12, 0.5, 0.05, 0.04, M.port.dark, { cast: false }); };
   const crate = (f) => { f.box(0, 0.05, 0, 0.9, 0.62, 0.7, M.woodDark); for (const s of [-1, 1]) for (const y of [-0.2, 0.3]) f.box(0, y, s * 0.36, 0.94, 0.09, 0.03, M.wood, { cast: false }); };
   const ball = (f) => { f.cyl(0, 0.02, 0, 0.26, 0.34, M.port.red, { seg: 18 }); f.cyl(0, 0.02, 0, 0.30, 0.16, M.port.red, { seg: 18 }); f.ring(0, 0.24, 0, 0.06, 0.012, M.galvanized); };
-  for (const [x, z, fn, y, o] of [[88.4, 103.2, pallet, 0.02], [93.6, 109.5, vest, 0.02], [92.2, 117, drum(M.painted.blue), 0.04], [84, 112, crate, -0.18, { roll: 0.6 }], [108.6, 105, vest, 0.02, { yaw: 2 }], [110.8, 119.5, pallet, 0.02, { yaw: 1 }], [114, 109, drum(M.port.yellow), 0.0, { yaw: 1.1 }], [70, 104.5, vest, 0.02, { yaw: 0.6 }], [58, 102.3, pallet, 0.02, { yaw: 2.2 }], [46, 106, drum(M.painted.green), 0.04, { yaw: 0.4 }], [33, 103.8, crate, -0.2, { yaw: 0.9, roll: 0.6 }], [25.2, 112, ball, 0.0], [95.1, 121.5, ball, 0.0], [102, 139, vest, 0.02, { yaw: 1.4 }]]) float(x, z, fn, { y, yaw: 0.3, ...o });
+  for (const [x, z, fn, y, o] of [[78.4, 102.6, pallet, 0.02], [80.6, 106.5, vest, 0.02], [79.4, 119, drum(M.painted.blue), 0.04], [84, 112, crate, -0.18, { roll: 0.6 }], [108.6, 105, vest, 0.02, { yaw: 2 }], [110.8, 119.5, pallet, 0.02, { yaw: 1 }], [114, 109, drum(M.port.yellow), 0.0, { yaw: 1.1 }], [70, 104.5, vest, 0.02, { yaw: 0.6 }], [58, 102.3, pallet, 0.02, { yaw: 2.2 }], [46, 106, drum(M.painted.green), 0.04, { yaw: 0.4 }], [33, 103.8, crate, -0.2, { yaw: 0.9, roll: 0.6 }], [25.2, 112, ball, 0.0], [116.5, 122.5, ball, 0.0], [102, 139, vest, 0.02, { yaw: 1.4 }]]) float(x, z, fn, { y, yaw: 0.3, ...o });
   // two light buoys mark the gap the storm chain shuts; the red one carries the bell
   const buoy = (x, z, mat, lamp, per, bell) => { const a = float(x, z, (f) => {
     f.cyl(0, 0, 0, 1.0, 0.75, mat, { seg: 28 }); f.cyl(0, 0.4, 0, 1.04, 0.07, M.port.dark, { seg: 28 }); f.cyl(0, -0.36, 0, 1.03, 0.1, M.port.dark, { seg: 28 }); for (let i = 0; i < 4; i++) { const q = i * PI / 2 + 0.785, c = Math.cos(q), s = Math.sin(q); f.tube(V(c * 0.72, 0.4, s * 0.72), V(c * 0.24, 2.7, s * 0.24), 0.035, mat, { seg: 8 }); f.tube(V(c * 0.53, 1.3, s * 0.53), V(-s * 0.53, 1.3, c * 0.53), 0.025, mat, { seg: 6 }); f.tube(V(c * 0.36, 2.12, s * 0.36), V(-s * 0.36, 2.12, c * 0.36), 0.025, mat, { seg: 6 }); }

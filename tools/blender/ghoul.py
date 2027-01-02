@@ -352,4 +352,4 @@ def hair(seed=None, n=None):
             pts.append(q)
         out.append((np.array(pts), r.uniform(.00035, .0009)))
     return out
-if KIND == 'nurse': import human; Walker, WalkerHead, hair = human.Nurse, human.NurseHead, human.hair          # the living: the same steps, another sculpt
+if KIND in ('nurse', 'captain'): import human; Walker, WalkerHead, hair = human.Nurse, human.NurseHead, human.hair          # the living: the same steps, another sculpt

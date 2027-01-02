@@ -13,7 +13,7 @@ export function levelFromXp(xp) {
 }
 
 /** weapon -> class that earns XP from it */
-export const WEAPON_CLASS = { smg: 'breacher', pdw: 'breacher', v45: 'breacher', rifle: 'vanguard', ak: 'vanguard', s17: 'vanguard', shotgun: 'enforcer', dbarrel: 'enforcer', as20: 'enforcer', sniper: 'marksman', pistol: 'marksman', revolver: 'marksman', lever: 'marksman', am50: 'marksman', launcher: 'demolisher', r203: 'demolisher', m32: 'demolisher', md7: 'surgeon', md12: 'surgeon', grenade: 'demolisher' };
+export const WEAPON_CLASS = { smg: 'breacher', pdw: 'breacher', v45: 'breacher', rifle: 'vanguard', ak: 'vanguard', s17: 'vanguard', l60: 'vanguard', shotgun: 'enforcer', dbarrel: 'enforcer', as20: 'enforcer', sniper: 'marksman', pistol: 'marksman', revolver: 'marksman', lever: 'marksman', am50: 'marksman', launcher: 'demolisher', r203: 'demolisher', m32: 'demolisher', md7: 'surgeon', md12: 'surgeon', grenade: 'demolisher' };
 const GUNS = Object.keys(WEAPON_CLASS).filter((k) => k !== 'grenade');
 
 const pct = (x) => `${Math.round(x * 100)}%`;
@@ -33,7 +33,7 @@ export const CLASSES = {
   },
   vanguard: {
     rating: { damage: 4, survival: 3, range: 4, crowd: 3 }, blurb: 'Holds the line at mid range with a rifle that stays steady under pressure.',
-    name: 'VANGUARD', role: 'Assault rifle frontliner', color: '#8fd36a', weapons: ['rifle', 'ak', 's17'], start: ['rifle'], arsenal: { rifle: 0, ak: 3, s17: 6 },
+    name: 'VANGUARD', role: 'Assault rifle frontliner', color: '#8fd36a', weapons: ['rifle', 'ak', 's17', 'l60'], start: ['rifle'], arsenal: { rifle: 0, ak: 3, s17: 6, l60: 9 },
     icon: 'M2 12h14l2-2h4v3h-3l-1 2h-5l-1 3H8l1-3H2z',
     passive: (l) => ({ dmg: 0.02 * l, recoil: 0.03 * l, reload: 0.02 * l, resist: 0.01 * l }),
     describe: (p) => [`Rifle damage +${pct(p.dmg)}`, `Rifle recoil -${pct(p.recoil)}`, `Rifle reload speed +${pct(p.reload)}`, `Damage resistance ${pct(p.resist)}`],

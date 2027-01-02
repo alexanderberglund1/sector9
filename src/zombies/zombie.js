@@ -195,6 +195,12 @@ export class Zombie {
       return;
     }
 
+    // ---------------- the stillness: something under the harbor moves, and every one of them turns to the sea and listens
+    if (ctx.still > 0 && !d.boss) {
+      this.atk = -1; this.lunge = 0; this.crouch = 0; this.screaming = 0; if (this.state !== 'chase') this.state = 'chase'; this.vel.multiplyScalar(Math.max(0, 1 - dt * 7));
+      this._face(ctx.stillYaw + Math.sin(this.noiseSeed * 7) * 0.16, dt, 2.6 + Math.sin(this.noiseSeed) * 0.8); this._integrate(dt, ctx); this._animate(dt, 0, ctx); return;
+    }
+
     // ---------------- screamer
     if (d.scream) {
       this.screamCd -= dt;

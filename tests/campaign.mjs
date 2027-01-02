@@ -5,16 +5,18 @@ const ctx = await chromium.launchPersistentContext('test-profile', { headless: t
 const page = ctx.pages()[0] || await ctx.newPage();
 const errs = []; page.on('pageerror', (e) => errs.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|warning/.test(m.text())) errs.push('console: ' + m.text()); });
-await page.goto('http://127.0.0.1:5173/');
+await page.goto('http://127.0.0.1:5173/?map=sector9');
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 400000, polling: 500 });
 if (!process.env.RESUME) await page.evaluate(() => localStorage.removeItem('sector9.campaign.v1'));
 await page.click('#btn-campaign');
 await page.waitForTimeout(300);
 await page.screenshot({ path: 'test-shots/camp_select.png' });
 await page.evaluate(() => { window.__game.testMode = true; });
+if (!process.env.RESUME) await page.click('.ch-card[data-id="ch0"]');
 await page.click(process.env.RESUME ? '#btn-ch-resume' : '#btn-ch-start');
 const G = (f, a) => page.evaluate(f, a);
 await G(() => { const g = window.__game; g.input.locked = true; g.player.god = true; });
+if (process.env.FROM) await G(([i, x, z]) => { const g = window.__game, K = g.mission.constructor; g.mission.dispose(); g.zombies.clear(); g.player.pos.set(x, 0, z); g.mission = new K(g, g.chapter, i, []); g.mission.start(); }, process.env.FROM.split(',').map(Number));   // FROM=step,x,z
 const st = () => G(() => { const g = window.__game, m = g.mission; return { step: m?.i, obj: m?.objective?.text, prog: m?.objective?.prog, alive: g.zombies.alive, state: g.state, pos: [+g.player.pos.x.toFixed(1), +g.player.pos.z.toFixed(1)], radio: document.querySelector('#radio.on .r-text')?.textContent?.slice(0, 50) || '' }; });
 console.log('start', JSON.stringify(await st()));
 await page.waitForTimeout(2500);
