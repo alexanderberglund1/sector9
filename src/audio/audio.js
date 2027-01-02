@@ -156,6 +156,18 @@ function groan(deep = 1) {
     env: env(0.15, 1, 0.35), drive: 4, lp: 3200, vol: 0.75,
   });
 }
+/** a groan through a throat full of water: the voice breaks up in bubbles */
+function gurgle() {
+  const base = rnd(58, 82), dur = rnd(1.3, 2.1);
+  const d = voice({ dur, f0: (k) => base * (1.12 - k * 0.3 + Math.sin(k * 9) * 0.06), jitter: 0.12, vib: 0.05, vibF: rnd(4, 7), breath: 0.5, fry: rnd(14, 22), formants: [[rnd(330, 430), 4, 1], [rnd(720, 900), 5, 0.6], [1900, 7, 0.2]], env: env(0.12, 1, 0.4), drive: 4, lp: 1900, vol: 0.8 });
+  const n = Math.round(dur * rnd(15, 21)), bub = Array.from({ length: n }, (_, i) => [(i + Math.random()) / n * dur * 0.94, rnd(210, 620), rnd(0.014, 0.034), rnd(0.25, 0.6)]);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR; let g = 1, b = 0;
+    for (const [t0, f, dc, v] of bub) { const u = t - t0; if (u <= 0 || u > dc * 6) continue; const e = Math.exp(-u / dc); g -= 0.55 * e; b += Math.sin(6.283 * (f + f * u * 6) * u) * e * v; }   // each bubble closes the throat for a moment, then pops
+    d[i] = d[i] * Math.max(0.12, g) + b * 0.34 * Math.min(1, t * 8) * Math.min(1, (d.length / SR - t) * 5);
+  }
+  return fadeEdges(normalize(d, 0.8), 0.01, 0.1);
+}
 function snarl() {
   const base = rnd(120, 180);
   return voice({
@@ -266,6 +278,45 @@ function loopNoise(dur, fn) {
   const x = Math.floor(0.3 * SR);
   for (let i = 0; i < x; i++) { const a = i / x; d[i] = d[i] * a + d[d.length - x + i] * (1 - a); }
   return normalize(d.subarray(0, d.length - x), 0.6);
+}
+
+// rain in the open: a broad hiss with thousands of small near drops in it
+function rainLoop() {
+  const hp = biquad('hp', 700, 0.5), lp = biquad('lp', 7800, 0.5), low = biquad('lp', 420, 0.5), pat = biquad('bp', 3100, 1.1), plop = biquad('bp', 900, 3); let e = 0, p = 0;
+  return loopNoise(11, (t, n) => { e *= 0.985; p *= 0.9965; if (Math.random() < 0.0035) e += 0.25 + Math.random() * 0.75; if (Math.random() < 0.0004) p += 0.5 + Math.random(); return lp(hp(n)) * (0.5 + 0.06 * Math.sin(t * 1.14) + 0.04 * Math.sin(t * 2.86)) + low(n) * 0.5 + pat(n) * e * 0.75 + plop(n) * p * 0.8; });
+}
+// the same rain from under a roof: drumming on sheet metal overhead
+function rainRoof() {
+  const lp = biquad('lp', 900, 0.6), a = biquad('bp', 340, 4), b = biquad('bp', 780, 5), c = biquad('bp', 1500, 3); let e = 0, k = 0;
+  return loopNoise(9, (t, n) => { e *= 0.992; k *= 0.975; if (Math.random() < 0.0022) e += Math.random(); if (Math.random() < 0.002) k += Math.random(); return lp(n) * 0.5 + a(n) * e * 1.5 + b(n) * e * 0.9 + c(n) * k * 0.7; });
+}
+
+// thunder: near, a crack torn open and a long roll; far, only the roll
+function thunder(near) {
+  const dur = near ? rnd(5.5, 7) : rnd(6, 9), d = mk(dur), lo = biquad('lp', near ? 150 : 95, 0.7), lo2 = biquad('lp', near ? 420 : 190, 0.6), mid = biquad('bp', 900, 0.5), hi = biquad('hp', 1800, 0.6);
+  const rolls = Array.from({ length: near ? 9 : 7 }, (_, i) => [(near ? 0.05 : 0.4) + i * dur * 0.085 + rnd(0, 0.5), rnd(0.25, 0.9), rnd(0.4, 1) * (1 - i * 0.075)]), cr = Array.from({ length: 7 }, () => [rnd(0, 0.34), rnd(0.01, 0.05), rnd(0.4, 1)]); let b = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, n = Math.random() * 2 - 1; b = b * 0.996 + n * 0.09; let e = 0, c = 0; for (const [t0, l, a] of rolls) { const u = t - t0; if (u > 0) e += a * Math.min(1, u / (near ? 0.03 : 0.22)) * Math.exp(-u / l); }
+    if (near && t < 0.9) for (const [t0, l, a] of cr) { const u = t - t0; if (u > 0) c += a * Math.exp(-u / l); }
+    d[i] = Math.tanh((lo(b * 3) * 2.2 + lo2(n) * 0.55) * e * 1.5 + (mid(n) * 0.9 + hi(n) * 0.5) * c * 0.8);
+  }
+  return fadeEdges(normalize(d, 0.95), near ? 0.001 : 0.15, 1.2);
+}
+// a swell running into a quay wall: a dull slap, the rush up, and the water falling back
+function surf() {
+  const dur = rnd(1.9, 2.6), d = mk(dur), lp = biquad('lp', 240, 0.8), bp = biquad('bp', 620, 0.6), hi = biquad('bp', 2600, 0.5), h2 = biquad('hp', 3200, 0.5);
+  for (let i = 0; i < d.length; i++) { const t = i / SR, n = Math.random() * 2 - 1, a = Math.min(1, t / 0.03) * Math.exp(-t / 0.16), r = Math.min(1, t / 0.18) * Math.exp(-Math.max(0, t - 0.18) / 0.5), f = Math.exp(-(((t - dur * 0.52) / 0.38) ** 2)); d[i] = lp(n) * a * 4 + bp(n) * (a * 0.6 + r * 0.9) + hi(n) * r * 0.55 + h2(n) * f * 0.22 * (0.6 + 0.4 * Math.random()); }
+  return fadeEdges(normalize(d, 0.75), 0.002, 0.25);
+}
+// wind round steel: a low push that swells, with a whistle that comes and goes in the lashings
+function windLoop() {
+  const a = biquad('bp', 170, 0.7), b = biquad('bp', 420, 1.6), c = biquad('bp', 1180, 16), TAU = 6.28318; return loopNoise(16.3, (t, n) => { const g = 0.55 + 0.25 * Math.sin(TAU * t / 8) + 0.2 * Math.sin(TAU * t * 3 / 16 + 1); return a(n) * 2.2 * g + b(n) * 1.1 * g * g + c(n) * 0.9 * Math.max(0, g - 0.62); });
+}
+// a bell buoy, rocked by the swell: four clappers, never in time
+function bell() {
+  const dur = 4.5, d = mk(dur), f0 = rnd(505, 535), P = [[1, 1, 1.9], [0.5, 0.5, 2.6], [1.19, 0.5, 1.3], [2.0, 0.55, 0.9], [2.74, 0.3, 0.55], [3.9, 0.16, 0.3]], hits = [[0, 1], [rnd(0.7, 1.3), rnd(0.3, 0.7)]];
+  for (let i = 0; i < d.length; i++) { const t = i / SR; for (const [t0, v] of hits) { const u = t - t0; if (u < 0) continue; for (const [r, a, l] of P) d[i] += Math.sin(6.28318 * f0 * r * u) * a * v * Math.exp(-u / l); d[i] += (Math.random() * 2 - 1) * 0.5 * v * Math.exp(-u / 0.006); } }
+  return fadeEdges(normalize(d, 0.7), 0.0005, 0.6);
 }
 
 // zone power cut: a breaker drops, arcs crackle in time with the lamp stutter, the mains hum winds down
@@ -520,7 +571,7 @@ export class Audio {
     B.glassBreak = v(2, () => shieldBreak());
     B.gib = v(3, () => impact('flesh'));
     B.groan = v(8, () => groan(1));
-    B.groanDeep = v(3, () => groan(1.6));
+    B.groanDeep = v(3, () => groan(1.6)); B.gurgle = v(5, () => gurgle()); B.thunder = v(2, () => thunder(true)); B.thunderFar = v(3, () => thunder(false)); B.surf = v(4, () => surf()); B.bell = v(3, () => bell()); B.wind = [windLoop()];
     B.snarl = v(5, () => snarl());
     B.scream = v(2, () => scream(true));
     B.roar = v(2, () => roar());
@@ -541,7 +592,7 @@ export class Audio {
     B.buy = [click({ f: 1800, decay: 0.03, dur: 0.2, vol: 0.4, second: 0.08 })];
     B.powerDown = [powerDown()]; B.powerUp = [powerUp()];
     B.menuDrone = [menuDrone()]; B.uiTick = [uiTick()]; B.uiSelect = [uiSelect()];
-    B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.heli = [rotorLoop()]; B.drips = [drips()]; B.fire = [fire()]; B.train = [trainLoop()]; B.brakes = [brakes()]; B.clunk = [clunk()];
+    B.vent = [ventilation()]; B.hum = [hum()]; B.machine = [machinery()]; B.heli = [rotorLoop()]; B.drips = [drips()]; B.fire = [fire()]; B.train = [trainLoop()]; B.rain = [rainLoop()]; B.rainRoof = [rainRoof()]; B.brakes = [brakes()]; B.clunk = [clunk()];
     // low warning drone for wave start (not music: a facility alarm tone)
     B.alarm = [loopNoise(2.4, (t) => (Math.sin(2 * Math.PI * 440 * t) * 0.5 + Math.sin(2 * Math.PI * 554 * t) * 0.3) * (Math.sin(t * Math.PI / 1.2) > 0 ? 1 : 0.0) * Math.min(1, (t % 1.2) * 20) * Math.min(1, (1.2 - t % 1.2) * 10))];
   }
@@ -704,6 +755,15 @@ export class Audio {
     if (k == null) { const v = this._rideV; if (v) { this._rideV = null; v.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25); setTimeout(() => { try { v.src.stop(); } catch { /* */ } }, 1500); } return; }
     if (!this._rideV) { const v = this.play('train', null, { loop: true, vol: 0, verb: 0.05, rateVar: 0 }); if (!v) return; v.ambient = true; this._rideV = v; }
     const t = this.ctx.currentTime; this._rideV.gain.gain.setTargetAtTime(0.5 * Math.min(1, k * 1.6) * (0.45 + 0.55 * k), t, 0.2); this._rideV.src.playbackRate.setTargetAtTime(0.45 + 0.55 * k, t, 0.2);
+  }
+
+  /** rain: k = how much of the sky is open overhead (0 inside .. 1 out in it), null = no rain */
+  rainBed(k) {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    if (k == null) { const R = this._rainV; if (R) { this._rainV = null; for (const v of R) { v.gain.gain.setTargetAtTime(0, t, 0.3); setTimeout(() => { try { v.src.stop(); } catch { /* */ } }, 1800); } } return; }
+    if (!this._rainV) { const V = ['rain', 'rainRoof', 'wind'].map((n) => this.play(n, null, { loop: true, vol: 0, verb: 0.05, rateVar: 0 })); if (V.some((v) => !v)) return; for (const v of V) v.ambient = true; this._rainV = V; }
+    this._rainV[0].gain.gain.setTargetAtTime(0.03 + 0.27 * k, t, 0.25); this._rainV[1].gain.gain.setTargetAtTime(0.24 * (1 - k), t, 0.35); this._rainV[2].gain.gain.setTargetAtTime(0.05 + 0.15 * k, t, 0.6);
   }
 
   /** random distant metal clanks / creaks */

@@ -76,7 +76,7 @@ if shirt:
     R[:, 0] += np.sign(x) * math.sin(walker.ARM) * d; R[:, 1] -= math.cos(walker.ARM) * d; tor = 1 - sl; R[:, 1] -= extra(-y, (-1.40, -1.25, -1.05, -.90), (0, .06, .05, .02)) * tor; wd = 1 + (.07 if KIND != 'nurse' else .01) * tor * sstep(1.42, 1.15, y); R[:, 0] *= wd; R[:, 2] *= wd
     cd = {'brute': .032, 'screamer': .022, 'patient': .018}.get(KIND, 0) * ((z > 0) | (KIND == 'brute')); pin = np.clip(np.maximum(sstep(-.020, -.006, y - walker.collar(x, z) + cd) * (np.abs(x) > .035), .6 * sstep(1.455, 1.475, y) * (np.abs(x) > .06)), 0, 1); pin = sstep(1.42, 1.47, y) if KIND == 'brute' else pin
 else:
-    R[:, 1] -= extra(-y, (-.90, -.80, -.62, -.52, -.42, -.32, -.20, -.09), (0, .02, .04, .12, .08, .10, .24, .20)); pin_y = .945 if KIND in ('walker', 'runner', 'riot', 'lineman') else .92; R[:, 0] += (x - np.sign(x) * .11) * .03 * sstep(.85, .7, y); pin = (y > pin_y).astype(float)
+    R[:, 1] -= extra(-y, (-.90, -.80, -.62, -.52, -.42, -.32, -.20, -.09), (0, .02, .04, .12, .08, .10, .24, .20)); pin_y = .945 if KIND in ('walker', 'runner', 'riot', 'lineman', 'drowned') else .92; R[:, 0] += (x - np.sign(x) * .11) * .03 * sstep(.85, .7, y); pin = (y > pin_y).astype(float)
 P2 = P + r.normal(0, .0003, P.shape) * (1 - pin)[:, None]
 o.shape_key_add(name='Basis'); K = o.shape_key_add(name='pattern'); K.data.foreach_set('co', R.astype(np.float32).ravel()); o.data.shape_keys.key_blocks['Basis'].data.foreach_set('co', P2.astype(np.float32).ravel()); o.data.vertices.foreach_set('co', P2.astype(np.float32).ravel())
 vg = o.vertex_groups.new(name='pin'); [vg.add([int(i)], float(pin[i]), 'REPLACE') for i in np.flatnonzero(pin > 0)]

@@ -72,7 +72,7 @@ export class GeoBuilder {
       else if (ay >= ax && ay >= az) { u = _v.x * inv; w = (_n.y > 0 ? -_v.z : _v.z) * inv; }
       else if (ax >= az) { u = (_n.x > 0 ? -_v.z : _v.z) * inv; w = _v.y * inv; }
       else { u = (_n.z > 0 ? _v.x : -_v.x) * inv; w = _v.y * inv; }
-      b.uv.push2(u + uvOff, w + uvOff * 0.37);
+      b.uv.push2(u + uvOff, w + (flags.uvV ?? uvOff * 0.37));
     }
     if (g.index) {
       const ix = g.index.array;

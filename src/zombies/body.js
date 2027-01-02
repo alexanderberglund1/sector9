@@ -81,6 +81,8 @@ export const VARIANTS = {
   patient:  { height: 1.0, girth: 0.8, arm: 1.05, leg: 1.0, gaunt: 1.0, belly: -0.3, mouth: 0.9, legsMissing: false, hair: 0.1, growths: 0, female: 0, seed: 71, barefoot: 1 },
   // Line 4's night shift: hi-vis vest, hard hat, cap lamp (sculpted in Blender: kinds.py; the lamp: caplamp.js)
   lineman:  { height: 1.0, girth: 1.06, arm: 1.0, leg: 1.0, gaunt: 0.3, belly: 0.1, mouth: 0.7, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 107 },
+  // the harbor's drowned: bloated, a foam life jacket grown over with barnacles and kelp (sculpted in Blender: kinds.py)
+  drowned:  { height: 1.0, girth: 1.2, arm: 1.02, leg: 1.0, gaunt: 0.0, belly: 0.6, mouth: 0.8, legsMissing: false, hair: 0.2, growths: 0, female: 0, seed: 131, barefoot: 1 },
   // the living (escort NPCs): a quarantine-line soldier in CBRN kit: helmet, gas mask, plate carrier
   soldier:  { height: 1.01, girth: 1.04, arm: 1.0, leg: 1.0, gaunt: 0.0, belly: 0.0, mouth: 0, legsMissing: false, hair: 0.0, growths: 0, female: 0, seed: 83, human: 1, gear: 'soldier' },
   // Tess Hollis, the last nurse of St. Aldric: scrubs, surgical mask, theatre cap (sculpted in Blender: kinds.py)

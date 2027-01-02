@@ -7,6 +7,7 @@ export const MAPS = {
   floortest: () => import('./floortest/index.js'),   // engine test (stacked floors), not in the menu
   staldric: () => import('./staldric/index.js'),     // Chapter 2
   metro: () => import('./metro/index.js'),           // Chapter 3
+  pier9: () => import('./pier9/index.js'),           // Chapter 4 (being built: not in the menu)
 };
 
 /** the firing range: only the dev server has it, a build leaves its code out altogether */

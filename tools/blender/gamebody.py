@@ -39,7 +39,7 @@ def decimate(o, tris, dens=None):
     n = sum(len(p.vertices) - 2 for p in o.data.polygons) if len(o.data.polygons) < 200000 else len(o.data.loops) - 2 * len(o.data.polygons); m = o.modifiers.new('d', 'DECIMATE'); m.ratio = min(1, tris / n)
     if dens is not None: m.vertex_group = 'd'; m.invert_vertex_group = True; m.vertex_group_factor = 1.
     me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); old = o.data; o.modifiers.clear(); o.vertex_groups.clear(); o.data = me; o.vertex_groups.clear(); bpy.data.meshes.remove(old); return o
-GEAR = KIND in ('riot', 'lineman')
+GEAR = KIND in ('riot', 'lineman', 'drowned')
 def kit(P): return (G.gear.at(np.asarray(P, np.float32)) < .004) if GEAR else np.zeros(len(P), bool)      # hard, flat armour needs few triangles; the face needs them
 low = {}; whole = b['P'][bs] if False else None
 Pw, qw = cut(b['P'], b['q'], bs); lo = mk('body', Pw, qw)

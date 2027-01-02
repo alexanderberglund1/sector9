@@ -53,7 +53,7 @@ function cards(at, size, centre, r) {
 
 /**
  * beds: [[x, y, z, radius, flame height]]. o: smoke (column height, 0 = none), wind [x, z] drift over the column's life,
- * light { pos, intensity, range } or false. Give the result's update() to kit.dynamic.
+ * puffs (more of them for a column that reaches high), light { pos, intensity, range } or false. Give the result's update() to kit.dynamic.
  */
 export class Fire {
   constructor(scene, lights, beds, o = {}) {
@@ -64,7 +64,7 @@ export class Fire {
     for (const [x, y, z, r, h] of beds) {
       const n = Math.max(4, Math.round(5 + r * 7));
       for (let i = 0; i < n; i++) { const a = i * 2.4, q = r * Math.sqrt((i + 0.4) / n), k = 1 - 0.45 * q / r; fl.push([x + Math.cos(a) * q, y - 0.04, z + Math.sin(a) * q, rnd()]); fs.push([h * (0.52 + 0.25 * rnd()) * k + r * 0.25, h * (0.75 + 0.4 * rnd()) * k]); }
-      if (top) for (let i = 0; i < 9 + r * 6; i++) { sm.push([x + (rnd() - 0.5) * r, y + h * 0.55, z + (rnd() - 0.5) * r, rnd()]); ss.push([0.5 + r * 0.9, 3.4 + rnd() * 1.8]); }
+      if (top) for (let i = 0; i < (9 + r * 6) * (o.puffs ?? 1); i++) { sm.push([x + (rnd() - 0.5) * r, y + h * 0.55, z + (rnd() - 0.5) * r, rnd()]); ss.push([0.5 + r * 0.9, 3.4 + rnd() * 1.8]); }
       for (let i = 0; i < 12 + r * 14; i++) em.push([x + (rnd() - 0.5) * r * 1.6, y + 0.2, z + (rnd() - 0.5) * r * 1.6, rnd()]);
     }
     const G = this.group = new THREE.Group(); G.name = 'fire'; const add = (g, vs, fs_, ex, ro) => { const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: vs, fragmentShader: fs_, uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, ...ex })); m.renderOrder = ro; m.castShadow = m.receiveShadow = false; G.add(m); return m; };

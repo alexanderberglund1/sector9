@@ -64,7 +64,7 @@ export class Game {
     this.pipeline.configure(this.q, pixelRatio());
     this.pipeline.params.bright = settings.brightness;
     this.camera = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.05, 160);
-    { const p = this.pipeline.params; this._params0 = { ...p, ambFog: p.ambFog.clone() }; }
+    { const p = this.pipeline.params; this._params0 = { ...p, ambFog: p.ambFog.clone(), farCol: p.farCol.clone() }; }
     this._maps = new Map();   // maps built earlier, by id: going back to one is instant
     this._gunFiles = loadModelFiles(['pistol', 'smg', 'rifle', 'shotgun', 'sniper', 'revolver', 'throw', 'grenade']);   // fetched while the world builds
     loadProgress(); loadProfile(); loadCampaign(); loadRecord(profile, allSlots()); earned();   // what was done before there was a record counts at once
@@ -107,7 +107,7 @@ export class Game {
   /** build a map and make it the current one; the first one also makes everything the maps share */
   async _buildMap(map, prog) {
     this.map = map; this._zctx = null;
-    Object.assign(this.pipeline.params, this._params0, { ambFog: this._params0.ambFog.clone(), bright: settings.brightness }, this.map.grade); this.pipeline.outdoor = null;
+    Object.assign(this.pipeline.params, this._params0, { ambFog: this._params0.ambFog.clone(), farCol: this._params0.farCol.clone(), bright: settings.brightness }, this.map.grade); this.pipeline.outdoor = null; this.camera.far = this.map.viewFar || 160; this.camera.updateProjectionMatrix();   // viewFar: how far the horizon lies
     this.world = new World(this.pipeline, this.q, this.map);
     await loadModelFiles(this.map.models || []);   // built into the level, so needed first
     const extra = loadModelFiles(CHAPTERS.filter((c) => c.map === this.map.id).flatMap((c) => c.models || []));   // the helicopter
@@ -115,7 +115,7 @@ export class Game {
     await this.world.build((p, l) => prog(p * 0.78, l));
     this.level = this.world.level;
     this.scene = this.world.scene;
-    this.refl = new PlanarReflection(); this.refl.hide = this.world.water ? [...this.world.floorMeshes, this.world.water.mesh] : this.world.floorMeshes;
+    this.refl = new PlanarReflection(); this.refl.hide = this.world.water ? [...this.world.floorMeshes, this.world.water.mesh] : this.world.sea || this.world.rain ? [...this.world.floorMeshes, ...(this.world.sea ? [this.world.sea.mesh] : []), ...(this.world.rain?.meshes || [])] : this.world.floorMeshes;
     if (!this.zombies) {
       this.zombies = new ZombieManager(this.scene, this.q);
       await this.zombies.build((p, l) => prog(0.78 + p * 0.12, l));
@@ -123,6 +123,7 @@ export class Game {
       await wait(0);
       const tA = performance.now(); this.audio.synthesize(); console.log('load: audio', ((performance.now() - tA) / 1000).toFixed(1), 's');
     }
+    await this.zombies.need(this.map.sea || this.map.id === 'range' ? ['drowned'] : []);
     this.zombies.scene = this.scene;
     this.audio.setLevel(this.level);
     prog(0.95, 'Arming');
@@ -130,10 +131,13 @@ export class Game {
     this.flow = new FlowField(this.level, { climb: true });
     this.player = new Player(this.level, this.camera);
     this.fx = new Effects(this.scene, this.world.texgen, this.world.mats, this.q, this.level);
+    this.world.rain?.light(this.fx.flashU); this.world.sea?.light(this.fx.flashU);
     for (const f of this.world.lights.fixtures) if (f.sparks) f.onSpark = () => {   // a live cable end spits
       if (f.pos.distanceTo(this.camera.position) > 30) return;
       this.fx.sparks(f.pos); this.audio.play('imp_metal', f.pos, { vol: 0.22, ref: 1.6, rate: 2.2 + Math.random() * 0.8 });
     };
+    if (this.level.sea) { this.level.sea.fx = this.fx; this.level.sea.audio = this.audio; }
+    if (this.world.storm) { this.world.storm.fx = this.fx; this.world.storm.audio = this.audio; }
     if (this.level.water) { const w = this.level.water; w.fx = this.fx; w.audio = this.audio; w.movers = () => { const l = [this.player.pos]; for (const z of this.zombies.active) if (z.pos.y < w.y) l.push(z.pos); return l; }; this.fx.setWater(w); w.onDrip = (x, y, z) => { if (Math.random() < 0.6) this.audio.play('drop', new THREE.Vector3(x, y, z), { vol: 0.25 + Math.random() * 0.25, ref: 1.6, verb: 1.6 }); }; }
     this.fx.onSound = (n, p, o = {}) => this.audio.play(n, p, { vol: (o.vol ?? 1) * 0.5, ref: 1 });
     if (this.weapons) this.weapons.enter({ scene: this.scene, level: this.level, fx: this.fx, player: this.player });
@@ -151,7 +155,7 @@ export class Game {
       const L = this.world.lights, Z = this.level.map.zones;
       this.audio.powerAmbience((x, z, y) => { const m = L.zonePower(this.level.zoneAt(x, z, y)); return m === 'normal' ? 1 : m === 'flicker' ? 0.6 : 0; });
       if (instant || zi < 0) return;
-      const z = Z[zi], here = this.level.zoneAt(this.player.pos.x, this.player.pos.z, this.player.pos.y) === zi;
+      const z = Z[zi] || { x0: 0, x1: this.map.W, z0: 0, z1: this.map.D, h: 9 }, here = !Z[zi] || this.level.zoneAt(this.player.pos.x, this.player.pos.z, this.player.pos.y) === zi;
       const rank = { normal: 2, flicker: 1, dark: 0, red: 0, off: 0 };
       const down = rank[mode] < rank[prev] || (mode === 'off' && prev !== 'off'), up = rank[mode] > rank[prev];
       const at = { x: (z.x0 + z.x1) / 2, y: Math.min(3, z.h - 0.5), z: (z.z0 + z.z1) / 2 };
@@ -172,7 +176,7 @@ export class Game {
     this.stage.leave();
     if (this.mission) { this.mission.dispose(); this.mission = null; }
     this.radio.clear(); this.zombies.clear(); this.boss = null; this.escort = null;
-    const p = this.pipeline, b = { shared: keepShared(), params: { ...p.params, ambFog: p.params.ambFog.clone() }, outdoor: p.outdoor };
+    const p = this.pipeline, b = { shared: keepShared(), params: { ...p.params, ambFog: p.params.ambFog.clone(), farCol: p.params.farCol.clone() }, outdoor: p.outdoor };
     for (const k of PER_MAP) b[k] = this[k];
     this._maps.set(this.map.id, b);
     useShared(null);
@@ -260,7 +264,7 @@ export class Game {
     const S = this.scene, cam = this.camera, saved = [], zs = [], P = this.player.pos;
     this.world.gi.warmPower?.(this.world.lights);
     if (crowd) {
-      const n = { walker: 14, runner: 7, crawler: 5, brute: 3, riot: (this.map.waveTypes || []).some((t) => t[0] === 'riot') ? 7 : 1, screamer: 2, patient: this.level.beds ? 9 : 1, lineman: this.world.capBeams ? 7 : 1, boss: 1 };
+      const n = { walker: 14, runner: 7, crawler: 5, brute: 3, riot: (this.map.waveTypes || []).some((t) => t[0] === 'riot') ? 7 : 1, screamer: 2, patient: this.level.beds ? 9 : 1, lineman: this.world.capBeams ? 7 : 1, ...(this.zombies.assets.drowned ? { drowned: this.level.sea ? 9 : 1 } : {}), boss: 1 };
       for (const [t, k] of Object.entries(n)) for (let i = 0; i < k; i++) zs.push(this.zombies.spawn(t, P.x, P.z, { y: P.y }));
     }
     if (zs.length) extra = [...extra, ...this.zombies.limbs.warm(zs[0])];
@@ -347,12 +351,15 @@ export class Game {
     this.fx.dressDecals(list);
   }
 
+  /** relief maps: the yard is the mirror, or the floor of the room you are in */
+  _reliefPlane(p) { const q = this.level.zoneData(p.x, p.z, p.y); return q && !q.sky && !q.ramp ? q.lift || 0 : 0; }
+
   /** planar floor reflection; stacked maps mirror about the floor of the player's storey */
   _reflect() {
     if (!this.pipeline.reflectRT) return;
     const L = this.level, P = this.player.pos;
     const pf = L.multi ? L.floorAt(P.x, P.y, P.z) : 0;
-    this.refl.planeY = L.water && pf === L.water.f ? L.water.y : L.multi ? L.base[pf] : 0; this.refl.band = L.multi ? 0.08 : 1e9;
+    this.refl.planeY = L.water && pf === L.water.f ? L.water.y : L.relief ? this._reliefPlane(P) : L.multi ? L.base[pf] : 0; this.refl.band = L.multi ? 0.08 : 1e9;
     if (!this._warming) this.world.look(this.camera, this.refl.planeY, this.zombies);
     this.refl.render(this.pipeline.renderer, this.scene, this.camera, this.pipeline.reflectRT);
   }
@@ -892,7 +899,7 @@ export class Game {
     for (const id of ['pause', 'gameover', 'hud', 'shop', 'settings', 'click-resume']) this.show(id, false);
     this.show('menu', true); this.input.unlock(); this.audio.suspend(false);
     this.show('classes', false); this.show('campaign', false); this._refreshMenu();
-    this.stage?.enter(); this.audio.rideBed(null); this.audio.menuMusic(true);
+    this.stage?.enter(); this.audio.rideBed(null); this.audio.rainBed(null); this.audio.menuMusic(true);
     if (this.mission) { this._campaignClock(); saveCampaign(); this.mission.dispose(); this.mission = null; }
     this.radio?.clear(); this.show('objective', false); $('intel').classList.remove('on'); $('waypoint').classList.add('hidden');
   }
@@ -1128,6 +1135,16 @@ export class Game {
     return out;
   }
 
+  /** the drowned come out of the sea: up the quay walls round the player, near enough to be met there.
+   *  o: { min, max } metres from the player, at: [x, z] another place to come up around, ok(edge) */
+  fromSea(n, mods = {}, o = {}) {
+    const S = this.level.sea, P = this.player.pos, out = []; if (!S) return out;
+    const [ax, az] = o.at || [P.x, P.z], busy = (e) => this.zombies.active.some((z) => z.alive && (z.swim ? Math.hypot(z.swim.edge.x - e.x, z.swim.edge.z - e.z) : z.climb ? Math.hypot(z.climb.x - e.x, z.climb.z - e.z) : 9) < 1.4);
+    const L = S.edges().filter((e) => { const d = Math.hypot(e.x - ax, e.z - az); return d > (o.min ?? 6) && d < (o.max ?? 34) && Math.hypot(e.x - P.x, e.z - P.z) > 4 && (!o.ok || o.ok(e)) && isFinite(this.flow.distAt(e.x, e.z, 0)); }).map((e) => [e, Math.hypot(e.x - ax, e.z - az) + Math.random() * 14]).sort((a, b) => a[1] - b[1]);
+    for (const [e] of L) { if (out.length >= n) break; if (busy(e)) continue; const d = rnd(6.5, 10); out.push(this.spawnZombie('drowned', e.x + e.nx * d, e.z + e.nz * d, { ...mods, yaw: Math.atan2(-e.nx, -e.nz), swim: { edge: e, d, up: rnd(2.6, 4.6) } }, S.y - 2.6)); }
+    return out;
+  }
+
   onWaveStart(w, boss, intro) {
     if (this.level.beds) { const lying = this.zombies.active.filter((z) => z.state === 'lie' && z.alive).length; this.fillBeds(Math.min(2 + Math.floor(w / 2), 7) - lying, this.waves.mods); }
     this.message(boss ? 'FINAL WAVE' : `WAVE ${w}`, intro || (boss ? 'ELIMINATE SUBJECT ZERO' : 'HOSTILES INBOUND'), 3.5, boss);
@@ -1244,7 +1261,7 @@ export class Game {
   }
 
   _feed(z, head, cash) {
-    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', patient: 'Patient', lineman: 'Track Worker', riot: 'Riot', boss: 'SUBJECT ZERO' };
+    const names = { walker: 'Infected', runner: 'Sprinter', brute: 'Brute', crawler: 'Crawler', screamer: 'Shrieker', patient: 'Patient', lineman: 'Track Worker', drowned: 'Drowned', riot: 'Riot', boss: 'SUBJECT ZERO' };
     const el = document.createElement('div');
     if (head) el.className = 'hs';
     el.innerHTML = `${head ? 'HEADSHOT · ' : ''}${names[z.type]}${this.mission ? '' : `<b>+${cash}</b>`}`;
@@ -1312,7 +1329,11 @@ export class Game {
       onBossCharge: (z) => A.play('roar', zpos(z, 2), { vol: 1.2, ref: 6, rate: 1.15 }),
       onBossSlam: (z) => { A.play('explosion', zpos(z, 1), { vol: 0.7, rate: 1.5 }); const d = z.pos.distanceTo(P.pos); P.shake = Math.max(P.shake, clamp(1.3 - d / 12, 0, 1)); },
       onWake: (z) => { A.play('snarl', zpos(z, 0.5), { vol: 1.3, ref: 3, rate: 1.12 }); A.play('mech', zpos(z, 0.3), { vol: 0.7, rate: 0.55 }); },
+      onFall: (z) => A.play('zstepHeavy', zpos(z), { vol: 0.7, ref: 2, rate: z.pos.y > 1 ? 1.25 : 1 }),
       onClimb: (z) => { A.play('mech', zpos(z, 0.6), { vol: 0.35, rate: 0.5 }); if (Math.random() < 0.6) A.play('snarl', zpos(z), { vol: 0.7, ref: 2.5 }); },
+      onSurface: (z) => { this.level.sea.drop(z.pos.x, z.pos.z, 2.6); A.play('gurgle', { x: z.pos.x, y: this.level.sea.y + 0.3, z: z.pos.z }, { vol: 1.0, ref: 3 }); },
+      onPaddle: (z) => { const S = this.level.sea, s = Math.sin(z.yaw), c = Math.cos(z.yaw), q = (z.swim.side = -(z.swim.side || 1)) * 0.3; this.fx.splash(z.pos.x + s * 0.5 + c * q, S.y, z.pos.z + c * 0.5 - s * q, 0.35); if (z.distToPlayer < 24) A.play('zwade', { x: z.pos.x, y: S.y, z: z.pos.z }, { vol: 0.5, ref: 2.2 }); },
+      onClimbOut: (z) => { const at = { x: z.pos.x, y: this.level.sea.y, z: z.pos.z }; A.play('splash', at, { vol: 0.8, ref: 3, rate: 0.85 }); this.fx.splash(at.x, at.y, at.z, 2.2); if (Math.random() < 0.7) A.play('gurgle', at, { vol: 0.9, ref: 3, rate: 1.1 }); },
       onLunge: (z) => A.play('snarl', zpos(z), { vol: 1.0, ref: 2.5, rate: 1.2 }),
       onRage: (z) => A.play('groanDeep', zpos(z), { vol: 1.2, rate: 1.2 }),
       onAttackStart: (z) => A.play(z.def.mass > 3 ? 'groanDeep' : 'snarl', zpos(z), { vol: 0.9, rate: z.type === 'screamer' ? 1.5 : z.type === 'runner' ? 1.15 : 1 }),
@@ -1346,10 +1367,14 @@ export class Game {
       if (z.dead) continue;
       const dist = Math.hypot(z.pos.x - P.x, z.pos.z - P.z);
       z.groanT -= dt;
-      if (z.groanT <= 0 && z.state !== 'rise' && z.state !== 'lie') {
+      if (z.wetT > 0 && z.state !== 'swim' && dist < 22) {   // it has come out of the sea: water runs off it
+        z.wetT -= dt; z.dripT = (z.dripT || 0) - dt * (z.wetT > 5 ? 3 : 1);
+        if (z.dripT <= 0) { z.dripT = 0.07; this.fx.drip(z.pos.x, z.pos.y + rnd(0.5, 1.45) * z.scale, z.pos.z); }
+      }
+      if (z.groanT <= 0 && z.state !== 'rise' && z.state !== 'lie' && !(z.swim && !z.swim.out)) {
         z.groanT = z.type === 'runner' ? rnd(1.5, 4) : rnd(3.5, 9);
         if (dist < 32) {
-          const name = z.def.mass > 3 ? 'groanDeep' : z.type === 'runner' && Math.random() < 0.6 ? 'snarl' : 'groan';
+          const name = z.def.mass > 3 ? 'groanDeep' : z.type === 'runner' && Math.random() < 0.6 ? 'snarl' : z.def.wet ? 'gurgle' : 'groan';
           this.audio.play(name, { x: z.pos.x, y: (z.crawls ? 0.4 : 1.55) * z.scale, z: z.pos.z }, { vol: z.def.boss ? 1.4 : 0.75, ref: 2.5, rate: z.type === 'screamer' ? 1.45 : z.type === 'crawler' ? 1.1 : z.def.boss ? 0.7 : 1, rateVar: 0.12 });
         }
       }
@@ -1362,6 +1387,7 @@ export class Game {
       const stride = z.def.stride * 0.5 * z.scale;
       if (z.stepAcc > stride) {
         z.stepAcc = 0;
+        if (z.def.wet && dist < 14) this.audio.play('plunk', { x: z.pos.x, y: z.pos.y + 0.1, z: z.pos.z }, { vol: 0.16, ref: 1.5, rate: 0.55 });
         if (dist < 16) this.audio.play(z.def.mass > 3 ? 'zstepHeavy' : 'zstep', { x: z.pos.x, y: 0.1, z: z.pos.z }, { vol: z.def.mass > 3 ? 0.9 : z.type === 'runner' ? 0.55 : 0.35, ref: 1.5, verb: 0.5 });
       }
     }
@@ -1390,7 +1416,7 @@ export class Game {
     // title screen: the staged figure (menustage.js) owns the camera and borrows the lights
     if (!this.stage.on) this.stage.enter();
     if (!this.armory.on) { this.stage.update(dt); this.weapons.holder.visible = false; this.vmBounce.intensity = 0; }
-    this.world.update(dt, this.time, this.camera.position); if (this.armory.on) this.armory.update(dt);
+    this.world.update(dt, this.time, this.camera.position); this.world.rain?.update(dt, this.time, this.camera, this.pipeline.h); if (this.armory.on) this.armory.update(dt);
     if (this.audio.ready) this.audio.updateListener(this.camera.position, new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion), new THREE.Vector3(0, 1, 0), 0.5);
     this._zombieCtx().time = this.time;
     this.zombies.update(dt, this._zombieCtx(), this.camera);
@@ -1426,7 +1452,7 @@ export class Game {
           const L = this.level, zd = L.zoneData(P.pos.x, P.pos.z, P.pos.y);
           const fy = L.multi ? L.floorH(P.pos.x, P.pos.z, L.floorAt(P.pos.x, P.pos.y, P.pos.z)) : 0;
           if (P.wade > 0.06) { this.audio.play('wade', null, { vol: crouch ? 0.16 : sprint ? 0.5 : 0.32, verb: 0.7, rateVar: 0.14 }); return; }
-          const surf = P.pos.y - fy > 0.3 ? 'step_metal' : zd?.floor === 'floorDiamond' ? 'step_metal' : (zd?.wet || /Wet/.test(zd?.floor || '')) ? 'step_wet' : 'step_concrete';
+          const surf = L.relief && L.kindAt(Math.floor(P.pos.x), Math.floor(P.pos.z)) === 'metal' ? 'step_metal' : this.world.rain?.open(P.pos.x, P.pos.y + 0.3, P.pos.z) ? 'step_wet' : P.pos.y - fy > 0.3 ? 'step_metal' : zd?.floor === 'floorDiamond' ? 'step_metal' : (zd?.wet || /Wet/.test(zd?.floor || '')) ? 'step_wet' : 'step_concrete';
           this.audio.play(surf, null, { vol: crouch ? 0.12 : sprint ? 0.42 : 0.26, verb: 0.5, rateVar: 0.1 });
         },
         onLand: (k) => { if (this.level.water?.over(P.pos.x, P.pos.y, P.pos.z) > 0.06) this.level.water.drop(P.pos.x, P.pos.z, 2 + k * 3); else this.audio.play('step_concrete', null, { vol: 0.3 + k * 0.4, rate: 0.8 }); },
@@ -1453,7 +1479,7 @@ export class Game {
 
     // ---- world / AI
     this.world.pushAt = P.pos;   // grass parts around the player's legs
-    this.world.update(dt, this.time, this.camera.position);
+    this.world.update(dt, this.time, this.camera.position); this.world.rain?.update(dt, this.time, this.camera, this.pipeline.h);
     this.flow.update(P.pos.x, P.pos.z, P.pos.y);
     const zc = this._zombieCtx(); zc.time = this.time; zc.noise = this.noise = Math.max(0, (this.noise || 0) - dt);
     zc.escort = this.escort && this.escort.active && !this.escort.safe ? this.escort : null; zc.zombies = this.zombies.active;
@@ -1504,7 +1530,7 @@ export class Game {
     fxp.lowHP = clamp((40 - P.hp) / 40, 0, 1);
     fxp.scream = Math.max(0, fxp.scream - dt * 1.2);
     fxp.flash = Math.max(0, fxp.flash - dt * 2.5);
-    this.audio.ambientTick(dt, P.pos);
+    this.audio.ambientTick(dt, P.pos); this._rainT = (this._rainT || 0) - dt; if (this._rainT <= 0) { this._rainT = 0.15; this.audio.rainBed(this.world.rain ? this.world.rain.exposure(this.camera.position) : null); }
     if (this.level.ride) { const k = this.level.ride.speed / 17, on = alive && this.level.zoneData(P.pos.x, P.pos.z, P.pos.y)?.key.startsWith('ride'); this.audio.rideBed(on ? k : null); if (on && k > 0.05) P.shake = Math.max(P.shake, (0.36 + 0.1 * Math.sin(this.time * 1.7)) * k); }
     const zd = this.level.zoneData(P.pos.x, P.pos.z, P.pos.y);
     this.audio.updateListener(cam.position, fwd, _v2.set(0, 1, 0).applyQuaternion(cam.quaternion), zd?.h || 4);

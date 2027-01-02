@@ -52,7 +52,7 @@ export class Visibility {
       for (let f = 0; f < F; f++) {
         const s = L.span(x, z, f); if (!s) continue;
         const k = L.idx(x, z, f), ramp = L.cells[k] === AIR && ZONES[L.zone[k]].ramp;
-        out.push(ramp ? L.base[f] : s[0], s[1], node[k]);
+        out.push(ramp ? L.base[f] + (L.relief ? Math.min(0, ramp.y0 || 0, ramp.y1) : 0) : s[0], s[1], node[k]);
       }
       const cap = L.capAt(x, z); if (cap < Infinity) out.push(cap, SKY_TOP, this.sky);
       return out;

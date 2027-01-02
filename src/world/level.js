@@ -20,6 +20,11 @@ export let W = 0, D = 0, ZONES = [];
 // that is not under such a zone gets an outer top (`capY`): the slab over its highest room, a
 // parapet beside a sky zone, or the street (`groundY`) outside the building. Above it is open air
 // for rays, sight and light; bodies are never let onto it.
+// An outdoor map with `relief: true` is one storey with hills: zones may lie on top of each other (the
+// last one wins), each with its own `lift`, and every solid column ends at its block's height (a stack
+// of containers, a roof, the harbor bed). It runs the stacked maps' code for bodies, rays and paths,
+// so whoever stands on a container stands on ground. `kind` on a zone or block: what a shot hits there;
+// `side`: the material of a raised zone's flanks; `bare`: props draw it.
 const RAMP_TOL = 0.45;
 const SLAB = 0.3, PARAPET = 1.1;
 
@@ -32,7 +37,7 @@ export class Level {
     this.map = map;
     this.W = map.W; this.D = map.D; this.use();
     this.base = Float32Array.from(map.floorY || [0]);
-    this.F = this.base.length; this.multi = this.F > 1; this.WD = W * D;
+    this.relief = !!map.relief; this.F = this.base.length; this.multi = this.F > 1 || this.relief; this.WD = W * D;
     const N = this.F * W * D;
     this.cells = new Uint8Array(N);     // SOLID by default
     this.zone = new Int16Array(N).fill(-1);
@@ -47,11 +52,11 @@ export class Level {
     this.boxes = [];                        // prop colliders {min:Vector3, max:Vector3, mat, kind}
     this.boxGrid = new Map();
     this.hasGround = this.multi;   // zombies follow floor heights (stairs, upper storeys)
-    this.openSky = this.multi && ZONES.some((zn) => zn.sky);
+    this.openSky = this.multi && !this.relief && ZONES.some((zn) => zn.sky);
     this.groundY = map.groundY ?? 0;
     this.capY = null;                      // openSky maps: outer top of each column (Infinity under a sky zone)
     this._layout();
-    if (this.openSky) this._caps();
+    if (this.openSky) this._caps(); else if (this.relief) this._reliefCaps();
   }
 
   idx(x, z, f = 0) { return f * this.WD + z * W + x; }
@@ -97,11 +102,11 @@ export class Level {
     return null;
   }
   /** openSky maps: height above which a column is open air (the street outside the grid) */
-  capAt(x, z) { return !this.capY ? Infinity : this.inside(x, z) ? this.capY[z * W + x] : this.groundY; }
+  capAt(x, z) { return !this.capY ? Infinity : this.inside(x, z) ? this.capY[z * W + x] : this.map.sea && z >= this.map.sea.z ? -6 : this.groundY; }   // past the edge: the street, or the bed of an open sea
   /** what a loose object at a point comes to rest on: its storey's floor, a parapet, a lower roof, the street */
   restY(px, py, pz) {
     const x = Math.floor(px), z = Math.floor(pz);
-    if (this.openSky) { const s = this.spanAt(x, z, py, px, pz); if (s) return s[0]; const c = this.capAt(x, z); if (c < Infinity && py > c - 0.6) return c; }
+    if (this.capY) { const s = this.spanAt(x, z, py, px, pz); if (s) return s[0]; const c = this.capAt(x, z); if (c < Infinity && py > c - 0.6) return c; }
     return this.floorH(px, pz, this.floorAt(px, py, pz));
   }
   /** the storey an agent at (px, py, pz) stands in: the highest floor whose open span it is in (or just above the floor of) */
@@ -132,7 +137,7 @@ export class Level {
       const f = zn.f || 0;
       for (let z = zn.z0; z < zn.z1; z++) for (let x = zn.x0; x < zn.x1; x++) {
         const k = this.idx(x, z, f);
-        if (this.multi && this.cells[k] !== SOLID) console.warn(`[level] zone ${zn.key} overlaps zone ${ZONES[this.zone[k]]?.key} at ${x},${z} floor ${f}`);
+        if (this.multi && !this.relief && this.cells[k] !== SOLID) console.warn(`[level] zone ${zn.key} overlaps zone ${ZONES[this.zone[k]]?.key} at ${x},${z} floor ${f}`);
         this.cells[k] = AIR; this.zone[k] = i;
       }
     });
@@ -145,6 +150,7 @@ export class Level {
           this.cells[this.idx(x, z, f)] = type;
           // inherit a zone from an adjacent room for styling
           const n = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => this.zoneOf(x + dx, z + dz, f)).filter((v) => v >= 0);
+          if (this.map.relief && type === WINDOW) n.sort((a, b) => !!ZONES[a].sky - !!ZONES[b].sky);   // upstairs windows belong to the room, not to the ground outside
           this.zone[this.idx(x, z, f)] = n.length ? n[0] : 0;
         }
     };
@@ -189,6 +195,21 @@ export class Level {
     for (const [x0, z0, x1, z1, h] of this.map.caps || []) for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) { const i = z * W + x; if (!sky[i]) cap[i] = Math.max(cap[i], h); }
   }
 
+  /** relief maps: a column not under open sky ends at its block's (or the border wall's) height */
+  _reliefCaps() {
+    const cap = this.capY = new Float32Array(this.WD), bh = this.map.borderH ?? 3.2;
+    for (let i = 0; i < this.WD; i++) {
+      const b = this.blockOf[i], c = this.cells[i];
+      cap[i] = c === AIR && ZONES[this.zone[i]].sky ? Infinity : b >= 0 ? this.blocks[b].h : this.solidH[i] || bh;
+    }
+  }
+  /** relief maps: what a shot hits on a column */
+  kindAt(x, z) {
+    if (!this.inside(x, z)) return 'concrete';
+    const i = z * W + x, b = this.blockOf[i];
+    return (this.cells[i] === AIR ? ZONES[this.zone[i]].kind : b >= 0 && this.blocks[b].kind) || 'concrete';
+  }
+
   /** building blocks, border walls and ground surfacing (outdoor maps; no-op indoors) */
   _outdoor() {
     const m = this.map, blocks = m.blocks || [];
@@ -197,6 +218,7 @@ export class Level {
       for (let z = b.z0; z < b.z1; z++) for (let x = b.x0; x < b.x1; x++) {
         if (!this.inside(x, z)) continue;
         const i = this.idx(x, z), zi = this.zone[i];
+        if (b.sea && this.cells[i] === AIR) continue;   // piers stand in the harbor
         this.blockOf[i] = bi;
         // the footprint is solid, except interior rooms (roofed zones) and carved doors/windows
         if (this.cells[i] === AIR && (zi < 0 || ZONES[zi].sky)) this.cells[i] = SOLID;
@@ -267,7 +289,7 @@ export class Level {
       else gb.quad(V(x, y, z), V(x + 1, y, z), V(x + 1, y, z + 1), V(x, y, z + 1), V(0, -1, 0), mat, tile);
     };
 
-    if (this.multi) { this._geoMulti(gb, mats, face, hface, wallMat, floorOf, tileOf); return gb; }
+    if (this.multi) { this._geoMulti(gb, mats, face, hface, wallMat, floorOf, tileOf, facadeOf, roofOf); return gb; }
 
     for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
       const c = this.cell(x, z);
@@ -325,16 +347,18 @@ export class Level {
    * that no open span of the neighbouring column covers: walls, lintels over doors, window jambs,
    * slab edges and shaft walls all fall out of that one rule. Stair zones get treads and risers.
    */
-  _geoMulti(gb, mats, face, hface, wallMat, floorOf, tileOf) {
-    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  _geoMulti(gb, mats, face, hface, wallMat, floorOf, tileOf, facadeOf, roofOf) {
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]], blocks = this.blocks;
+    const rel = this.relief, low = (zn, f) => this.base[f] + (rel ? Math.min(0, zn.ramp.y0 || 0, zn.ramp.y1) : 0);
     const cover = (x, z) => {
       const out = [];
+      if (rel && this.inside(x, z)) { const i = z * W + x, b = this.blockOf[i]; if (this.cells[i] === AIR ? ZONES[this.zone[i]].bare : b >= 0 && blocks[b].bare) return [[-100, SKY_TOP]]; }
       for (let f = 0; f < this.F; f++) {
         const s = this.span(x, z, f); if (!s) continue;
         const zn = ZONES[this.zoneOf(x, z, f)];
-        out.push([this.cell(x, z, f) === AIR && (zn?.ramp || zn?.bare) ? this.base[f] : s[0], s[1]]);   // a stair column is closed by its own steps, a bare zone by its props
+        out.push([this.cell(x, z, f) === AIR && (zn?.ramp || zn?.bare) ? (zn.ramp ? low(zn, f) : this.base[f]) : s[0], s[1]]);   // a stair column is closed by its own steps, a bare zone by its props
       }
-      if (this.openSky) { const c = this.capAt(x, z); if (c < Infinity) out.push([c, SKY_TOP]); }
+      if (this.capY) { const c = this.capAt(x, z); if (c < Infinity) out.push([c, SKY_TOP]); }
       return out;
     };
     const minus = (lo, hi, cov) => {
@@ -354,16 +378,22 @@ export class Level {
       const c = this.cell(x, z, f);
       if (c !== AIR && c !== DOOR && c !== WINDOW) continue;
       const i = this.idx(x, z), zi = this.zoneOf(x, z, f), zn = ZONES[zi], s = this.span(x, z, f);
-      const ramp = c === AIR && !!zn.ramp, lo = ramp ? this.base[f] : s[0], hi = s[1];
+      const ramp = c === AIR && !!zn.ramp, lo = ramp ? low(zn, f) : s[0], hi = s[1];
       const wm = c === DOOR ? mats.darkSteel : c === WINDOW ? mats.painted.gray : wallMat(zi);
       const wt = c === AIR ? tileOf(wm, 2.4) : 1;
       for (const [dx, dz] of dirs) {
-        for (const [y0, y1] of minus(lo, hi, cover(x + dx, z + dz))) face(x + dx, z + dz, -dx, -dz, y0, y1, wm, wt);
+        let m = wm, t = wt;
+        if (rel && zn.sky && c === AIR && this.inside(x + dx, z + dz)) {   // out in the open the neighbour's own side shows, not this zone's wall
+          const j = (z + dz) * W + x + dx, n = this.cells[j] === AIR ? ZONES[this.zone[j]] : null;
+          m = n?.sky ? mats[n.side] || facadeOf(j) : facadeOf(j); t = tileOf(m, 2.4);
+        }
+        for (const [y0, y1] of minus(lo, hi, cover(x + dx, z + dz))) face(x + dx, z + dz, -dx, -dz, y0, y1, m, t);
       }
       if (!ramp && !(zn.bare && c === AIR)) {   // bare: the props are the floor (a train standing on its track)
         const fm = c === WINDOW ? mats.painted.gray : floorOf(i, zn);
         hface(x, z, s[0], true, fm, c === WINDOW ? 1 : tileOf(fm, zn.floor === 'floorTile' ? 1.2 : zn.floor === 'floorDiamond' ? 1.0 : 4));
       }
+      else if (rel && zn.sky) { const m = mats[this.groundOf[i] >= 0 ? this.map.ground[this.groundOf[i]][4] : zn.under || 'asphalt']; hface(x, z, 0, true, m, tileOf(m, 4)); }   // the yard under stairs, wagons and plates
       if (c === AIR && zn.sky) continue;
       const cm = c === DOOR ? mats.darkSteel : c === WINDOW ? mats.painted.gray : mats[zn.ceil] || mats.ceiling;
       hface(x, z, hi, false, cm, c === AIR ? tileOf(cm, 4) : 1);
@@ -382,7 +412,23 @@ export class Level {
       }
       gb.forceStorey = undefined;
     }
-    for (const zn of ZONES) if (zn.ramp) this._stairs(gb, zn, mats, floorOf, tileOf);
+    // relief: roofs and wall tops, and the taller neighbours' sides above them
+    if (rel) for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+      const i = z * W + x, c = this.capY[i], b = this.blockOf[i]; if (c === Infinity) continue;
+      if (b >= 0 && blocks[b].bare) {   // containers stand on the yard: it runs in under their edge
+        if (!blocks[b].sea && dirs.some(([dx, dz]) => this.cell(x + dx, z + dz) !== SOLID)) { const m = mats[this.groundOf[i] >= 0 ? this.map.ground[this.groundOf[i]][4] : 'asphalt']; hface(x, z, 0, true, m, tileOf(m, 4)); }
+        continue;
+      }
+      if (b < 0 && !this.solidH[i]) continue;   // deep inside the border: never seen
+      if (!blocks[b]?.sea) { const m = roofOf(i); hface(x, z, c, true, m, tileOf(m, 4)); }
+      for (const [dx, dz] of dirs) {
+        if (!this.inside(x + dx, z + dz)) continue;
+        const j = (z + dz) * W + x + dx; if (this.blockOf[j] < 0 && !this.solidH[j] && this.cells[j] === SOLID) continue;
+        const zn = this.cells[j] === AIR ? ZONES[this.zone[j]] : null, m = zn?.side ? mats[zn.side] : blocks[b]?.sea ? mats[this.map.quayWall] || facadeOf(j) : facadeOf(j);
+        for (const [y0, y1] of minus(c, SKY_TOP, cover(x + dx, z + dz))) face(x + dx, z + dz, -dx, -dz, y0, y1, m, tileOf(m, 2.4));
+      }
+    }
+    for (const zn of ZONES) if (zn.ramp && !zn.bare) this._stairs(gb, zn, mats, floorOf, tileOf);
   }
 
   /** treads and risers for a ramp zone (collision stays the smooth ramp through the tread centres) */
@@ -523,7 +569,7 @@ export class Level {
     for (let f = 0; f < this.F; f++) {
       for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) { const c = this.cell(x, z, f); if (c === SOLID || c === WINDOW) stamp(f, x, z, x + 1, z + 1); }
       for (const b of this.boxes) {
-        if (!b.solid || b.ground || b.max.y < this.base[f] || b.min.y > this.base[f] + 6) continue;
+        if (!b.solid || b.ground || (!this.relief && (b.max.y < this.base[f] || b.min.y > this.base[f] + 6))) continue;
         stamp(f, b.min.x, b.min.z, b.max.x, b.max.z, (x, z) => { if (ramp(x, z, f)) return false; const g = this.floorH(x + 0.5, z + 0.5, f); return b.max.y - g > 0.25 && b.min.y - g < 1.6; });
       }
     }
@@ -544,6 +590,10 @@ export class Level {
       // a link is open when a body can get from standing room in one cell to standing room in the next
       for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) for (let k = 0; k < 2; k++) {
         const nx = x + (k ? 0 : 1), nz = z + (k ? 1 : 0);
+        if (this.relief) {   // stairs and ramps of a yard have rails or an edge along them: on and off at the ends only
+          const a = this.zoneOf(x, z, f), b = this.zoneOf(nx, nz, f), r = ZONES[a]?.ramp || ZONES[b]?.ramp;
+          if (r && a !== b && (r.axis === 'x') === !!k) { this.tight[f * this.WD + z * W + x] |= 1 << k; continue; }
+        }
         if (!this.walkable(x, z, f) || !this.walkable(nx, nz, f) || ramp(x, z, f) || ramp(nx, nz, f)) continue;
         const i0 = Math.max(0, x * S - S / 2), i1 = Math.min(FW, (nx + 1) * S + S / 2), j0 = Math.max(0, z * S - S / 2), j1 = Math.min(FD, (nz + 1) * S + S / 2);
         let open = false; id++; stack.length = 0;
@@ -731,7 +781,7 @@ export class Level {
       if (!s) {
         const n = new THREE.Vector3();
         if (axis === 0) n.x = -sx; else if (axis === 1) n.z = -sz; else n.y = 1;
-        best = { t, normal: n, kind: 'concrete', world: true };
+        best = { t, normal: n, kind: this.relief ? this.kindAt(x, z) : 'concrete', world: true };
         break;
       }
       const f = s[2], hi = s[1], open = s[3], lo = s[0];
@@ -741,7 +791,7 @@ export class Level {
       const c0 = y - lo, c1 = o.y + d.y * tEnd - (open ? lo : this._spanLo(x, z, f, ex, ez));
       if (c1 < 0 && c0 >= -1e-4) {
         const tl = t + (tEnd - t) * (c0 / Math.max(1e-6, c0 - c1));
-        best = { t: tl, normal: open ? new THREE.Vector3(0, 1, 0) : this._floorNormal(x, z, f), kind: 'floor', world: true }; break;
+        best = { t: tl, normal: open ? new THREE.Vector3(0, 1, 0) : this._floorNormal(x, z, f), kind: this.relief && this.kindAt(x, z) !== 'concrete' ? this.kindAt(x, z) : 'floor', world: true }; break;
       }
       if (d.y > 0) {
         const th = (hi - o.y) / d.y;

@@ -325,6 +325,19 @@ export class Effects {
     for (let i = 0; i < 1 + k; i++) this.lit.emit({ pos, vel: new THREE.Vector3(rand(-0.2, 0.2), rand(0.7, 1.7) * Math.sqrt(k), rand(-0.2, 0.2)), life: rand(0.3, 0.6), size: 0.05 * Math.sqrt(k), grow: 0.35 * Math.sqrt(k), color: [0.6, 0.64, 0.62], alpha: 0.34, drag: 3, grav: 3 });
   }
 
+  /** sea water knocked out of something soaked: a short spurt back along the shot */
+  gush(p, dir, k = 1) {
+    for (let i = 0; i < 9 * k; i++) this.lit.emit({ pos: p, vel: new THREE.Vector3(-dir.x * rand(0.2, 1.8) + rand(-0.7, 0.7), rand(0.1, 1.6), -dir.z * rand(0.2, 1.8) + rand(-0.7, 0.7)), life: 1.1, size: rand(0.006, 0.014), color: [0.62, 0.68, 0.62], alpha: 0.7, grav: 9.8, stretch: 0.02, onFloor: () => {} });
+  }
+  /** water running off somebody who has just come out of the sea */
+  drip(x, y, z, r = 0.25) { this.lit.emit({ pos: new THREE.Vector3(x + rand(-r, r), y, z + rand(-r, r)), vel: new THREE.Vector3(0, rand(-0.4, 0), 0), life: 0.9, size: rand(0.005, 0.010), color: [0.66, 0.72, 0.68], alpha: 0.7, grav: 9.8, stretch: 0.03, onFloor: () => {} }); }
+
+  /** a swell breaking on a wall whose way out to sea is (nx, nz): a sheet of spray over the edge, blown inland */
+  surf(x, y, z, nx, nz, k = 1) {
+    for (let i = 0; i < 16 * k; i++) { const s = rand(-1.3, 1.3); this.lit.emit({ pos: new THREE.Vector3(x - nz * s, y + rand(0, 0.4), z + nx * s), vel: new THREE.Vector3(rand(0.2, 1.2) + nx * 0.5, rand(2.2, 4.6) * Math.sqrt(k), rand(0, 0.9) + nz * 0.5), life: rand(0.6, 1.2), size: rand(0.10, 0.20), grow: 0.55, color: [1.15, 1.22, 1.2], alpha: 0.30, grav: 6.5 }); }
+    for (let i = 0; i < 26 * k; i++) { const s = rand(-1.4, 1.4); this.lit.emit({ pos: new THREE.Vector3(x - nz * s, y + 0.1, z + nx * s), vel: new THREE.Vector3(rand(-0.3, 1.5) + nx * 0.4, rand(2.4, 5.6) * Math.sqrt(k), rand(-0.3, 1.2) + nz * 0.4), life: 1.8, size: rand(0.007, 0.018), color: [0.76, 0.8, 0.78], alpha: 0.75, grav: 9.8, stretch: 0.02, onFloor: () => {} }); }
+  }
+
   /** a charge going off under or on the water: a white column that falls back as rain */
   waterBlast(x, y, z) {
     const pos = new THREE.Vector3(x, y + 0.02, z), C = [1.9, 2.0, 1.94];

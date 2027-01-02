@@ -16,7 +16,7 @@ export class FlowField {
   constructor(level, { climb = false } = {}) {
     this.level = level; this.climb = climb && level.multi ? level.map.climb || 0 : 0;
     this.use();
-    this.F = level.F || 1; this.WD = W * D;
+    this.F = level.F || 1; this.multi = !!level.multi; this.WD = W * D;
     const N = this.F * W * D;
     this.dist = new Float64Array(N).fill(Infinity);  // f64: heap keys are f64, f32 rounding would skip nodes
     this.heap = new MinHeap();
@@ -35,7 +35,7 @@ export class FlowField {
 
   /** py: the target's world height (picks its floor on stacked maps) */
   update(px, pz, py = 0) {
-    const L = this.level, f = this.F > 1 ? L.floorAt(px, py, pz) : 0;
+    const L = this.level, f = this.multi ? L.floorAt(px, py, pz) : 0;
     let gx = Math.floor(px), gz = Math.floor(pz);
     if (!L.walkable(gx, gz, f)) {
       // player on a prop / in a blocked cell: seed from nearest walkable neighbors
@@ -52,7 +52,7 @@ export class FlowField {
     if (this.maskVer !== L.navVersion) this._buildMask();
     this.ver = L.navVersion;
     this.goal = [gx, gz, f];
-    if (this.F > 1) return this._solveMulti(f * this.WD + gz * W + gx);
+    if (this.multi) return this._solveMulti(f * this.WD + gz * W + gx);
     // Dijkstra over the precomputed move masks (no per-neighbour walkable() calls, no
     // allocations): town-sized grids must recompute inside a frame when the player changes cell
     const dist = this.dist, mask = this.mask, wc = this.wallCost, h = this.heap;
@@ -98,7 +98,7 @@ export class FlowField {
 
   /** bit i of mask[c]: move DIRS[i] from cell c is allowed (walkable target, no corner cutting) */
   _buildMask() {
-    if (this.F > 1) return this._buildMaskMulti();
+    if (this.multi) return this._buildMaskMulti();
     const L = this.level, N = W * D;
     const wk = new Uint8Array(N);
     for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) wk[z * W + x] = L.walkable(x, z) ? 1 : 0;
@@ -150,7 +150,7 @@ export class FlowField {
         // a ledge: the field runs from the goal outward, so the link c -> n is walked from n to c
         if (this.climb && i < 4 && wk[c] && ok(nx, nz, f) && !meets(x, z, f, nx, nz, f) && L.passable(x, z, dx, dz, f) && !L.isRamp(x, z, f) && !L.isRamp(nx, nz, f)) {
           const rise = L.floorH(x + 0.5, z + 0.5, f) - L.floorH(nx + 0.5, nz + 0.5, f);
-          if (Math.abs(rise) <= this.climb) { links.push(c, f * WD + nz * W + nx); costs.push(rise > 0 ? 5 : 1.6); }
+          if (rise > 0 ? rise <= this.climb : -rise <= (L.map.drop ?? this.climb)) { links.push(c, f * WD + nz * W + nx); costs.push(rise > 0 ? 5 + Math.max(0, rise - 1.2) * 5 : 1.6); }
         }
       }
       m[c] = b;
@@ -190,7 +190,7 @@ export class FlowField {
    * body may stay from a cell's standing point (a brute beside a column never gets onto it)
    */
   waypoint(x, z, out, f = 0, slack = 0) {
-    if (this.F > 1) return this._waypointMulti(x, z, out, f, slack);
+    if (this.multi) return this._waypointMulti(x, z, out, f, slack);
     let cx = Math.floor(x), cz = Math.floor(z);
     const L = this.level;
     if (!L.walkable(cx, cz) || this.dist[cz * W + cx] === Infinity) {

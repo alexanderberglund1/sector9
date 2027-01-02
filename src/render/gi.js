@@ -4,7 +4,7 @@
 // readback per batch. A second pass re-captures with bounce 1 applied (2 bounces).
 import * as THREE from 'three';
 import { shadowSeesProxies } from './lightpatch.js';
-import { SHARED } from './materials.js';
+import { SHARED, FEATURES } from './materials.js';
 import { W, D, ZONES, AIR, DOOR, DOOR_H, WINDOW } from '../world/level.js';
 
 const GI_VERSION = 10;
@@ -34,8 +34,10 @@ export class GIVolume {
       // floor, so with 4.65 m floor-to-floor each storey gets its own rows and the slab row between
       // them is invalid (validity-weighted filtering then never blends light through a floor)
       let top = 0; for (const zn of ZONES) top = Math.max(top, level.base[zn.f || 0] + (zn.sky ? Math.min(zn.h, 5) : zn.h));
-      this.origin.y = level.base[0] + 0.35;
-      this.ny = Math.ceil((top - level.base[0]) / this.spacing.y) + 1;
+      let low = level.base[0];
+      if (level.relief) { top = 0; for (const zn of ZONES) { const r = zn.ramp, l = zn.lift || 0; low = Math.min(low, r ? Math.min(r.y0 || 0, r.y1) : l); top = Math.max(top, zn.sky ? (r ? Math.max(r.y0 || 0, r.y1) : l) + 3.2 : zn.h); } }
+      this.origin.y = low + 0.35;
+      this.ny = Math.ceil((top - low) / this.spacing.y) + 1;
     }
     this.count = this.nx * this.ny * this.nz;
     this._buildTables();
@@ -105,6 +107,7 @@ export class GIVolume {
     for (const f of fixtures) if (f.bake && !f.off) s += (f.bakeOnly ? 'u' : '') + `${f.type}${f.pos.x.toFixed(1)},${f.pos.y.toFixed(1)},${f.pos.z.toFixed(1)},${f.intensity},${f.color.getHex()};`;
     s += this.level.boxes.length;
     const A = (this.level.map.outdoor || this.level.openSky) && this.level.map.atmosphere;   // outdoor: sky and moon are baked too
+    if (this.level.relief) { let t = 0; for (const c of this.level.capY) t = (t * 31 + (c === Infinity ? 7 : Math.round(c * 20))) | 0; for (const zn of ZONES) for (const v of [zn.x0, zn.z0, zn.x1, zn.z1, Math.round((zn.lift || 0) * 20)]) t = (t * 31 + v) | 0; s += '|r' + t; }
     if (A) s += '|sky2' + JSON.stringify([A.sky, A.moonColor, A.moonIntensity]);
     let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return 'gi_' + (h >>> 0).toString(16);
@@ -186,8 +189,9 @@ export class GIVolume {
     }
     ratios.sort((a, b) => a - b);
     this._kAdd = ratios.length ? ratios[ratios.length >> 1] : 0;
-    const S = lights.fixtures.filter((f) => f.standby);
-    const SK = 4;
+    const S = lights.fixtures.filter((f) => f.standby || f.added);
+    const SK = 4, day = this._day = this.level.relief ? new Float32Array(n) : null;   // daylight: a power cut takes the lamps, not the sky
+    if (day) for (const pr of probes) { day[pr.idx] = ZONES[pr.zone]?.sky ? 1 : 0.2; for (const f of S) f.gk = f.added ? 0.10 : 0; }
     this._sIdx = new Int32Array(n * SK).fill(-1); this._sW = new Float32Array(n * SK * 3); this._SK = SK;
     for (const pr of probes) {
       const cand = [];
@@ -195,7 +199,7 @@ export class GIVolume {
         v.subVectors(pr.pos, f.pos);
         const d = Math.max(v.length(), 1e-3), R = f.range * 1.6;
         if (d > R) continue;
-        if (f.zone !== pr.zone && !(d < 14 && this._see(pr.pos, f.pos))) continue;
+        if (f.added ? !this._see(pr.pos, f.pos) : f.zone !== pr.zone && !(d < 14 && this._see(pr.pos, f.pos))) continue;
         const fall = (1 - (d / R) ** 4) ** 2 / Math.max(d * d, 0.3);
         const cosT = v.dot(f.dir) / d, co = Math.cos(f.angle), ci = Math.cos(f.angle * (1 - f.penumbra));
         const w = f.intensity * fall * (0.25 + 0.75 * THREE.MathUtils.smoothstep(cosT, co, Math.max(ci, co + 1e-3)));
@@ -232,11 +236,12 @@ export class GIVolume {
         pr += this._pW[w] * pw; pg += this._pW[w + 1] * pw; pb += this._pW[w + 2] * pw;
       }
       const zf = zoneMains.get(this._pZone[i]) ?? 1;
-      const tr = sr > 1e-6 ? pr / sr : zf, tg = sg > 1e-6 ? pg / sg : zf, tb = sb > 1e-6 ? pb / sb : zf;
+      let tr = sr > 1e-6 ? pr / sr : zf, tg = sg > 1e-6 ? pg / sg : zf, tb = sb > 1e-6 ? pb / sb : zf;
+      if (this._day) { const d = this._day[i]; tr = d + (1 - d) * tr; tg = d + (1 - d) * tg; tb = d + (1 - d) * tb; }
       let ar = 0, ag = 0, ab = 0;
       for (let k = 0; k < SK; k++) {
         const j = this._sIdx[i * SK + k]; if (j < 0) break;
-        const pw = F[j].power || 0; if (pw <= 0) continue;
+        const pw = (F[j].power ?? 1) * (F[j].gk ? F[j].gk / (this._kAdd || 1) : 1) || 0; if (pw <= 0) continue;
         const w = (i * SK + k) * 3;
         ar += this._sW[w] * pw; ag += this._sW[w + 1] * pw; ab += this._sW[w + 2] * pw;
       }
@@ -279,7 +284,7 @@ export class GIVolume {
     const rig = [];
     for (let i = 0; i < BAKE_LIGHTS; i++) {
       const l = new THREE.SpotLight(0xffffff, 0, 10, 1, 0.8, 2);
-      l.castShadow = i < BAKE_LIGHTS - kept.length;   // stay within 16 texture units
+      l.castShadow = i < BAKE_LIGHTS - kept.length - (FEATURES.rain ? 1 : 0);   // stay within 16 texture units
       l.shadow.mapSize.set(512, 512); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.03; l.shadow.radius = 3;
       l.shadow.camera.near = 0.1; shadowSeesProxies(l);
       scene.add(l); scene.add(l.target); rig.push(l);

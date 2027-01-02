@@ -20,12 +20,13 @@ const TYPES = {
   padflood:  { color: 0xdde6ff, intensity: 900, angle: 0.72, penumbra: 0.6, range: 28, vol: 0.8, mat: 'lampCold' },   // the helipad's own floodlight: on the mains, unlike a mast
   fire:      { color: 0xff7a26, intensity: 260, angle: 1.5,  penumbra: 1.0, range: 17, vol: 0.5,  mat: 'lampSodium' },   // open flames (world/fire.js moves and flickers it)
   caplamp:   { color: 0xffdca4, intensity: 90,  angle: 0.36, penumbra: 0.75, range: 17, vol: 0.9, mat: 'lampWhite' },   // a track worker's helmet lamp (zombies/caplamp.js)
+  headlamp:  { color: 0xffe2b8, intensity: 260, angle: 0.42, penumbra: 0.8, range: 30, vol: 1.1, mat: 'lampWhite' },   // a truck's lights, on its own battery
   mast:      { color: 0xdde6ff, intensity: 1500, angle: 0.62, penumbra: 0.55, range: 46, vol: 0.9, mat: 'lampCold' },  // generator light tower (metal halide)
 };
 
 // Power circuits. Mains fixtures die with the zone's power; battery units (emergency
 // lights, the twin-head floods, warning beacons) keep running on their own cells.
-const BATTERY = new Set(['emergency', 'flood', 'beacon', 'mast', 'caplamp', 'fire']);   // mast: its own generator
+const BATTERY = new Set(['emergency', 'flood', 'beacon', 'mast', 'caplamp', 'fire', 'headlamp']);   // mast: its own generator
 export const POWER_MODES = ['normal', 'dark', 'red', 'flicker', 'off'];
 const MODE = {   // steady multipliers: mains, battery, emergency boost
   normal:  [1, 1, 1],
@@ -54,8 +55,8 @@ export class Lights {
    * and base material, so a merged batch of tubes can be powered down with its zone.
    */
   /** y: fixture height (picks the storey on stacked maps) */
-  lampMat(x, z, type, key, standby = false, y = 0) {
-    const zone = this.level.zoneAt(x, z, y), circ = standby ? 's' : BATTERY.has(type) ? 'b' : 'm';
+  lampMat(x, z, type, key, standby = false, y = 0, circuit = null) {
+    const zone = circuit ? this._circuit(circuit) : this.level.zoneAt(x, z, y), circ = standby ? 's' : BATTERY.has(type) ? 'b' : 'm';
     const id = `${zone}|${circ}|${key}`;
     let m = this._lampMats.get(id);
     if (!m) {
@@ -69,9 +70,12 @@ export class Lights {
   /** every per-zone lamp clone (the GI bake dims them with the shared lamp materials) */
   get lampMats() { return [...this._lampMats.values()]; }
 
+  /** a zone's key or index, or the name of a circuit of its own (map.circuits: lamps of many zones on one breaker, numbered past the zones) */
+  _circuit(key) { if (typeof key === 'number') return key; const c = (this.level.map.circuits || []).indexOf(key); return c >= 0 ? 1000 + c : this.level.map.zones.findIndex((q) => q.key === key); }
+
   /** zone power state. mode: normal | dark | red | flicker | off. instant skips the transition. */
   setZonePower(zoneKey, mode, { instant = false } = {}) {
-    const zi = typeof zoneKey === 'number' ? zoneKey : this.level.map.zones.findIndex((q) => q.key === zoneKey);
+    const zi = this._circuit(zoneKey);
     if (zi < 0 || !MODE[mode]) return false;
     const cur = this.zoneMode.get(zi);
     const prev = cur ? cur.mode : 'normal';
@@ -83,8 +87,7 @@ export class Lights {
     return true;
   }
   zonePower(zoneKey) {
-    const zi = typeof zoneKey === 'number' ? zoneKey : this.level.map.zones.findIndex((q) => q.key === zoneKey);
-    return this.zoneMode.get(zi)?.mode || 'normal';
+    return this.zoneMode.get(this._circuit(zoneKey))?.mode || 'normal';
   }
   resetPower() {
     const had = this.zoneMode.size > 0;
@@ -131,11 +134,12 @@ export class Lights {
       color: new THREE.Color(opts.color ?? t.color), intensity: opts.intensity ?? t.intensity,
       angle: opts.angle ?? t.angle, penumbra: t.penumbra, range: opts.range ?? t.range, vol: t.vol * (opts.volMul ?? 1),
       flicker: opts.flicker || 0, off: !!opts.off, rotating: !!opts.rotating, bake: opts.bake !== false && !opts.rotating && type !== 'spark',
-      zone: this.level.zoneAt(pos.x, pos.z, pos.y - 0.3), level: 1, target: 1, weight: 0, seed: Math.random() * 1000, mesh: null, emissive: null,
+      zone: opts.circuit ? this._circuit(opts.circuit) : this.level.zoneAt(pos.x, pos.z, pos.y - 0.3), level: 1, target: 1, weight: 0, seed: Math.random() * 1000, mesh: null, emissive: null,
       flickT: 0, flickState: 1,
     };
     if (f.off) f.level = 0;
     f.bakeOnly = !!opts.bakeOnly;
+    f.live = undefined; f.added = !!opts.added; if (f.added) f.bake = false;   // added: not in the bake, its bounce is laid over the daylight instead (GIVolume.applyPower)
     f.fill = !!opts.fill;   // baked like any lamp, but never a real light in play: only what it throws back counts (skylight in a street)
     // standby (non-maintained) emergency fitting: dark on mains power, lights when its zone's mains fail.
     // Not baked; the GI adds its bounce light on the fly (GIVolume.applyPower)
@@ -258,7 +262,7 @@ export class Lights {
       if ((f.off && !f.flicker) || f.bakeOnly || f.fill || f.live === false) continue;
       const dx = f.pos.x - cam.x, dz = f.pos.z - cam.z, dy = f.pos.y - cam.y;
       const d2 = dx * dx + dz * dz + dy * dy * 0.3;
-      const far = f.type === 'street' || f.type === 'mast' || f.type === 'padflood';
+      const far = f.type === 'street' || f.type === 'mast' || f.type === 'padflood' || f.type === 'headlamp';
       if (d2 > (far ? 70 * 70 : 45 * 45)) continue;
       // visibility from camera (cached per fixture, refreshed occasionally)
       if (!f._losT || this.time - f._losT > 0.25) {

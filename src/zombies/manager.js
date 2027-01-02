@@ -7,7 +7,8 @@ import { rayShield } from './riotgear.js';
 import { Zombie, ZTYPES } from './zombie.js';
 import { Limbs } from './limbs.js';
 
-const TYPES = Object.keys(ZTYPES), MODELLED = new URLSearchParams(location.search).has('oldz') ? [] : ['walker', 'runner', 'crawler', 'brute', 'riot', 'screamer', 'patient', 'lineman', 'boss'];   // sculpted in Blender
+const TYPES = Object.keys(ZTYPES), MODELLED = new URLSearchParams(location.search).has('oldz') ? [] : ['walker', 'runner', 'crawler', 'brute', 'riot', 'screamer', 'patient', 'lineman', 'drowned', 'boss'];   // sculpted in Blender
+const LAZY = new Set(['drowned']);   // types of a single map: loaded with it (need), not with the game
 const _ab = new THREE.Vector3(), _ao = new THREE.Vector3();
 
 /** ray vs capsule (iq). returns t or -1 */
@@ -47,10 +48,10 @@ export class ZombieManager {
    *  main thread for any type a worker could not build */
   async build(progress) {
     let done = 0;
-    const tick = () => progress(done / TYPES.length, `Growing specimens — ${done} / ${TYPES.length}`);
+    const ALL = TYPES.filter((t) => !LAZY.has(t)), tick = () => progress(done / ALL.length, `Growing specimens — ${done} / ${ALL.length}`);
     tick();
-    await Promise.all(MODELLED.map(async (t) => { const a = await loadZombieModel(t); if (a) { this.assets[t] = a; done++; tick(); } }));
-    const queue = TYPES.filter((t) => !this.assets[t]), n = Math.max(0, Math.min(queue.length, (navigator.hardwareConcurrency || 4) - 1, 4));
+    await Promise.all(MODELLED.filter((t) => !LAZY.has(t)).map(async (t) => { const a = await loadZombieModel(t); if (a) { this.assets[t] = a; done++; tick(); } }));
+    const queue = ALL.filter((t) => !this.assets[t]), n = Math.max(0, Math.min(queue.length, (navigator.hardwareConcurrency || 4) - 1, 4));
     const runWorker = () => new Promise((resolve) => {
       let w;
       try { w = new Worker(new URL('./bodyworker.js', import.meta.url), { type: 'module' }); } catch { resolve(); return; }
@@ -64,12 +65,15 @@ export class ZombieManager {
       next();
     });
     await Promise.all(Array.from({ length: n }, runWorker));
-    for (const t of TYPES) if (!this.assets[t]) {   // fallback
+    for (const t of ALL) if (!this.assets[t]) {   // fallback
       await new Promise((r) => setTimeout(r, 0));
       this.assets[t] = buildZombieGeometry(t); done++; tick();
     }
     progress(1, 'Specimens ready');
   }
+
+  /** the types only some maps have, before such a map is played */
+  async need(types) { for (const t of types) if (!this.assets[t]) this.assets[t] = (MODELLED.includes(t) && await loadZombieModel(t)) || buildZombieGeometry(t); }
 
   get alive() { let n = 0; for (const z of this.active) if (z.alive && !z.decor && z.state !== 'lie') n++; return n; }
 

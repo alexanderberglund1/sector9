@@ -51,7 +51,7 @@ while (guard++ < 80) {
     const t = await page.evaluate(() => { const g = window.__game, L = g.level, s = g.mission.step; if (s.at) return [s.at[0], s.at[1], s.f ?? 0, s.r * 0.7]; const z = L.map.zones.find((q) => q.key === s.zone); return [(z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2, z.f ?? 0, 2]; });
     res = await walkTo(t[0], t[1], t[2], t[3], 120, s.i);
   } else if (s.type === 'interact') {
-    const p = await page.evaluate(() => { const g = window.__game, M = g.mission, p = M._nearestPoint(Infinity); if (!p) return null; const f = p.f ?? 0, L = g.level; let b = null, bd = 9; for (let z = -2; z <= 2; z++) for (let x = -2; x <= 2; x++) { const X = Math.floor(p.at[0]) + x + 0.5, Z = Math.floor(p.at[2]) + z + 0.5; if (!L.walkable(X - 0.5, Z - 0.5, f)) continue; const d = Math.hypot(X - p.at[0], Z - p.at[2]) + (p.face ? -0.3 * ((X - p.at[0]) * p.face[0] + (Z - p.at[2]) * p.face[1]) : 0); if (d < bd) { bd = d; b = [X, Z]; } } return b && [...b, f, p.at, p.label]; });
+    const p = await page.evaluate(() => { const g = window.__game, M = g.mission, p = M.step?.points ? M._nearestPoint(Infinity) : null; if (!p) return null; const f = p.f ?? 0, L = g.level; let b = null, bd = 9; for (let z = -2; z <= 2; z++) for (let x = -2; x <= 2; x++) { const X = Math.floor(p.at[0]) + x + 0.5, Z = Math.floor(p.at[2]) + z + 0.5; if (!L.walkable(X - 0.5, Z - 0.5, f)) continue; const d = Math.hypot(X - p.at[0], Z - p.at[2]) + (p.face ? -0.3 * ((X - p.at[0]) * p.face[0] + (Z - p.at[2]) * p.face[1]) : 0); if (d < bd) { bd = d; b = [X, Z]; } } return b && [...b, f, p.at, p.label]; });
     if (!p) { await sleep(400); continue; }
     res = await walkTo(p[0], p[1], p[2], 0.55, 120);
     if (res === true) {

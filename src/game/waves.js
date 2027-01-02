@@ -116,6 +116,7 @@ export class WaveDirector {
         const p = this.spawnPoint();
         if (!p) break;
         const type = this.queue.shift();
+        if (type === 'drowned' && g.fromSea(1, this.mods).length) continue;
         g.spawnZombie(type, p.x + i * 0.7, p.z, this.mods, p.y);
       }
       this.spawnCd = Math.max(0.35, 2.2 - this.wave * 0.13) * rnd(0.6, 1.3);

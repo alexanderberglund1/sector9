@@ -526,7 +526,7 @@ export class WeaponSystem {
     const L = this.level, Z = this.zombies;
     const wh = L.raycast(o, dir, 220, { bullet: true });
     const maxT = wh ? wh.t : 220;
-    const wet = L.water?.shot(o, dir, maxT, d.pellets ? 0.5 : Math.min(2.2, 0.6 + d.dmg / 60));   // where the shot enters the water
+    const wet = (L.water || L.sea)?.shot(o, dir, maxT, d.pellets ? 0.5 : Math.min(2.2, 0.6 + d.dmg / 60));   // where the shot enters the water
     const exclude = new Set(), noShield = new Set();
     let dmg = d.dmg, endT = maxT;
     for (let p = 0; p < d.pen; p++) {
@@ -552,6 +552,7 @@ export class WeaponSystem {
       if (z.def.boss && zh.zone === 'head') amt *= 0.6;
       const armored = z.def.armor && zh.zone === 'torso';
       if (armored) { amt *= Math.max(z.def.armor, d.ap || 0); this.fx.armorHit(zh.point, dir); this.audio.play('imp_metal', zh.point, { vol: d.pellets ? 0.25 : 0.55, ref: 1.5, rate: 0.7 }); }
+      if (z.def.soak && zh.zone === 'torso') { amt *= Math.max(z.def.soak, (d.ap || 0)); if (!d.pellets || Math.random() < 0.3) this.fx.gush?.(zh.point, dir, 0.6); }   // foam and sea water: it spurts
       if (z.hatOn && !z.dead && zh.zone === 'head') {   // a hard hat stops the worst of the first round, and the cap lamp goes with it
         z.hatOn = false; amt *= z.def.hat; this.fx.armorHit(zh.point, dir); this.audio.play('imp_metal', zh.point, { vol: 0.7, ref: 1.5, rate: 1.25 });
         if (z.lamp?.smash()) this.audio.play('glassBreak', zh.point, { vol: 0.35, ref: 1.5, rate: 1.5 });
@@ -684,7 +685,7 @@ export class WeaponSystem {
         const sp = r.vel.length(), len = sp * h; dir.copy(r.vel).divideScalar(sp);
         const wall = L.raycast(r.pos, dir, len + 0.02), zh = Z.raycast(r.pos, dir, wall ? wall.t : len + 0.02, {});
         const t = zh ? zh.t : wall ? wall.t : len; r.far += t; r.pos.addScaledVector(dir, Math.max(0, t - (zh || wall ? 0.04 : 0)));
-        if (L.water && L.water.over(r.pos.x, r.pos.y, r.pos.z) > 0) end = true;   // the surface sets it off
+        if ((L.water || L.sea)?.over(r.pos.x, r.pos.y, r.pos.z) > 0) end = true;   // the surface sets it off
         if (!zh && !wall) continue;
         end = true;
         if (r.far >= D.arm) break;
@@ -720,7 +721,7 @@ export class WeaponSystem {
       const steps = 3, sdt = dt / steps;
       for (let s = 0; s < steps; s++) {
         g.vel.y -= 9.8 * sdt;
-        if (L.water && L.water.over(g.pos.x, g.pos.y, g.pos.z) > 0) { if (!g.wet) { g.wet = true; L.water.drop(g.pos.x, g.pos.z, 2.2); } g.vel.multiplyScalar(Math.max(0, 1 - 5 * sdt)); g.spin.multiplyScalar(Math.max(0, 1 - 3 * sdt)); }
+        if ((L.water || L.sea)?.over(g.pos.x, g.pos.y, g.pos.z) > 0) { if (!g.wet) { g.wet = true; (L.water || L.sea).drop(g.pos.x, g.pos.z, 2.2); } g.vel.multiplyScalar(Math.max(0, 1 - 5 * sdt)); g.spin.multiplyScalar(Math.max(0, 1 - 3 * sdt)); }
         const sp = g.vel.length();
         if (sp > 1e-4) {
           const dir = g.vel.clone().divideScalar(sp);
@@ -756,7 +757,7 @@ export class WeaponSystem {
   setFire(pos, i = 260, range = 30) { this.fire = pos ? { pos: pos.clone(), i, range } : null; }
 
   explode(pos, mini = false, o = {}) {
-    const p = pos.clone(), wt = this.level.water; p.y = Math.max(p.y, (this.level.multi ? this.level.restY(p.x, p.y + 0.1, p.z) : 0) + 0.15);
+    const p = pos.clone(), wt = this.level.water || this.level.sea; p.y = Math.max(p.y, (this.level.multi ? this.level.restY(p.x, p.y + 0.1, p.z) : 0) + 0.15);
     const M = this.mods, R = o.R ?? 7 * M.nadeRadius * (mini ? 0.55 : 1), DM = o.DM ?? M.nadeDmg * (mini ? 0.4 : 1);
     if (M.cluster && !mini && !o.noCluster) {
       for (let i = 0; i < 3; i++) {

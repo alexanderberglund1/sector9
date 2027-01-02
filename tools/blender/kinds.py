@@ -15,6 +15,8 @@ KINDS = {
     'patient': _k(.80, 1.05, foot='bare', garments=('shirt',), budget={'body': 20500, 'shirt': 9000}, face=dict(jaw=.36, eyes=(-1,), holes=(), nose=False), hair=dict(n=130, seed=17), head=(.135, 1.83, .15), fing=1.12),
     # night-shift track worker of Line 4: hi-vis vest over a work shirt, hard hat, the cap lamp still burning (game side: capLamp in src/zombies/caplamp.js)
     'lineman': _k(1.06, 1.0, budget={'body': 22500, 'shirt': 6800, 'trousers': 5200}, face=dict(jaw=.29, eyes=(-1,), holes=(1,), nose=True), hair=None, head=(.19, 1.93, .22)),
+    # weeks in the harbor basin: bloated and bleached, a foam life jacket grown over with barnacles, mussels and kelp
+    'drowned': _k(1.20, 1.02, foot='bare', mm=1.25, budget={'body': 24500, 'shirt': 5600, 'trousers': 5000}, face=dict(jaw=.33, eyes=(1, -1), holes=(), nose=True), hair=dict(n=420, seed=17, long=.16), head=(.165, 1.845, .165), fing=1.16),
     # not a zombie: Tess Hollis, the nurse you bring out of St. Aldric (human.py)
     'nurse': _k(.86, 1.0, .86, .95, budget={'body': 19000, 'shirt': 6400, 'trousers': 5200}, face=dict(jaw=.235, eyes=(1, -1), holes=(), nose=False), hair=dict(n=66, seed=12), head=(.125, 1.850, .150), fing=.94),
     'boss': _k(1.7, 1.3, foot='bare', garments=('trousers',), mm=1.7, budget={'body': 27500, 'trousers': 6200}, face=dict(jaw=.42, eyes=(-1,), holes=(1,), nose=True), hair=None, head=(.21, 1.86, .19), fing=1.25),
@@ -110,6 +112,10 @@ def hide_extra(b, W):
         lumps(b, [((math.cos(i * 2.39 + .5) * .17 * 1.7, 1.25 + (i % 3) * .1, -.06 - abs(math.sin(i * 2.39 + .5)) * .08), .05 + (i % 4) * .018) for i in range(9)], k=.03)
         lumps(b, [((.235, 1.545, .010), .085), ((.150, 1.640, -.030), .058), ((.095, 1.700, .000), .036), ((-.150, 1.600, -.060), .050)], k=.022); at = W.arm(1)[2]                                      # its left side has run wild
         for L, i, z, r in ((.10, -.03, .04, .075), (.24, -.05, -.02, .070), (.34, -.045, .035, .062), (.44, -.030, -.030, .055), (.40, .040, .020, .040)): lumps(b, [(at(L, z, i), r)], 'uarmL' if L < .27 else 'farmL', .03)
+    if KIND == 'drowned':         # blown up by the gas in it: a drum of a belly, a swollen throat and hands
+        A(ell((0, 1.070, .062), (.192, .160, .158)), .08, 'spine'); A(ell((0, .965, .060), (.165, .065, .105)), .05, 'hips'); A(ell((0, 1.545, .020), (.062, .050, .050)), .03, 'neck'); b.both('add', lambda s: ell((s * .052, 1.585, .040), (.030, .034, .036)), .025, 'jaw')
+        for s in (1, -1):
+            D, n, at = W.arm(s); R = axes(n, D, V(0, 0, 1)); sd = 'LR'[s < 0]; A(ell(at(.400, .002, .0), (.046, .095, .046), R), .035, 'farm' + sd); A(ell(at(.545, .002, .004), (.030, .048, .046), R), .022, 'hand' + sd); A(ell((s * .116, .300, -.010), (.066, .150, .070)), .04, 'shin' + sd)
     if KIND == 'screamer':        # throat swollen with the scream
         A(ell((0, 1.545, .030), (.034, .045, .030)), .016, 'neck'); b.both('add', lambda s: tube([(s * .040, 1.610, .020), (s * .030, 1.540, .038), (s * .014, 1.470, .034)], (.0062, .0070, .0052)), .006, 'neck')
 
@@ -129,6 +135,7 @@ def flesh_extra(b, W):
     if KIND == 'brute': coil(b, (.030, 1.045, .205), (.066, .098, .038), .0150, 9, 3); coil(b, (.036, .955, .222), (.030, .055, .018), .0125, 4, 8, hang=.05)
     if KIND == 'crawler': coil(b, (.020, .870, .030), (.080, .075, .060), .0125, 9, 4, bone='hips', hang=.12); coil(b, (-.035, .740, -.010), (.050, .110, .040), .0105, 6, 9, bone='hips', hang=.16)
     if KIND == 'boss': coil(b, (-.110, 1.150, .180), (.070, .075, .040), .0170, 7, 12)
+    if KIND == 'drowned': coil(b, (.055, .985, .165), (.036, .040, .020), .0115, 4, 21, hang=.07)
     if KIND in ('crawler',):        # strings of meat round the broken bones
         q = np.random.RandomState(3)
         for (x, y0, y1, bn) in ((.108, .47, .375, 'thighL'), (-.103, .70, .575, 'thighR')):
@@ -157,6 +164,13 @@ def wounds(W, G):
     if KIND == 'lineman':        # bitten through the shirt into the belly, the throat opened, one forearm chewed to the bone
         S = [E((-.080, 1.095, .100), (.052, .085, .055), rot(0, 0, .25)), ell((.022, 1.505, .052), (.030, .034, .030), rot(0, 0, .3)), ell(at(1, .400, .012, .010), (.028, .095, .034), ax(1)), ell(at(-1, .330, .020, .0), (.018, .050, .026), ax(-1)), ell((-.105, .515, .062), (.032, .048, .032)), ell((.110, .330, -.030), (.026, .050, .026))]
         return S, [E((-.080, 1.090, .112), (.036, .062, .046), rot(0, 0, .25)), ell((.024, 1.503, .060), (.017, .022, .022)), ell(at(1, .410, .016, .014), (.017, .062, .026), ax(1))]
+    if KIND == 'drowned':        # what the fish and crabs have been at: soft edges, fingertips gone to the bone, the belly split low under the jacket
+        S = [E((.050, .985, .130), (.058, .052, .070), rot(0, 0, -.3)), ell(at(1, .410, .020, .010), (.030, .080, .040), ax(1)), ell(at(-1, .180, .030, .010), (.036, .060, .040), ax(-1)), ell((-.112, .560, .060), (.040, .070, .040)), ell((.120, .300, .030), (.030, .090, .050)), ell((-.112, .215, -.030), (.030, .050, .040)), ell((.050, 1.520, .050), (.030, .026, .030))]
+        D = [E((.050, .985, .142), (.040, .034, .060), rot(0, 0, -.3)), ell(at(1, .420, .026, .016), (.020, .052, .030), ax(1)), ell((.122, .300, .040), (.016, .060, .034))]
+        for s in (1, -1):
+            for j, (p, r) in enumerate(W.fingers(s)):
+                if (j + (s > 0)) % 2: S.append(ball(p[3], r * 1.7)); D.append(ball(p[3] + norm(p[3] - p[2]) * .003, r * 1.45))
+        return S, D
     if KIND == 'patient':        # opened from the collarbones down and stapled shut again; it did not hold
         S = [E((0, 1.330, .100), (.0085, .105, .040)), E((0, 1.215, .100), (.020, .040, .040)), E((-.040, 1.428, .080), (.046, .0065, .040), rot(0, 0, -.55)), E((.040, 1.428, .080), (.046, .0065, .040), rot(0, 0, .55)), ell(at(1, .400, .010, .0), (.022, .095, .030), ax(1)), ell(at(-1, .385, .030, .0), (.012, .022, .012), ax(-1)), ell(at(-1, .130, .030, .0), (.022, .045, .026), ax(-1)),
              ell((.110, .540, .058), (.026, .034, .020)), ell((-.112, .505, .056), (.022, .026, .020)), ell((-.114, .270, .030), (.018, .085, .024)), ell((-.052, 1.525, .020), (.026, .036, .030))]
@@ -178,6 +192,7 @@ def face(G):
     if KIND == 'screamer': return [m((.0400, 1.6000, .0640), (.0170, .0360, .0330), (.35, .55, 0), 1), m((.0400, 1.6000, .0640), (.0170, .0360, .0330), (.35, .55, 0), -1), m((.0180, 1.6620, .1000), (.0026, .0300, .0120), (0, .3, .1), 1), m((.0310, 1.6600, .0920), (.0026, .0340, .0120), (0, .3, .1), 1), m((.0240, 1.6600, .0960), (.0026, .0320, .0120), (0, .3, .1), -1)], [m((.0400, 1.5960, .0680), (.0130, .0270, .0230), (.42, .55, 0), 1), m((.0400, 1.5960, .0680), (.0130, .0270, .0230), (.42, .55, 0), -1)]
     if KIND == 'riot': return [m((.0420, 1.6200, .0640), (.0260, .0330, .0330), (.35, .55, 0), -1), ell((.0200, 1.5750, .0850), (.0200, .0120, .0180)), ell((.0180, 1.6480, .1040), (.0060, .0180, .0140), rot(0, 0, .5))], [m((.0420, 1.6140, .0660), (.0220, .0210, .0240), (.42, .55, 0), -1)]
     if KIND == 'lineman': return [cheek(1), ell((.0060, 1.5980, .0980), (.0300, .0200, .0240), rot(0, 0, .35)), G.NOSE, ell((.0400, 1.7050, .0800), (.0240, .0260, .0260)), ell((-.0330, 1.5480, .0660), (.0240, .0130, .0220), rot(0, 0, -.3))], [cheeki(1), G.NOSE_IN, ell((.0400, 1.7030, .0840), (.0150, .0160, .0200))]
+    if KIND == 'drowned': return [cheek(-1), ell((0, 1.6030, .1000), (.0400, .0330, .0300)), G.NOSE, ell((.0520, 1.7150, .0500), (.0200, .0240, .0300)), ell((-.0300, 1.5480, .0660), (.0260, .0140, .0240), rot(0, 0, .3))], [cheeki(-1), G.NOSE_IN, ell((.0540, 1.7150, .0560), (.0110, .0140, .0200))]
     if KIND == 'patient': return [cheek(-1), Shape(flap, (.05, 1.775, .02), .12), ell((.0180, 1.5650, .0850), (.0240, .0100, .0200)), ell((-.0200, 1.6480, .1000), (.0050, .0200, .0140), rot(0, 0, -.5))], [cheeki(-1), Shape(lambda x, y, z: flap(x, y, z) + .0022, (.05, 1.775, .02), .12)]
     if KIND == 'boss': return [cheek(1), ell((-.0400, 1.6100, .0700), (.0290, .0330, .0360)), ell((0, 1.6040, .0980), (.0370, .0330, .0300)), G.NOSE, ell((-.0300, 1.7650, .0400), (.0500, .0450, .0550), rot(.1, 0, .4)), ell((.0100, 1.5400, .0700), (.0500, .0220, .0400))], [cheeki(1), cheeki(-1), G.NOSE_IN, ell((-.0320, 1.7800, .0450), (.0340, .0320, .0400), rot(.1, 0, .4))]
 
@@ -246,6 +261,72 @@ def hard_hat(b):
     A(Shape(lamp, HAT + V(0, .055, .150), .065), .0010)
     A(tube(CABLE, [.0034] * 40), .0008)          # cable to the battery
     b.both('add', lambda s: tube([(s * .092, 1.742, .012), (s * .078, 1.680, .030), (s * .066, 1.622, .046)], (.0032, .0032, .0030)), .0008, 'head')          # chin strap, hanging open
+def poly(x, y, z, P):
+    """distance to a polyline, and how far along it (0..1) the nearest point lies"""
+    d = np.full(np.broadcast_shapes(np.shape(x), np.shape(y), np.shape(z)), 9., np.float32); u = np.zeros_like(d); P = np.float32(P); n = len(P) - 1
+    for i, (p, q) in enumerate(zip(P[:-1], P[1:])):
+        e = q - p; t = np.clip(((x - p[0]) * e[0] + (y - p[1]) * e[1] + (z - p[2]) * e[2]) / float(e @ e + 1e-9), 0, 1); k = (x - p[0] - t * e[0]) ** 2 + (y - p[1] - t * e[1]) ** 2 + (z - p[2] - t * e[2]) ** 2; m = k < d; d = np.where(m, k, d); u = np.where(m, (i + t) / n, u)
+    return np.sqrt(d), u
+SEA = {}          # the drowned one's kit by material: vest, web, barn, mussel, weed (ghoul.py paints them apart)
+SEAMS = (1.118, 1.212, 1.306)
+def sea_kit(b, W, h):
+    """a work life jacket of foam blocks, and everything that has settled on it and on him. h = the skin"""
+    mem = threading.local()
+    def H(x, y, z):
+        m = getattr(mem, 'v', None)
+        if m is None or m[0] is not x or m[1] is not y or m[2] is not z: m = mem.v = (x, y, z, np.minimum(h.field(x, y, z), 9.))
+        return m[3]
+    for k in ('vest', 'web', 'barn', 'mussel', 'weed'): SEA[k] = type(b)()
+    def put(k, sh, sm, bn): SEA[k].ops.append(('add', sh, sm, bn)); b.ops.append(('add', sh, .0012, bn))
+    sq = lambda u, v, hu, hv, r: np.sqrt(np.maximum(np.abs(u) - hu + r, 0) ** 2 + np.maximum(np.abs(v) - hv + r, 0) ** 2) + np.minimum(np.maximum(np.abs(u) - hu + r, np.abs(v) - hv + r), 0) - r
+    groove = lambda y: sum(bump(y, s, .0050) for s in SEAMS)
+    def front(x, y, z):        # two panels, open down the middle where it has burst its zip
+        gap = .010 + .030 * sstep(1.22, 1.03, y); w = .1560 - .030 * sstep(1.32, 1.44, y); u = np.abs(x) - (gap + w) / 2; o = np.maximum(sq(u, y - 1.235, (w - gap) / 2, .205, .022), .012 - z)
+        return smax(np.abs(H(x, y, z) - .027) - .0215 + .0085 * groove(y), o, .016)
+    def back(x, y, z): w = .150 - .028 * sstep(1.34, 1.45, y); return smax(np.abs(H(x, y, z) - .022) - .0165 + .0065 * groove(y), np.maximum(sq(x, y - 1.270, w, .190, .025), z + .020), .014)
+    def yoke(x, y, z): return smax(np.abs(H(x, y, z) - .018) - .0125, np.maximum.reduce([np.abs(np.abs(x) - .104) - .034, 1.415 - y, y - 1.512, np.abs(z) - .110]), .010)          # over the shoulders
+    put('vest', Shape(front, (0, 1.235, .15), .34), .004, 'chest'); put('vest', Shape(back, (0, 1.270, -.12), .33), .004, 'chest'); put('vest', Shape(yoke, (0, 1.47, 0), .22), .004, 'chest')
+    put('vest', tube(curve([(.098 * math.cos(a), 1.512 + .022 * math.sin(-a), -.022 + .092 * math.sin(a)) for a in np.linspace(math.radians(-212), math.radians(32), 20)], 30), [.0235 * min(1, .42 + .20 * min(i, 29 - i)) for i in range(30)], .004), .016, 'chest')          # the head rest, a fat roll
+    for y0 in (1.165, 1.045):        # webbing round the waist and chest, buckled in front, one end hanging
+        put('web', Shape(lambda x, y, z, y0=y0: np.maximum(np.abs(H(x, y, z) - np.where((np.abs(x) < .160) & (z > 0), .0500, np.where(np.abs(x) < .152, .0400, .0085)) * (1 if y0 > 1.1 else 1)) - .0022, np.maximum(np.abs(y - y0 - .02 * x) - .0165, np.abs(x) - .30)), (0, y0, 0), .30), .0008, 'spine')
+        put('web', Shape(lambda x, y, z, y0=y0: np.maximum(np.maximum(np.abs(H(x, y, z) - .0550) - .0050, sq(x - .012, y - y0, .030, .0235, .006)), .03 - z), (.01, y0, .20), .10), .0008, 'spine')
+    put('web', tube(curve([(.060, 1.045, .222), (.072, .985, .226), (.064, .905, .214), (.074, .850, .206)], 16), [.0062] * 16), .0008, 'hips')
+    put('web', rc((-.104, 1.360, .176), (-.110, 1.318, .190), .0085, .0075), .0008, 'chest'); put('web', tube(curve([(-.092, 1.405, .160), (-.084, 1.380, .182), (-.104, 1.362, .184)], 8), [.0020] * 8), .0008, 'chest')          # whistle on its cord
+    # ---- settlers: every one is dropped onto the surface and stands along its normal
+    vest = SEA['vest']; fld = lambda P: np.minimum(h.at(P), vest.at(P)); q = np.random.RandomState(12)
+    OFF = np.float32([(0, 0, 0)] + [s_ * 1.5e-3 * (np.arange(3) == i) for i in range(3) for s_ in (1, -1)])
+    def land(P, off=0.):        # all seven samples of every point in one call: the field is slow to start, not to run
+        P = np.float32(P).copy(); m = len(P)
+        for _ in range(4):
+            f = fld((P[None] + OFF[:, None]).reshape(-1, 3)).reshape(7, m); G = np.stack([f[1] - f[2], f[3] - f[4], f[5] - f[6]], 1); G /= np.linalg.norm(G, axis=1, keepdims=True) + 1e-9; P -= G * np.clip(f[0] - off, -.04, .04)[:, None]
+        return P, G
+    arm_ = lambda s, l, i=0., z=0.: W.arm(s)[2](l, i, z)
+    beds = [((.105, 1.475, .050), .066, 36, .0140, 'chest'), ((-.120, 1.120, .190), .066, 30, .0125, 'spine'), ((.068, 1.745, .010), .050, 26, .0098, 'head'), ((.080, 1.300, -.170), .090, 34, .0135, 'chest'), (arm_(-1, .150, -.04, .02), .060, 22, .0115, 'uarmR'), (arm_(1, .330, -.03, .02), .045, 12, .0095, 'farmL'), ((-.130, .700, .080), .055, 13, .0110, 'thighR'), ((.120, .420, .060), .045, 10, .0095, 'shinL')]
+    for c, sp, n, r0, bn in beds:
+        P, N = land(V(*c) + q.normal(0, .50, (n, 3)) * sp); R = r0 * q.uniform(.55, 1.45, n) * np.where(q.rand(n) < .2, 1.3, 1)
+        for p, a, r in zip(P, N, R):
+            a = norm(a + q.normal(0, .16, 3)); ht = r * q.uniform(.75, 1.15); ph = q.rand() * 6
+            t = norm(np.cross(a, V(.3, .9, .2))); w = np.cross(a, t)
+            def barn(x, y, z, p=p, a=a, r=r, ht=ht, t=t, w=w, ph=ph):        # a ribbed volcano with a dark mouth
+                dx, dy, dz = x - p[0], y - p[1], z - p[2]; l = dx * a[0] + dy * a[1] + dz * a[2]; u = dx * t[0] + dy * t[1] + dz * t[2]; v = dx * w[0] + dy * w[1] + dz * w[2]; rr = np.sqrt(u * u + v * v); th = np.arctan2(u, v); k = np.clip(l / ht, 0, 1)
+                wall = rr - r * (1 - .52 * k ** .8) * (1 + .09 * np.cos(th * 6 + ph) + .03 * np.cos(th * 17)); return np.maximum(np.maximum(np.maximum(wall * .82, l - ht - r * .10 * np.cos(th * 3 + ph)), -l - .004), -np.maximum(rr - r * .30, ht * .42 - l))
+            put('barn', Shape(barn, p + a * ht * .4, r * 1.25 + .002), .0006, bn)
+    for c, sp, n, bn in (((.060, 1.345, .190), .034, 13, 'chest'), ((-.100, 1.480, -.040), .034, 11, 'chest'), ((-.040, 1.060, -.150), .040, 11, 'spine'), (arm_(-1, .400, -.03, 0), .030, 8, 'farmR')):          # mussels in a clump, points up
+        P, N = land(V(*c) + q.normal(0, .6, (n, 3)) * sp)
+        for p, a in zip(P, N):
+            d = norm(a * .55 + q.normal(0, .55, 3) + V(0, .25, 0)); s_ = norm(np.cross(d, a + q.normal(0, .3, 3))); L = q.uniform(.0120, .0200); put('mussel', ell(p + d * L * .55, (L * .44, L, L * .30), axes(s_, d, np.cross(s_, d))), .0008, bn)
+    def drape(pts, w, bn, seed, tail=0):        # a blade of kelp laid over him, crinkled, with a loose end
+        P, N = land(curve([V(*p) for p in pts], 22), .0025); c = P.mean(0); g = np.random.RandomState(seed); ph = g.rand() * 6
+        def f(x, y, z):
+            d, u = poly(x, y, z, P); hw = w * (.45 + .75 * np.sin(np.pi * np.clip(u * .92 + .06, 0, 1)) ** .7) * (1 + .18 * np.sin(u * 46 + ph)); s_ = np.minimum(H(x, y, z), vest.field(x, y, z) if vest.ops else 9.); return np.maximum(np.abs(s_ - .0032 - .0030 * (.5 + .5 * np.sin(u * 70 + d * 420 + ph)) * sstep(.2, 1, d / w)) - .0019, d - hw)
+        put('weed', Shape(f, c, float(np.linalg.norm(P - c, axis=1).max()) + w * 1.3 + .01), .0008, bn)
+        for i in range(tail):
+            a = P[-1] + V(*(g.normal(0, .35, 3) * w)); L = g.uniform(.07, .17); k = [a, a + V(g.normal(0, .008), -L * .45, .004 + g.normal(0, .006)), a + V(g.normal(0, .016), -L, g.normal(0, .010))]; put('weed', tube(curve(k, 10), np.linspace(.0052, .0014, 10) * g.uniform(.7, 1.2), .001), .002, bn)
+    drape([(.150, 1.430, -.080), (.115, 1.510, .000), (.110, 1.440, .140), (.085, 1.300, .200), (.100, 1.140, .220)], .0190, 'chest', 1, 4); drape([(.140, 1.440, -.060), (.075, 1.520, .030), (.035, 1.400, .170), (.030, 1.250, .200)], .0130, 'chest', 2, 3)
+    drape([(-.050, 1.500, -.090), (-.110, 1.400, -.170), (-.070, 1.220, -.170), (-.110, 1.050, -.160)], .0200, 'chest', 3, 5); drape([(.030, 1.815, .060), (.055, 1.800, -.020), (.090, 1.720, -.040), (.085, 1.640, -.030)], .0130, 'head', 4, 3); drape([(-.010, 1.820, .050), (-.050, 1.800, .010), (-.086, 1.730, .010), (-.082, 1.650, .010)], .0095, 'head', 5, 3)
+    for s, l0, sd in ((1, .060, 6), (1, .300, 7), (-1, .250, 8)): drape([arm_(s, l0, -.06, .02), arm_(s, l0 + .03, 0, .07), arm_(s, l0 + .07, .05, .02)], .0120, ('uarm' if l0 < .2 else 'farm') + 'LR'[s < 0], sd, 4)
+    drape([(-.150, 1.030, .120), (-.135, .930, .130), (-.120, .800, .100), (-.130, .690, .090)], .0170, 'thighR', 9, 3)
+    for u in (-.155, -.128, .140): a, _ = land([V(u, .985, .16 - .9 * abs(u) ** 1.6)], .006); L = q.uniform(.10, .20); put('weed', tube(curve([a[0], a[0] + V(q.normal(0, .01), -L * .5, .006), a[0] + V(q.normal(0, .02), -L, .002)], 10), np.linspace(.0062, .0014, 10), .001), .002, 'hips')
 def tor_(c, n, D, r, w=.0016):
     f = loc(c, axes(n, D, V(0, 0, 1)))
     def g(x, y, z): u, v, t = f(x, y, z); return np.maximum(np.abs(np.sqrt((v / 1.2) ** 2 + t * t) - r * .72) - w, np.abs(u) - .06)
@@ -254,6 +335,7 @@ def gear(b, W, h=None):
     """the riot officer's kit, as hard shapes with their own layer"""
     if KIND == 'patient': return patient_kit(b, W, h)
     if KIND == 'lineman': return hard_hat(b)
+    if KIND == 'drowned': return sea_kit(b, W, h)
     if KIND != 'riot': return
     A = lambda sh, k, bn: b.ops.append(('add', sh, k, bn)); X = lambda sh, k=.002: b.ops.append(('cut', sh, k, None))
     H = V(0, 1.722, -.012); R = rot(-.16, 0, 0); L = loc(H, R)
@@ -318,6 +400,8 @@ def tear(what, x, y, z, L, th, rg, around, noise, E, W):
             ax = np.abs(x); return (y > 1.478 + .075 * sstep(.052, .100, ax)) | ((z > 0) & (y > 1.392 + 1.30 * ax)) | (y < .862) | ((left | right) & (L > .190))
         if KIND == 'lineman':
             out = col | (y < .905 + .05 * n1); out |= (left | right) & (L > .455 + .10 * (around(L) - .45)); d = np.minimum.reduce([E((-.085, 1.105, .10), (.045, .080, .08)), E(W.arm(1)[2](.30, .03), (.03, .06, .04)), E((.105, 1.330, .10), (.045, .012, .05), .12, rot(0, 0, .5)), E((.04, 1.15, -.11), (.05, .012, .06), .12, rot(0, 0, -.4))]); return out | (d < 0)
+        if KIND == 'drowned':
+            out = col | (y < .900 + .10 * n1); out |= left & (L > .300 + .22 * (around(L) - .45)); out |= right & (L > .150 + .16 * (around(L, 2.4, 6.) - .45)); d = np.minimum.reduce([E((.050, .975, .15), (.070, .060, .08)), E(W.arm(1)[2](.16, .04), (.035, .05, .04)), E((.150, 1.05, -.05), (.04, .07, .06))]); return out | (d < 0)
         if KIND == 'riot':
             out = col | (y < .955); out |= (left | right) & (L > .500); d = np.minimum.reduce([E(W.arm(1)[2](.10, .045), (.045, .05, .04)), E(W.arm(-1)[2](.42, .02), (.03, .06, .035)), E(W.arm(1)[2](.40, -.02), (.02, .04, .03))]); return out | (d < 0)
     else:
@@ -328,9 +412,11 @@ def tear(what, x, y, z, L, th, rg, around, noise, E, W):
         if KIND == 'crawler': return (y > .985) | (y < np.where(x < 0, .740, .560) + .20 * leg) | ((y > .90) & (z > .02) & (np.abs(x) < .075 + .05 * leg)) | (E((.12, .74, .05), (.04, .06, .04)) < 0)
         if KIND == 'lineman': return w | (y < np.where(x < 0, .100, .150) + .05 * leg) | (np.minimum.reduce([E((-.105, .520, .07), (.04, .06, .05)), E((.125, .700, .06), (.05, .014, .05), .15, rot(0, 0, .3)), E((.11, .33, -.04), (.03, .06, .04))]) < 0)
         if KIND == 'riot': return w | (y < .100) | (np.minimum.reduce([E((-.100, .720, .08), (.05, .08, .05)), E((.13, .62, -.05), (.03, .05, .04))]) < 0)
+        if KIND == 'drowned': return (y > .985) | (y < np.where(x < 0, .430, .190) + .26 * leg) | (np.minimum.reduce([E((-.120, .590, .08), (.05, .08, .05)), E((.140, .640, .04), (.04, .07, .05)), E((.11, .36, -.06), (.03, .08, .05))]) < 0)
         if KIND == 'boss': return (y > .985) | (y < np.where(x < 0, .420, .250) + .34 * leg) | (np.minimum.reduce([E((-.17, .68, .09), (.08, .13, .08)), E((.15, .54, .10), (.06, .05, .05)), E((.19, .80, -.04), (.04, .07, .06)), E((-.10, .60, -.11), (.05, .08, .05))]) < 0)
 LOOK = {'shirt': (.300, .285, .250), 'trousers': (.040, .038, .040)} if KIND != 'nurse' else {'shirt': (.030, .150, .160), 'trousers': (.026, .132, .142)}
 if KIND == 'lineman': LOOK = {'shirt': (.052, .062, .080), 'trousers': (.040, .046, .058)}
+if KIND == 'drowned': LOOK = {'shirt': (.060, .078, .088), 'trousers': (.046, .050, .036)}
 def stains(g):
     """blood on the cloth: (centre, size, strength)"""
     if g == 'shirt': return {'brute': [((.03, 1.04, .24), (.13, .20, .14), 1.2), ((-.11, 1.32, .18), (.10, .09, .08), .9), ((0, 1.44, .10), (.10, .14, .10), 1.), ((.03, .92, .2), (.09, .12, .1), 1.), ((-.05, 1.25, -.17), (.11, .11, .07), .8)],
@@ -339,11 +425,13 @@ def stains(g):
         'patient': [((.004, 1.26, .10), (.075, .15, .09), 1.15), ((0, 1.44, .08), (.06, .06, .06), .9), ((-.13, 1.42, .03), (.07, .08, .08), 1.), ((.06, .98, .10), (.07, .09, .08), .7), ((.10, .62, .12), (.09, .09, .10), .85), ((-.04, .84, -.12), (.10, .13, .07), .75)],
         'nurse': [((-.10, 1.02, .10), (.055, .075, .06), .80), ((.12, 1.16, .08), (.030, .045, .05), .70)],
         'lineman': [((-.085, 1.08, .10), (.085, .13, .09), 1.15), ((.005, 1.42, .09), (.075, .10, .08), 1.05), ((.05, 1.28, .11), (.05, .10, .06), .75), ((.04, 1.17, -.11), (.09, .08, .06), .8), ((.32, 1.12, .02), (.07, .08, .07), .9)],
+        'drowned': [((.05, .96, .16), (.07, .07, .08), .62), ((.30, 1.16, .02), (.05, .06, .06), .55)],
         'riot': [((.24, 1.36, .03), (.08, .09, .08), 1.), ((-.36, 1.06, .02), (.07, .09, .07), 1.), ((.06, 1.47, .05), (.08, .07, .08), 1.1)]}[KIND]
     return {'runner': [((.115, .70, .06), (.08, .13, .08), 1.05), ((-.09, .90, .06), (.10, .10, .09), .95), ((-.11, .64, 0), (.09, .08, .09), .9), ((.11, .52, 0), (.08, .07, .08), .8)],
         'brute': [((.05, .93, .15), (.14, .10, .12), 1.1), ((-.12, .36, .03), (.08, .10, .08), 1.), ((.14, .52, .09), (.07, .09, .06), .9), ((.02, .80, .13), (.07, .12, .07), .85)],
         'crawler': [((.11, .60, .02), (.10, .10, .10), 1.2), ((-.10, .78, .02), (.10, .10, .10), 1.2), ((0, .95, .08), (.13, .07, .09), 1.2)],
         'nurse': [((-.12, .66, .08), (.045, .09, .06), .75)],
         'lineman': [((-.105, .52, .07), (.07, .10, .07), 1.), ((-.09, .88, .08), (.09, .10, .08), .95), ((.12, .70, .05), (.06, .08, .06), .8)],
+        'drowned': [((.05, .92, .14), (.07, .08, .08), .62), ((-.12, .58, .08), (.05, .06, .05), .6)],
         'riot': [((-.10, .72, .08), (.08, .12, .07), 1.), ((.13, .62, -.05), (.06, .08, .06), .8)],
         'boss': [((-.17, .68, .09), (.12, .17, .12), 1.1), ((-.05, .95, .12), (.16, .08, .10), 1.05), ((.13, .34, .05), (.08, .12, .08), .9), ((.15, .55, .09), (.08, .09, .08), .9)]}[KIND]

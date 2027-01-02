@@ -1,0 +1,10 @@
+// what makes an edge on the floor: the same view with one light source off at a time. env: AT='x,z,yaw,pitch', PROFILE
+import { chromium } from 'playwright';
+const E = process.env, [x, z, yaw, pitch] = (E.AT || '101.5,106.9,3.14,-0.3').split(',').map(Number), ctx = await chromium.launchPersistentContext(E.PROFILE || 'test-profile', { headless: true, viewport: { width: 1280, height: 720 }, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = ctx.pages()[0] || await ctx.newPage(); page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+await page.goto('http://127.0.0.1:5173/?map=pier9&quality=high'); await page.waitForFunction(() => window.__game?.state === 'menu', null, { timeout: 90000, polling: 250 }); await page.addStyleTag({ content: '#hud{display:none!important}' });
+console.log(JSON.stringify(await page.evaluate(([x, z, yaw, pitch]) => { const g = window.__game, P = g.player; g.testMode = true; g.startRun('standard'); g.input.locked = true; P.god = true; g.waves.prepT = 1e9; g.flashOn = false; g.world.storm.hold = true; P.pos.set(x, 0, z); P.yaw = yaw; P.pitch = pitch; g.weapons.inspect = { x: 0, y: -5, z: 0 };
+  window.LL = []; return new Promise((f) => setTimeout(() => { g.scene.traverse((o) => { if (o.isLight && o.visible && o.intensity > 0) LL.push(o); }); f(LL.map((l, i) => [i, l.type, +l.intensity.toFixed(1), l.castShadow, l.shadow?.mapSize.x, l.position.toArray().map((v) => +v.toFixed(1)), l.shadow?.camera.isOrthographicCamera ? [l.shadow.camera.left, l.shadow.camera.right] : 0])); }, 1500)); }, [x, z, yaw, pitch])));
+await page.screenshot({ path: 'test-shots/jag_all.png' });
+const n = await page.evaluate(() => LL.length); for (let i = 0; i < n; i++) { await page.evaluate((i) => { LL.forEach((l) => l.layers.enableAll?.()); const l = LL[i]; window.__r = window.__game._render.bind(window.__game); const c = l.castShadow; window.__u = () => { l.castShadow = c; }; l.castShadow = false; }, i); await page.waitForTimeout(700); await page.screenshot({ path: `test-shots/jag_${i}.png` }); await page.evaluate(() => window.__u()); }
+console.log('lights', n); await ctx.close();

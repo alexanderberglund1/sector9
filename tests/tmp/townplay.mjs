@@ -6,7 +6,7 @@ const page = ctx.pages()[0] || await ctx.newPage();
 const errs = [];
 page.on('pageerror', (e) => errs.push('[pageerror] ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !/X4000|X3557|X3595|GPU stall/.test(m.text())) errs.push(m.text().slice(0, 300)); });
-await page.goto('http://127.0.0.1:5173/?map=marrow' + (process.env.Q ? '&quality=' + process.env.Q : ''));
+await page.goto('http://127.0.0.1:' + (process.env.PORT || 5173) + '/?map=marrow' + (process.env.Q ? '&quality=' + process.env.Q : ''));
 await page.waitForFunction(() => window.__game && window.__game.state === 'menu', null, { timeout: 600000, polling: 500 });
 await page.evaluate(() => { const g = window.__game; g.testMode = true; g.startRun('standard'); g.player.god = true; g.input.locked = true; g.waves.prepT = 1e9; g.flashOn = true; });
 await page.waitForTimeout(1500);

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { patchMaterial } from '../render/materials.js';
 
 export const PAD = 6;
-class Sheet {
+export class Sheet {
   constructor(size, height, material) { this.size = size; this.high = height; this.c = document.createElement('canvas'); this.c.width = size; this.c.height = height; this.g = this.c.getContext('2d'); this.x = this.y = this.row = 0; this.rects = new Map(); this.mat = material(this); }
   get tex() { if (!this._t) { this._t = new THREE.CanvasTexture(this.c); this._t.colorSpace = THREE.SRGBColorSpace; this._t.anisotropy = 8; } return this._t; }
   /** uv rectangle of a drawing, painted on first use */
@@ -18,7 +18,7 @@ class Sheet {
   }
 }
 
-const std = (p, o) => patchMaterial(new THREE.MeshStandardMaterial({ metalness: 0, ...p }), o || {});
+export const std = (p, o) => patchMaterial(new THREE.MeshStandardMaterial({ metalness: 0, ...p }), o || {});
 export function artSheets(mats) {
   if (mats.artSheets) return mats.artSheets;
   return mats.artSheets = {

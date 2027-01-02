@@ -23,23 +23,25 @@ export const SHARED = {
   reflectBand: { value: 1e9 }, // stacked maps: only floors within this of reflectY use the mirror
   uWater: { value: new THREE.Vector4(-1e5, 0, 0, 0) },       // flooded storey: height of the surface, 1 = on, depth (src/world/water.js)
   uWFlashP: { value: new THREE.Vector4() }, uWFlashD: { value: new THREE.Vector4() }, uWFlashC: { value: new THREE.Color(0, 0, 0) },   // the flashlight mirrored in the water
+  tRain: { value: null }, uRain: { value: new THREE.Vector4(1, 1, 0, 0) },   // rain: height of the topmost surface over every spot, and where the map lies in it (src/world/rain.js)
   uFloors: { value: new THREE.Vector4(0, 1e5, 1e5, 1e5) },   // storey base heights (stacked maps): paint bands and grime are per storey
 };
 
 /** set before any material compiles: maps with standing water pay for its shading, the others do not */
-export const FEATURES = { water: false };
+export const FEATURES = { water: false, rain: false };
 
 /** each map has its own probes, floor heights and water: put them aside when another map takes over, and back again */
-const PER_MAP = ['giOrigin', 'giSpacing', 'giDims', 'uWater', 'uFloors'];
+const PER_MAP = ['giOrigin', 'giSpacing', 'giDims', 'uWater', 'uFloors', 'uRain'];
 export function keepShared() {
-  const s = { giT0: SHARED.giT0.value, giT1: SHARED.giT1.value, giStrength: SHARED.giStrength.value, water: FEATURES.water };
+  const s = { giT0: SHARED.giT0.value, giT1: SHARED.giT1.value, giStrength: SHARED.giStrength.value, water: FEATURES.water, rain: FEATURES.rain, tRain: SHARED.tRain.value };
   for (const k of PER_MAP) s[k] = SHARED[k].value.clone();
   return s;
 }
 /** s: what keepShared returned, or null for a map that is about to be built */
 export function useShared(s) {
   SHARED.giT0.value = s ? s.giT0 : dummy3D; SHARED.giT1.value = s ? s.giT1 : dummy3D; SHARED.giStrength.value = s ? s.giStrength : 0;
-  if (s) { FEATURES.water = s.water; for (const k of PER_MAP) SHARED[k].value.copy(s[k]); }
+  SHARED.tRain.value = s ? s.tRain : null;
+  if (s) { FEATURES.water = s.water; FEATURES.rain = s.rain; for (const k of PER_MAP) SHARED[k].value.copy(s[k]); }
   SHARED.uWFlashP.value.set(0, 0, 0, 0); SHARED.uWFlashC.value.setRGB(0, 0, 0);
 }
 
@@ -114,6 +116,32 @@ vec3 waterLit(vec3 c, vec3 alb, vec3 direct, vec3 wN){
 export const WATER_LIT = /* glsl */`
   outgoingLight = waterLit(outgoingLight, diffuseColor.rgb, reflectedLight.directDiffuse, inverseTransformDirection(normal, viewMatrix));
   #include <opaque_fragment>`;
+
+// Rain on whatever lies open to the sky. rainOpen: 1 in the rain, 0 under a roof
+export const RAIN_PARS = /* glsl */`
+uniform sampler2D tRain; uniform vec4 uRain;
+float rainOpen(vec3 p, vec3 n){
+  vec3 q = p + n * 0.14; vec2 uv = q.xz * uRain.xy;
+  if (uv.x < 0.0 || uv.y > 0.0 || uv.x > 1.0 || uv.y < -1.0) return 1.0;
+  return smoothstep(-0.3, -0.12, q.y - textureLod(tRain, vec2(uv.x, 1.0 + uv.y), 0.0).r);
+}
+vec2 rainHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+// rings in standing water: three layers of cells, each with a drop now and then
+vec2 rainRings(vec2 p){
+  vec2 s = vec2(0.0);
+  for (int i = 0; i < 3; i++) {
+    float f = float(i); vec2 q = p * (1.9 + f * 0.8) + f * 5.7, g = floor(q); float t = uTime * (1.5 + 0.2 * f) + rainHash(g + 2.3).x; vec2 r = q - g - 0.3 - 0.4 * rainHash(g + floor(t) * 1.31); t = fract(t);
+    float l = length(r) + 1e-4, w = l - t * 0.3; s += r / l * sin(w * 62.0) * (1.0 - smoothstep(0.0, 0.07, abs(w))) * (1.0 - t) * (1.0 - t);
+  }
+  return s;
+}
+// water running down a wall: x the slope sideways, y how much of it is there
+vec2 rainRun(float u, float y){
+  float wob = (n2(vec2(u * 0.9, y * 0.5)) - 0.5) * 0.12, a = (u + wob) * 5.5, v = y * 0.11 + uTime * 0.07;   // narrow: a hand or less across
+  float n = n2(vec2(a, v)), m = n2(vec2(a + 0.03, v)), k = smoothstep(0.54, 0.7, n);
+  return vec2(clamp((m - n) * 3.0, -0.2, 0.2) * k, k);
+}
+`;
 
 /**
  * Patch a standard material.
@@ -232,9 +260,9 @@ export function patchMaterial(mat, opts = {}) {
 
     // ---------- fragment ----------
     let fs = shader.fragmentShader;
-    const water = FEATURES.water && o.gi && !o.vm;
+    const water = FEATURES.water && o.gi && !o.vm, rain = FEATURES.rain && o.gi && !o.vm;
     if (water) fs = fs.replace('#include <opaque_fragment>', WATER_LIT);
-    fs = header + COMMON_PARS + (o.gi ? GI_PARS : '') + (water ? WATER_PARS : '') +
+    fs = header + COMMON_PARS + (o.gi ? GI_PARS : '') + (water ? WATER_PARS : '') + (rain ? '#define RAIN\nfloat rainW = 0.0, rainUp = 0.0; vec2 rainK = vec2(0.0);\n' + RAIN_PARS : '') +
       (o.paint ? 'uniform vec3 uPaintLower, uPaintUpper, uPaintStripe; uniform float uBand;\n' : '') +
       (o.tint ? 'uniform vec3 uTint;\n' : '') +
       (o.vm ? 'uniform vec3 uBare; uniform float uBareRough, uBareMetal, uCavity; varying vec3 vWear; varying vec3 vLPos;\n' : '') +
@@ -324,7 +352,18 @@ export function patchMaterial(mat, opts = {}) {
           float thr = 0.7 - uWet * 0.1;
           puddle = smoothstep(thr, thr + 0.015, pn);
           wetMask = smoothstep(thr - 0.06, thr, pn);
+          #ifdef RAIN
+            { vec3 gN = inverseTransformDirection(normalize(vNormal), viewMatrix); float dry = 1.0 - rainOpen(vWPos, gN); puddle *= 1.0 - dry; wetMask *= 1.0 - dry * 0.8; }
+          #endif
           diffuseColor.rgb *= 1.0 - wetMask * 0.45;
+        #endif
+        #ifdef RAIN
+        {
+          vec3 gN = inverseTransformDirection(normalize(vNormal), viewMatrix);
+          rainW = rainOpen(vWPos, gN) * uRain.z; rainUp = smoothstep(0.75, 0.95, gN.y);
+          if (rainW > 0.01 && rainUp < 0.5 && gN.y > -0.3) rainK = rainRun(abs(gN.x) > abs(gN.z) ? vWPos.z : vWPos.x, vWPos.y) * rainW * exp(-distance(cameraPosition, vWPos) * 0.035);
+          diffuseColor.rgb *= 1.0 - rainW * mix(0.2, 0.42, rainUp) * (1.0 - wetMask) - rainK.y * 0.12;      // soaked: darker
+        }
         #endif
         #ifdef VIEWMODEL
         {
@@ -387,6 +426,10 @@ export function patchMaterial(mat, opts = {}) {
         roughnessFactor = mix(roughnessFactor, uBareRough, vmWear);
       #endif
       roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.35), wetMask);
+      #ifdef RAIN
+        roughnessFactor = mix(roughnessFactor, mix(min(roughnessFactor, 0.34), 0.2 + 0.25 * roughnessFactor, rainUp), rainW);
+        roughnessFactor = mix(roughnessFactor, 0.16, rainK.y * 0.7);
+      #endif
       roughnessFactor = mix(roughnessFactor, 0.025, puddle);
     `);
     fs = fs.replace('#include <metalnessmap_fragment>', /* glsl */`
@@ -413,6 +456,15 @@ export function patchMaterial(mat, opts = {}) {
         normal = normalize(tbn * mapN);
       #elif defined(USE_NORMALMAP_OBJECTSPACE)
         normal = normalize(normalMatrix * (texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0));
+      #endif
+      #ifdef RAIN
+        if (rainW > 0.01) {
+          float rd = distance(cameraPosition, vWPos);
+          vec3 rs = vec3(0.0);
+          if (rainUp > 0.01 && rd < 24.0) { vec2 g = rainRings(vWPos.xz) * mix(0.1, 0.34, puddle) * rainUp * (1.0 - smoothstep(9.0, 24.0, rd)); rs += vec3(g.x, 0.0, g.y); }
+          if (rainK.y > 0.01) { vec3 gN = inverseTransformDirection(normalize(vNormal), viewMatrix); rs += (abs(gN.x) > abs(gN.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)) * rainK.x; }
+          normal = normalize(normal + (viewMatrix * vec4(rs, 0.0)).xyz);
+        }
       #endif
     `);
     fs = fs.replace('#include <aomap_fragment>', /* glsl */`
@@ -443,7 +495,7 @@ export function patchMaterial(mat, opts = {}) {
   mat.userData.patchFn = mat.onBeforeCompile;
   // ensure distinct programs for distinct option sets
   const key = JSON.stringify({ g: o.gi, a: o.antiTile, gr: o.grime, p: !!o.paint, t: !!o.tint, pl: o.planar, o: !!o.orm, vm: !!o.vm, ma: !!o.mapAlpha, f: !!o.fam, fi: !!o.fin });
-  mat.customProgramCacheKey = () => key + (FEATURES.water ? 'w' : '');
+  mat.customProgramCacheKey = () => key + (FEATURES.water ? 'w' : '') + (FEATURES.rain ? 'r' : '');
   return mat;
 }
 
@@ -818,6 +870,47 @@ export class MaterialLib {
     }
     M.sandbag = T(this._std('concreteFloor', { color: 0x9a8a68, normalScale: new THREE.Vector2(3, 3) }, {}), 0.8);
     M.windsock = simple({ color: 0xc2561a, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+  }
+
+  /** container harbor (maps with port: true): wet concrete slabs, quay wall, container colours with their frames and doors */
+  buildPort() {
+    const M = this.mats, T = (m, tile) => { m.userData.tile = tile; return m; };
+    M.walls.metroTile = T(this._std('subway', {}, { grime: 'wall', paint: { lower: 0x274a63, upper: 0xe4dfd0, stripe: 0xb98a2a, band: 1.05 } }), 1.2);
+    M.walls.metroPlant = this._std('blockWall', {}, { antiTile: false, grime: 'wall', paint: { lower: 0x47524a, upper: 0x94958a, stripe: 0xb08a1c, band: 1.2 } });
+    M.walls.harborOffice = this._std('blockWall', {}, { antiTile: false, grime: 'wall', paint: { lower: 0x56685f, upper: 0xb3ab94, stripe: 0x2f3b38, band: 1.15 } });
+    M.ballast = T(this._std('ballast', {}, { antiTile: true }), 1.6);
+    M.castConcrete = T(this._std('concreteFloor', {}, { antiTile: true, grime: 'metal' }, 1), 3);
+    M.slab = T(this._std('concreteFloor', { color: 0xa9aaa6 }, { antiTile: true, grime: 'floor', planar: true, wet: 1.6 }, 1), 4);
+    M.shopFloor = this._std('concreteFloor', { color: 0x85827a }, { antiTile: true, grime: 'floor', planar: true, wet: 0.35 });   // indoors: trodden, oily
+    M.slabDry = T(this._std('concreteFloor', { color: 0x9c9b94 }, { antiTile: true, grime: 'metal' }, 1), 3);
+    M.quay = T(this._std('concreteFloor', { color: 0x6c6d67, normalScale: new THREE.Vector2(1.6, 1.6) }, { antiTile: true, grime: 'wall' }, 1), 4);
+    M.facade.concrete = T(this._std('concreteFloor', { color: 0x97968e }, { antiTile: true, grime: 'wall' }, 1), 3.4);
+    M.painted.crane = this._std('paintedMetal', {}, { grime: 'metal', tint: 0x2c4a63 }, 3);
+    // container steel: one surface for the panels and a rustier one for rails and posts, 5.2 m per repeat (two boxes high)
+    const skin = (c) => T(this._std('shipSkin', {}, { grime: 'metal', tint: c }, 1), 5.2), rail = (c) => T(this._std('shipFrame', {}, { grime: 'metal', tint: c }, 1), 5.2);
+    M.ship = { skin: {}, frame: {}, cast: rail(0x35312d), inner: skin(0x8d9088) };
+    for (const [k, c] of Object.entries({ red: 0x93331f, blue: 0x2a5a8f, green: 0x3c6d4b, gray: 0x8d9294, orange: 0xbc6428, teal: 0x2c7a78, navy: 0x25395c, cream: 0xc6ba95, maroon: 0x6d282b, white: 0xd0d3cf })) { M.ship.skin[k] = skin(c); M.ship.frame[k] = rail(new THREE.Color(c).multiplyScalar(0.82).getHex()); }
+    const simple = (params, patch = {}) => patchMaterial(new THREE.MeshStandardMaterial(params), patch);
+    M.stainless ||= this._std('brushed', {}, { grime: 'metal' });
+    M.plasticCream ||= simple({ color: 0xcfc8b5, roughness: 0.5, metalness: 0 }); M.plasticRed ||= simple({ color: 0x9a1f1a, roughness: 0.42, metalness: 0 }); M.plasticYellow ||= simple({ color: 0xc9a01e, roughness: 0.45, metalness: 0 });
+    M.brass ||= simple({ color: 0x9a7a3c, roughness: 0.32, metalness: 1 }, { grime: 'metal' });
+    const metal = (tint) => this._std('paintedMetal', {}, { grime: 'metal', tint }, 3);
+    // what the material names in tools/blender/portbox.py and portset.py mean here
+    M.chrome ||= simple({ color: 0xb8bcc0, roughness: 0.18, metalness: 1 }); M.glassWired ||= M.glass;
+    const copper = simple({ color: 0x9a5a34, roughness: 0.35, metalness: 1 }, { grime: 'metal' }), sign = simple({ color: 0x0b0c0d, roughness: 0.14, metalness: 0 }), army = metal(0x6b7250), yellow = metal(0xc08f1f), dark = metal(0x2b2d2f), paint = (c) => simple({ color: c, roughness: 0.45, metalness: 0 }, { grime: 'metal' });
+    const canvas = T(this._std('concreteFloor', { color: 0x868a66, normalScale: new THREE.Vector2(1.4, 1.4) }, { grime: 'metal' }, 1), 1.3);
+    M.brokenConcrete = T(this._std('concreteFloor', { color: 0x8f8a80 }, { antiTile: true, grime: 'metal' }, 1), 2); M.porcelain = paint(0x5c2c1c); M.ropeFibre = T(this._std('concreteFloor', { color: 0x9a8a62, normalScale: new THREE.Vector2(2.6, 2.6) }, { grime: 'metal' }, 1), 0.4);
+    M.port = {
+      cast: M.ship.cast, inner: M.ship.inner, galv: M.galvanized, rubber: M.rubber, ply: M.plywood, dark, tag: M.stainless, steel: M.stainless, grey: metal(0x8a8e8e), yellow, tank: M.stainless,
+      cab: metal(0xc4c6c0), iron: M.darkSteel, glass: M.carGlass, lamp: M.lampOff, red: metal(0x8a2017), orange: paint(0xb04a14), army, canvas, crane: M.painted.crane, wood: M.wood, rope: M.ropeFibre, cream: metal(0xc6bea4), seat: M.fabric, rust: M.rusty, porc: M.porcelain, copper, sign, concrete: M.slabDry, mud: M.hescoTop,
+    };
+    M.paintedLike = metal;
+    M.cabs = [metal(0xc4c6c0), metal(0x27496f), metal(0x8e2a1c), metal(0x3c6b55)];
+    // the subway's train and plant stand in the terminal too (names from tools/blender/metrocar.py, metroset.py)
+    M.metro = {
+      steel: M.stainless, dark, green: metal(0x24584a), cream: M.port.cream, chrome: M.chrome, rubber: M.rubber, glass: M.glass, iron: M.darkSteel, rust: M.rusty, wood: M.wood, red: M.plasticRed, yellow, brass: M.brass, copper, concrete: M.castConcrete, teal: M.painted.teal, sign,
+      cloth: M.fabric, leather: simple({ color: 0x4a2c1a, roughness: 0.55, metalness: 0 }, { grime: 'metal' }), grey: M.painted.gray, paper: M.paper, floor: metal(0x54595a), seat: simple({ color: 0x9a4a22, roughness: 0.38, metalness: 0 }, { grime: 'metal' }), lamp: M.lampWhite, lampR: M.lampRed, headlamp: M.lampOff, taillamp: M.lampOff,
+    };
   }
 
   /** worn paint on a horizontal surface: draw(ctx, w, h) paints white-alpha artwork, wear eats into it */

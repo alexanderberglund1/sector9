@@ -42,6 +42,8 @@ def make(g, body_field, levels=2, gear=None):
     base *= (1 - .45 * seam)[:, None]; base = mix(base, base.mean(1, keepdims=True) * np.float32([1.25, 1.2, 1.12]), .5 * sstep(.45, .7, F_(8, 3, 9.)))                                   # faded where it rubs
     clean = .38 if KIND == 'nurse' else 1.
     dirt = clean * np.clip(sstep(.40, .68, F_(7, 4, 21.)) * .75 + sstep(.60, .05, y) * .75 + sstep(1.0, .86, y) * .25 * (g == 'shirt') + sstep(.4, 1, r) * .45, 0, 1); base = mix(base, base * np.float32([.36, .28, .19]), dirt); base = mix(base, (.045, .036, .022), .55 * sstep(.58, .74, F_(15, 4, 51.)))
+    if KIND == 'drowned':        # soaked through: darker, with slime climbing up from the hems and salt dried white along the folds
+        base = base * .72; base = mix(base, (.040, .054, .022), np.clip(sstep(.42, .66, F_(9, 4, 14.)) * .7 + sstep(.75, .25, y) * .35, 0, .85)); base = mix(base, (.25, .26, .235), .35 * sstep(.62, .78, F_(20, 3, 61.)))
     # ---- blood: soaked in round the wounds, a bib under the mouth, spatter; browner at the edge of a stain
     c = lambda p, s: np.exp(-(((X - p[0]) / s[0]) ** 2 + ((Y - p[1]) / s[1]) ** 2 + ((Z - p[2]) / s[2]) ** 2)); st = np.zeros(n)
     spots = [((-.100, 1.215, .08), (.085, .165, .10), 1.15), ((.005, 1.375, .10), (.085, .170, .08), 1.05), ((-.090, 1.460, .02), (.080, .080, .09), 1.), ((.085, 1.36, .10), (.060, .075, .06), .75), ((.045, 1.22, -.11), (.07, .10, .05), .7), ((.30, 1.18, .0), (.07, .07, .08), .8)] if g == 'shirt' else [((.112, .500, .07), (.055, .085, .06), 1.), ((-.115, .300, .03), (.05, .13, .06), .95), ((-.105, .880, .08), (.085, .110, .08), .85), ((-.09, .67, .09), (.05, .10, .05), .6)]

@@ -20,6 +20,8 @@ export const ZTYPES = {
   patient:  { hp: 90, speed: [1.8, 2.4], lunge: 5.4, dmg: 12, reach: 1.15, atkTime: 0.85, scale: [0.96, 1.04], score: 25, cash: 24, gait: 'walk', stride: 1.25, mass: 0.8, radius: 0.3 },
   // Line 4's night shift: strong and steady; hat: the hard hat takes the first round to the head (damage multiplier), and the cap lamp breaks with it
   lineman:  { hp: 165, speed: [1.25, 1.75], dmg: 15, reach: 1.2, atkTime: 1.0, scale: [1.0, 1.05], score: 25, cash: 24, gait: 'walk', stride: 1.22, mass: 1.3, radius: 0.33, hat: 0.45, lamp: true },
+  // the harbor's drowned come up out of the sea at the quay (opts.swim). soak: the foam jacket and the water in it take part of every round to the body
+  drowned:  { hp: 145, speed: [0.95, 1.4], dmg: 15, reach: 1.2, atkTime: 1.15, scale: [0.98, 1.06], score: 25, cash: 24, gait: 'walk', stride: 1.08, mass: 1.5, radius: 0.35, soak: 0.62, wet: true },
   // armor: torso damage multiplier (plate carrier); shield: carries a riot shield that blocks from the front
   riot:     { hp: 230, speed: [0.95, 1.25], dmg: 17, reach: 1.25, atkTime: 1.25, scale: [1.0, 1.05], score: 45, cash: 40, gait: 'walk', stride: 1.2, mass: 1.7, radius: 0.36, armor: 0.4, shield: true },
   boss:     { hp: 9000, speed: [2.0, 2.1], rage: 3.4, dmg: 38, reach: 2.4, atkTime: 1.5, scale: [1.5, 1.5], score: 1500, cash: 600, gait: 'heavy', stride: 2.0, mass: 30, radius: 0.85, boss: true },
@@ -123,7 +125,8 @@ export class Zombie {
       this.kit.reset(); this.kit.reattach(this.b.chest, this.b.handR);
       this.shieldMax = this.shieldHp = SHIELD_HP * Math.sqrt(opts.hpMul || 1); this.shieldUp = true;
     }
-    this.lamp?.reset(); this.hatOn = !!d.hat;
+    this.lamp?.reset(); this.hatOn = !!d.hat; this.wetT = d.wet ? 5 : 0;
+    this.swim = opts.swim || null; if (this.swim) { this.state = 'swim'; this.stateT = 0; }
     this.riseDur = opts.riseDur ?? 1.2;
     this.footT = 0;
     this.groanT = 1 + Math.random() * 5;
@@ -182,6 +185,7 @@ export class Zombie {
     // ---------------- lying in wait on a bed, then up and off it
     if (this.state === 'lie' || this.state === 'wake') { this._ambush(dt, ctx, dist, sameLevel); return; }
 
+    if (this.state === 'swim') { this._swim(dt, ctx); return; }
     if (this.state === 'climb') { this._climb(dt, ctx); return; }
 
     // ---------------- rise from spawn
@@ -378,14 +382,32 @@ export class Zombie {
     if (this.target === ctx.player && ctx.flow.distAt(x, z, f) >= ctx.flow.distAt(this.pos.x, this.pos.z, f)) return false;   // shoved off the edge with an old waypoint: the way is not up here
     const g = this.legless ? 'crawl' : this.def.gait;
     this.climb = { x0: this.pos.x, y0: this.pos.y, z0: this.pos.z, x, y, z, yaw: Math.atan2(ux, uz), len: (g === 'sprint' ? 0.6 : g === 'crawl' ? 1.5 : g === 'heavy' ? 1.35 : 1.1) * (0.9 + Math.random() * 0.25) };
+    if (rise > 1.35) { this.climb.tall = true; this.climb.hang = Math.max(0.25, rise - (g === 'crawl' ? 1.1 : 1.75)); this.climb.len *= 1.25 + rise * 0.3; }   // over its head: jump, hang, haul itself up
     this.state = 'climb'; this.stateT = 0; this.vel.set(0, 0, 0); this.lunge = 0;
     ctx.onClimb && ctx.onClimb(this);
     return true;
   }
+  /** out in the basin, under the surface; it comes up a few metres off, paddles to the wall and hauls itself out */
+  _swim(dt, ctx) {
+    const S = this.swim, E = S.edge, sea = ctx.level.sea, r = this.radius + 0.5; S.d = Math.max(r, S.d - dt * (S.d > S.up ? 2.1 : 1.15) * (0.8 + 0.2 * Math.sin(this.stateT * 3.1)));
+    const low = sea.y - 2.5 * this.scale, high = sea.y - 1.36 * this.scale, k = ease(clamp((S.up + 1.4 - S.d) / 1.8, 0, 1));
+    this.pos.set(E.x + E.nx * S.d, low + (high - low) * k + Math.sin(ctx.time * 1.7 + this.noiseSeed) * 0.05 * k, E.z + E.nz * S.d);
+    if (k > 0.55 && !S.out) { S.out = true; ctx.onSurface && ctx.onSurface(this); }
+    if (S.out && (S.pad = (S.pad ?? 0.4) - dt) <= 0) { S.pad = 0.62; ctx.onPaddle && ctx.onPaddle(this); }
+    this._face(Math.atan2(-E.nx, -E.nz), dt, 6); this.safeX = E.x; this.safeZ = E.z;
+    if (S.d <= r && k >= 1 && !S.wait) {
+      const rise = E.y - this.pos.y; this.climb = { x0: this.pos.x, y0: this.pos.y, z0: this.pos.z, x: E.x, y: E.y, z: E.z, yaw: Math.atan2(-E.nx, -E.nz), len: 2.5 + Math.random() * 0.5, tall: true, lip: 0.24, hang: Math.max(0.25, rise - 1.75) };   // lip: the curb along the quay
+      this.swim = null; this.state = 'climb'; this.stateT = 0; this.wetT = 9; this.vel.set(0, 0, 0); ctx.onClimbOut && ctx.onClimbOut(this);
+    }
+    this._animate(dt, 0, ctx);
+  }
   /** hands on the edge, chest over it, a knee up: rises first, then rolls forward onto the top */
   _climb(dt, ctx) {
-    const C = this.climb, t = clamp(this.stateT / C.len, 0, 1), up = ease(clamp((t - 0.12) / 0.6, 0, 1)), on = ease(clamp((t - 0.45) / 0.55, 0, 1));
-    this.pos.set(C.x0 + (C.x - C.x0) * on, C.y0 + (C.y - C.y0) * up, C.z0 + (C.z - C.z0) * on);
+    const C = this.climb, t = clamp(this.stateT / C.len, 0, 1), up = ease(clamp((t - 0.12) / 0.6, 0, 1)), on = ease(clamp((t - (C.tall ? 0.58 : 0.45)) / (C.tall ? 0.34 : 0.55), 0, 1));
+    let y = C.y0 + (C.y - C.y0) * up;
+    if (C.tall) { const j = clamp((t - 0.08) / 0.12, 0, 1), sag = Math.sin(clamp((t - 0.2) / 0.16, 0, 1) * Math.PI) * 0.1, haul = ease(clamp((t - 0.33) / 0.27, 0, 1)), last = ease(clamp((t - 0.6) / 0.28, 0, 1)), belt = C.y - C.y0 - 0.92;   // belt: the edge at its hips
+      y = C.y0 + C.hang * (1 - (1 - j) * (1 - j)) - sag + Math.max(0, belt - C.hang) * haul + (C.y - C.y0 - Math.max(belt, C.hang)) * last + (C.lip || 0) * ease(clamp((t - 0.36) / 0.2, 0, 1)) * (1 - ease(clamp((t - 0.84) / 0.16, 0, 1))); }
+    this.pos.set(C.x0 + (C.x - C.x0) * on, y, C.z0 + (C.z - C.z0) * on);
     this._face(C.yaw, dt, 12);
     if (t >= 1) { this.state = 'chase'; this.stateT = 0; this.climb = null; this.hitWall = false; this.stuckT = 0; this.wpT = 0; this.losT = 0; ctx.level.collide(this.pos, this.wallR, 1.6, 0.25); }
     this._animate(dt, 0, ctx);
@@ -419,7 +441,10 @@ export class Zombie {
     // walkable ground props (kerbs, sidewalks, steps): follow their top, eased so a kerb is a step not a pop
     if (ctx.level.hasGround) {
       const g = ctx.level.groundAt(this.pos.x, this.pos.z, this.radius, this.pos.y + 0.001, 0.32);
-      this.pos.y += (g - this.pos.y) * Math.min(1, dt * (g > this.pos.y ? 16 : 11));
+      if (ctx.level.relief && (this.fallV > 0 || this.pos.y - g > 0.5) && !this.dead) {   // stepped off a container: a real fall, and it costs the landing a moment
+        this.fallV = (this.fallV || 0) + 17 * dt; this.pos.y -= this.fallV * dt;
+        if (this.pos.y <= g) { if (this.fallV > 5) { this.stagger = Math.max(this.stagger, 0.12 + this.fallV * 0.035); this.springs.hvx += this.fallV * 0.6; ctx.onFall && ctx.onFall(this); } this.pos.y = g; this.fallV = 0; }
+      } else this.pos.y += (g - this.pos.y) * Math.min(1, dt * (g > this.pos.y ? 16 : 11));
     }
   }
 
@@ -520,7 +545,7 @@ export class Zombie {
     const P = PARTS[part]; if (!P || this.def.boss || this.survivor || P.lost.some((b) => this.off[b])) return null;
     const leg = /shin|thigh/.test(part), arm = /arm/.test(part);
     if (leg && this.assets.variant.legsMissing) return null;
-    if (!this.dead && (part === 'head' || this.lie > 0 || ['lie', 'wake', 'rise', 'climb'].includes(this.state))) return null;
+    if (!this.dead && (part === 'head' || this.lie > 0 || ['lie', 'wake', 'rise', 'swim', 'climb'].includes(this.state))) return null;
     const bone = this.b[P.lost[0]]; bone.updateWorldMatrix(true, false); const M = bone.matrixWorld.clone(), off = this.material.userData.local.zOff;
     for (const b of P.lost) { this.off[b] = true; if (off) off.value[BONE_INDEX[b]] = 1; }
     if (!this.dead && leg && !this.legless) {
@@ -708,7 +733,16 @@ export class Zombie {
     }
 
     // ---------------- over a ledge: arms reach for the edge and push down, one knee comes up, then the other
-    if (this.state === 'climb' && this.climb && !this.dead) {
+    if (this.state === 'climb' && this.climb?.tall && !this.dead) {
+      const t = clamp(this.stateT / this.climb.len, 0, 1), s = (a, b) => ease(clamp((t - a) / (b - a), 0, 1));
+      // both arms up at the edge, the body hanging and kicking; the elbows fold as it hauls, then push down past the hips
+      const reach = s(0, 0.16) * (1 - s(0.86, 1)), haul = s(0.33, 0.6), over = s(0.54, 0.70) * (1 - s(0.84, 1)), knee = s(0.6, 0.72) * (1 - s(0.8, 0.96)), dip = s(0, 0.06) * (1 - s(0.08, 0.16)), kick = Math.sin(t * 34) * reach * (1 - s(0.55, 0.65));
+      hips.position.y -= 0.2 * dip; A('thighL', -0.8 * dip, 0, 0); A('thighR', -0.8 * dip, 0, 0); A('shinL', 1.3 * dip, 0, 0); A('shinR', 1.3 * dip, 0, 0);
+      for (const [L, sg] of [['L', 1], ['R', -1]]) { A('uarm' + L, (-2.75 + 2.5 * haul) * reach, 0, sg * 0.12 * reach); A('farm' + L, -1.5 * Math.sin(haul * Math.PI) * reach - 0.15 * reach, 0, 0); A('hand' + L, 0.7 * reach, 0, 0); }
+      A('hips', 0.34 * over, 0, 0); A('spine', 0.40 * over - 0.1 * reach * (1 - haul), 0, kick * 0.05); A('chest', 0.18 * over, 0, 0); A('head', -0.5 * reach * (1 - over) - 0.35 * over, 0, 0);
+      A('thighL', -0.35 * reach * haul - 0.45 * kick - 0.2 * over - 1.5 * knee, 0, 0.35 * knee); A('shinL', 0.5 * reach + 0.5 * Math.abs(kick) + 1.5 * knee, 0, 0); A('thighR', 0.4 * kick - 0.3 * over - 0.3 * knee, 0, 0); A('shinR', 0.4 * reach + 0.4 * Math.abs(kick) + 0.5 * over, 0, 0);
+      A('jaw', 0.35 * haul, 0, 0);
+    } else if (this.state === 'climb' && this.climb && !this.dead) {
       const t = clamp(this.stateT / this.climb.len, 0, 1), bell = (a, b, c) => ease(clamp((t - a) / (b - a), 0, 1)) * (1 - ease(clamp((t - b) / (c - b), 0, 1)));
       const grab = bell(0, 0.22, 0.95), fold = bell(0.1, 0.55, 1), kl = bell(0.25, 0.55, 0.85), kr = bell(0.45, 0.72, 1);
       if (gait === 'crawl') { A('hips', -0.75 * bell(0, 0.35, 0.9), 0, 0); }
@@ -719,6 +753,13 @@ export class Zombie {
         hips.position.y -= 0.22 * fold;
       }
       A('jaw', 0.3 * fold, 0, 0);
+    }
+
+    // ---------------- treading water: chest forward, one arm after the other over the surface, the head thrown back
+    if (this.state === 'swim' && !this.dead) {
+      const a = T * 5.1 + this.noiseSeed;
+      A('hips', 0.30, 0, Math.sin(a) * 0.05); A('chest', 0.16, Math.sin(a) * 0.16, 0); A('neck', -0.22, 0, 0); A('head', -0.24, 0, Math.sin(a * 0.5) * 0.10); A('jaw', 0.28, 0, 0);
+      for (const [L, sg] of [['L', 1], ['R', -1]]) { const s = Math.sin(a) * sg; A('uarm' + L, -1.65 - 0.75 * s, 0, sg * (0.25 + 0.15 * s)); A('farm' + L, -0.45 - 0.35 * s, 0, 0); A('hand' + L, 0.35, 0, 0); A('thigh' + L, 0.35 * s, 0, 0); A('shin' + L, 0.5 - 0.3 * s, 0, 0); }
     }
 
     // ---------------- winding up for a lunge

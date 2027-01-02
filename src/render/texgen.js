@@ -772,6 +772,35 @@ Surf earth(vec2 uv){
   return s;
 }
 
+// the steel skin of a shipping container, 5.2 m square: two boxes high (each half runs from a bottom rail to a top
+// rail), so rust can gather where water stands and run down from where it starts. worn: 0 = panels, 1 = rails and posts
+Surf shipPaint(vec2 uv, float worn){
+  Surf s; float y = fract(uv.y * 2.);                                   // 0 bottom, 1 top of the box
+  float big = fbm(uv, 3., 5, .5), mid = fbm(uv + .37, 11., 5, .55), fine = fbm(uv + .71, 60., 4, .5), grain = vnoise(uv * 700., 700.);
+  float foot = smoothstep(.2, 0., y - .06 * mid), head = smoothstep(.9, 1., y);
+  // rust: freckles that come in drifts, flakes along the foot and the head of the box, a stain round each
+  float drift = smoothstep(.52, .74, fbm(uv + .13, 6., 5, .55) + .10 * worn + .16 * foot + .07 * head);
+  vec3 v = voronoi(warp(uv, 30., .012), 120.); float spot = smoothstep(.34, .2, v.x + .7 * (fine - .5)) * step(.62, v.z) * drift;
+  float patchN = fbm(warp(uv + .2, 9., .06), 12., 8, .62), lim = .70 - .07 * worn - .10 * foot - .05 * head, scab = smoothstep(lim, lim + .015, patchN), bloom = smoothstep(lim - .07, lim + .01, patchN) * .8 + .3 * drift * smoothstep(.5, .7, fine);
+  // what the rain carried down: long thin runs, strongest under the head of the box
+  float run = smoothstep(.56, .8, fbm(vec2(uv.x * 40., uv.y * 1.)+.5, 4., 4, .5)) * smoothstep(.45, .7, fbm(uv * vec2(1., 1.) + .9, 6., 4, .5));
+  run *= mix(.35, 1., smoothstep(.1, .95, y));
+  float soot = smoothstep(.5, .85, fbm(vec2(uv.x * 24., uv.y)+.17, 3., 4, .55)) * (.4 + .6 * y);
+  // scrapes from spreaders, forks and other boxes: bare or primer
+  float band = smoothstep(.55, .75, fbm(uv + .55, 5., 3, .5)), sc = smoothstep(.8, .87, fbm(vec2(uv.x * 2., uv.y * 90.) + .3, 4., 3, .5)) * band;
+  float rub = smoothstep(.72, .74, fbm(vec2(uv.x * 2., uv.y * 9.) + .8, 9., 7, .6)) * band;
+  float bare = max(sc, rub * .9), rust = max(max(spot, scab), bloom * .35);
+  vec3 paint = vec3(.84 + .1 * (big - .5) + .07 * (mid - .5) + .03 * (fine - .5)) + vec3(.07) * smoothstep(.5, .9, big);   // chalked by sun and salt
+  paint *= 1. - .3 * soot * (1. - bare); paint = mix(paint, vec3(.56, .50, .43) * (.8 + .3 * fine), rub * .8); paint = mix(paint, vec3(.62, .62, .6), sc * .6);
+  vec3 rustC = mix(mix(vec3(.15, .055, .022), vec3(.33, .135, .05), fine), vec3(.45, .22, .085), smoothstep(.5, .75, mid));
+  float tintK = clamp(1. - max(spot, scab) - bloom * .45 - run * .5 - rub * .8 - sc * .6, 0., 1.);
+  vec3 c = mix(paint, mix(rustC * 1.15, vec3(.42, .25, .14), .35), clamp(run * .5 + bloom * .4, 0., .8)); c = mix(c, rustC, max(spot, scab));
+  s.albedo = c; s.mask = tintK;
+  s.height = .5 + .018 * mid + .05 * (big - .5) + .02 * max(spot, scab) * (fine - .2) - .012 * bare + .004 * grain;
+  s.rough = mix(.50 + .12 * mid + .06 * grain - .1 * soot, .9, clamp(rust + run * .4, 0., 1.)); s.rough = mix(s.rough, .42, sc * .7);
+  s.metal = sc * .7; s.ao = 1. - .2 * max(spot, scab); return s;
+}
+
 Surf decalCell(vec2 uv){
   Surf s; s.metal = 0.; s.ao = 1.;
   vec2 cell = floor(uv*4.); vec2 lp = fract(uv*4.)*2. - 1.;
@@ -891,6 +920,10 @@ Surf pick(vec2 uv){
   return terrazzo(uv);
   #elif MAT == 28
   return earth(uv);
+  #elif MAT == 29
+  return shipPaint(uv, 0.);
+  #elif MAT == 30
+  return shipPaint(uv, 1.);
   #else
   return decalCell(uv);
   #endif
@@ -932,10 +965,10 @@ export const MAT_IDS = {
   diamondPlate: 5, wood: 6, ceiling: 7, corrugated: 8, decals: 9,
   asphalt: 10, sidewalk: 11, brick: 12, siding: 13, shingles: 14, lawn: 15, gravelRoof: 16, plaster: 17,
   vinyl: 18, dropTile: 19, fabric: 20, brushed: 21, leather: 22, walnut: 23,
-  subway: 24, lining: 25, ballast: 26, terrazzo: 27, earth: 28,
+  subway: 24, lining: 25, ballast: 26, terrazzo: 27, earth: 28, shipSkin: 29, shipFrame: 30,
 };
 
-const NORMAL_STRENGTH = { concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6, vinyl: 4, dropTile: 7, fabric: 3, brushed: 3, leather: 6, walnut: 6, subway: 8, lining: 9, ballast: 11, terrazzo: 5, earth: 9 };
+const NORMAL_STRENGTH = { shipSkin: 7, shipFrame: 7, concreteFloor: 7, blockWall: 9, tiles: 10, paintedMetal: 5, rustyMetal: 7, diamondPlate: 14, wood: 8, ceiling: 6, corrugated: 6, decals: 6, asphalt: 6, sidewalk: 6, brick: 9, siding: 22, shingles: 8, lawn: 7, gravelRoof: 8, plaster: 6, vinyl: 4, dropTile: 7, fabric: 3, brushed: 3, leather: 6, walnut: 6, subway: 8, lining: 9, ballast: 11, terrazzo: 5, earth: 9 };
 
 export class TexGen {
   constructor(renderer, size, aniso) {

@@ -12,7 +12,7 @@ import { LINE, DUMMIES, RACK, GRADE } from './index.js';
 
 const _v = new THREE.Vector3(), HAND = ['glove', 'palm', 'knuckle', 'sleeve', 'nylon', 'skin'];
 const xpForLevel = (l) => { let s = 0; for (let i = 0; i < l; i++) s += xpToNext(i); return s; };
-const NAMES = { walker: 'Walker', runner: 'Sprinter', crawler: 'Crawler', screamer: 'Shrieker', brute: 'Brute', patient: 'Patient', lineman: 'Track Worker', riot: 'Riot', boss: 'Subject Zero' };
+const NAMES = { walker: 'Walker', runner: 'Sprinter', crawler: 'Crawler', screamer: 'Shrieker', brute: 'Brute', patient: 'Patient', lineman: 'Track Worker', drowned: 'Drowned', riot: 'Riot', boss: 'Subject Zero' };
 const CSS = `
 #rg-read { position: absolute; right: 26px; top: 92px; width: 250px; padding: 12px 14px; background: linear-gradient(180deg, rgba(14,12,11,.72), rgba(8,8,8,.78)); border: 1px solid rgba(255,255,255,.07); border-left: 2px solid #b0332a; color: #cfc9bd; font-size: 13px; }
 #rg-read h4 { margin: 0 0 6px; font: 400 11px 'Share Tech Mono', monospace; letter-spacing: 2.5px; color: #b8483a; } #rg-read .r { display: flex; justify-content: space-between; line-height: 1.6; } #rg-read .r b { color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; } #rg-read .big b { font-size: 22px; line-height: 1.1; }

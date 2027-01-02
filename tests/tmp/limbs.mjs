@@ -9,7 +9,7 @@ await ev((map) => { const g = window.__game; g.testMode = true; g.startRun('stan
 await page.addStyleTag({ content: '#hud{display:none!important}' }); await page.waitForTimeout(800);
 const shot = (n, clip) => page.screenshot({ path: `test-shots/lb_${n}.png`, ...(clip ? { clip } : {}) });
 if (mode === 'look') {
-  const only = process.argv[3]?.split(',') || ['walker', 'runner', 'brute', 'screamer', 'patient', 'lineman', 'riot'];
+  const only = process.argv[3]?.split(',') || ['walker', 'runner', 'brute', 'screamer', 'patient', 'lineman', 'riot', 'drowned'];
   for (const t of only) {
     await ev((t) => { const g = window.__game; g.timeScale = 1; g.zombies.clear(); window.Z = [['shinL'], ['farmR'], ['thighR', 'uarmL']].map((p, i) => { const z = put(t, (i - 1) * 1.25, -2.6); z.speedBase = 0.01; z.parts = p; z.atkCd = 99; return z; }); }, t);
     await page.waitForTimeout(500); await ev(() => { for (const z of Z) for (const p of z.parts) off(z, p); }); await page.waitForTimeout(130); await shot(t + '_0'); await page.waitForTimeout(1500);

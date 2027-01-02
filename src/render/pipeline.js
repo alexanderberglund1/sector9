@@ -81,6 +81,7 @@ uniform mat4 uInvProjView;
 uniform vec3 uCamPos;
 uniform float uTime, uDensity, uFrame;
 uniform vec3 uAmbFog;
+uniform vec3 uFar, uFarCol;   // distance haze: density on the ground, how fast it thins with height; 0 = none
 uniform int uSteps;
 // flashlight (shadowed)
 uniform vec3 fPos, fDir, fColor;
@@ -155,6 +156,11 @@ void main(){
     }
     acc += T * dens * L * stepL;
     T *= exp(-dens * stepL);
+  }
+  if (uFar.x > 0.) {      // exact optical depth of a layer that thins exponentially upward: towers fade at the foot first, the sky stays
+    float k = uFar.y * rd.y, L = z >= 1. ? 2000. : len, e = exp(-uFar.y * max(uCamPos.y, 0.));
+    float od = uFar.x * e * (abs(k) < 1e-4 ? L : (1. - exp(-clamp(k * L, -20., 40.))) / k), tf = exp(-max(od, 0.));
+    acc += T * uFarCol * (1. - tf); T *= tf;
   }
   gl_FragColor = vec4(acc, T);
 }`;
@@ -308,7 +314,7 @@ export class Pipeline {
     this.quadScene.add(this.quad);
 
     this.frame = 0;
-    this.params = { bloom: 0.04, key: 0.075, minE: 0.25, maxE: 1.5, bright: 1, ca: 0.6, grain: 0.14, aoStrength: 0.85, density: 0.05, ambFog: new THREE.Color(0.0016, 0.0018, 0.0021) };
+    this.params = { bloom: 0.04, key: 0.075, minE: 0.25, maxE: 1.5, bright: 1, ca: 0.6, grain: 0.14, aoStrength: 0.85, density: 0.05, ambFog: new THREE.Color(0.0016, 0.0018, 0.0021), keepDepth: false, far: 0, farFall: 0.045, farCol: new THREE.Color(0, 0, 0) };
     this.fx = { damage: 0, lowHP: 0, scream: 0, flash: 0 };
     this._lumInit = true;
     this._makeMaterials();
@@ -320,7 +326,7 @@ export class Pipeline {
     const arr = (n, f) => Array.from({ length: n }, f);
     this.volMat = fsMat(VOL_FS, {
       tDepth: { value: null }, uNoise: { value: null }, uInvProjView: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() },
-      uTime: { value: 0 }, uDensity: { value: 0.03 }, uFrame: { value: 0 }, uAmbFog: { value: new THREE.Color() }, uSteps: { value: 20 },
+      uTime: { value: 0 }, uDensity: { value: 0.03 }, uFrame: { value: 0 }, uAmbFog: { value: new THREE.Color() }, uFar: { value: new THREE.Vector3() }, uFarCol: { value: new THREE.Color() }, uSteps: { value: 20 },
       fPos: { value: new THREE.Vector3() }, fDir: { value: new THREE.Vector3(0, 0, -1) }, fColor: { value: new THREE.Color() }, fCosO: { value: 0.9 }, fCosI: { value: 0.95 }, fRange: { value: 30 }, fOn: { value: 0 },
       fShadow: { value: null }, fShadowMat: { value: new THREE.Matrix4() }, fHasShadow: { value: 0 },
       lPos: { value: arr(MAX_VOL_LIGHTS, () => new THREE.Vector3()) }, lDir: { value: arr(MAX_VOL_LIGHTS, () => new THREE.Vector3(0, -1, 0)) },
@@ -412,10 +418,14 @@ export class Pipeline {
     r.clear(true, true, false);
     r.render(scene, camera);
     if (vm) {
-      r.clearDepth();
+      // the gun is drawn over everything. Clearing the depth for it also empties the depth texture that AO and fog
+      // read; keepDepth squeezes the gun into the nearest sliver of the range instead, and the scene's depth survives
+      const gl = r.getContext(), keep = this.params.keepDepth;
+      if (keep) gl.depthRange(0, 0.02); else r.clearDepth();
       r.shadowMap.autoUpdate = false;
       r.render(vm.scene, vm.camera);
       r.shadowMap.autoUpdate = true;
+      if (keep) gl.depthRange(0, 1);
     }
     r.autoClear = true;
 
@@ -439,7 +449,9 @@ export class Pipeline {
     }
 
     // ---- volumetrics ----
-    if (q.volumetric && vol) {
+    // Low has no volumetric light, but a map that is built around its distance haze still gets the haze (one step, no lights)
+    const haze = !q.volumetric && this.params.far > 0;
+    if ((q.volumetric || haze) && vol) {
       const u = this.volMat.uniforms;
       u.tDepth.value = depth;
       u.uInvProjView.value.multiplyMatrices(camera.matrixWorld, invProj);
@@ -447,6 +459,7 @@ export class Pipeline {
       u.uTime.value = time; u.uFrame.value = this.frame; u.uSteps.value = q.volSteps;
       u.uDensity.value = grade('density') * (vol.densityMul ?? 1);
       u.uAmbFog.value.copy(this.params.ambFog); if (ok) u.uAmbFog.value.lerp(O.ambFog, ok);
+      u.uFar.value.set(this.params.far, this.params.farFall, 0); u.uFarCol.value.copy(this.params.farCol);
       const f = vol.flash;
       u.fOn.value = f && f.on ? 1 : 0;
       if (f && f.on) {
@@ -476,13 +489,14 @@ export class Pipeline {
         u.mDir.value.copy(mn.dir); u.mColor.value.copy(mn.light.color).multiplyScalar(mn.light.intensity * (mn.vol ?? 1));
         u.mShadow.value = msm; u.mShadowMat.value.copy(mn.light.shadow.matrix);
       }
+      if (haze) { u.uSteps.value = 1; u.uDensity.value = 0; u.fOn.value = 0; u.lCount.value = 0; u.mOn.value = 0; u.pRange.value[0] = u.pRange.value[1] = 0; }
       this._pass(this.volMat, this.volRT);
     }
 
     // ---- combine ----
     const cu = this.combineMat.uniforms;
     cu.tScene.value = this.sceneRT.texture; cu.tAO.value = aoTex; cu.tVol.value = this.volRT.texture;
-    cu.uAO.value = q.ao ? this.params.aoStrength : 0; cu.uVol.value = q.volumetric && vol ? 1 : 0;
+    cu.uAO.value = q.ao ? this.params.aoStrength : 0; cu.uVol.value = (q.volumetric || haze) && vol ? 1 : 0;
     this._pass(this.combineMat, this.combRT);
 
     // ---- bloom ----

@@ -421,9 +421,10 @@ export class HospitalKit {
   officeChair(x, y, z, yaw, tipped = false) {
     const M = this.M;
     if (tipped) {
-      const f = this.F(x, y + 0.3, z, yaw, -1.45);
-      f.rbox(0, 0.45, 0, 0.48, 0.08, 0.48, 0.03, M.fabric);
-      f.rbox(0, 0.75, -0.24, 0.44, 0.46, 0.06, 0.03, M.fabric);
+      const f = this.F(x, y + 0.29, z, yaw, -1.56);   // rests on the back and on the castors behind it
+      for (let i = 0; i < 5; i++) { const a = i * 1.2566 - Math.PI / 2; f.box(Math.cos(a) * 0.14, 0.06, Math.sin(a) * 0.14, 0.28, 0.03, 0.04, M.plasticBlack, { ry: -a }); f.cyl(Math.cos(a) * 0.27, 0.025, Math.sin(a) * 0.27, 0.025, 0.03, M.plasticBlack, { rz: Math.PI / 2, seg: 8, cast: false }); }
+      f.rbox(0, 0.48, 0, 0.48, 0.08, 0.48, 0.03, M.fabric);
+      f.rbox(0, 0.8, -0.25, 0.44, 0.46, 0.06, 0.03, M.fabric, { rx: 0.1 }); f.box(0, 0.55, -0.25, 0.05, 0.2, 0.03, M.darkSteel);
       f.cyl(0, 0.22, 0, 0.025, 0.4, M.darkSteel, { seg: 8 });
       this.col(x, y, z, yaw, 0.35, 0.45, 0.6);
       return;

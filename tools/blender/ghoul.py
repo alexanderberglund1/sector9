@@ -5,7 +5,7 @@ from sdf import *
 import kinds, functools
 from kinds import K, KIND
 
-EYE = V(.0318, 1.6915, .0868); ER = .0128; FC = K['face']; EYES = [V(s * EYE[0], EYE[1], EYE[2]) for s in FC['eyes']]; WHITE = KIND == 'screamer'
+EYE = V(.0318, 1.6915, .0868); ER = .0128; FC = K['face']; EYES = [V(s * EYE[0], EYE[1], EYE[2]) for s in FC['eyes']]; WHITE = KIND in ('screamer', 'drowned'); SEAWORN = KIND == 'drowned'
 _r = np.random.RandomState(9); LAT = _r.rand(64, 64, 64).astype(np.float32)
 def n3(x, y, z):
     """tiling value noise, 0..1 (the same kind the game's shader uses)"""
@@ -163,6 +163,11 @@ class Head:
     def smear(s, x, y, z, F): return 0 * x
     def extra(s, P, lay, c, rough, rel, F, ao, cav): return c, rough, rel
     def field(s, x, y, z): return np.minimum.reduce(s.layers(x, y, z))
+    def kit_only(s, P, m, cav):
+        """the kit's paint, worked out only where there is kit: its parts are told apart by distance, which is slow"""
+        n = len(P); c, r, d = np.zeros((n, 3), np.float32), np.ones(n, np.float32), np.zeros(n, np.float32)
+        if m.any(): Q = P[m]; X, Y, Z = Q.T.astype(np.float32); c[m], r[m], d[m] = s.kit(Q, X, Y, Z, lambda f, o=4, p=0.: fbm(X, Y, Z, f, o, p), cav[m])
+        return c, r, d
     def kit(s, P, x, y, z, F, cav):
         """worn riot gear: black nylon and polymer, grey where it has rubbed, dust in the seams"""
         n = len(P)
@@ -182,6 +187,16 @@ class Head:
             k_ = 1.15 * np.exp(-(((u + .055) / .045) ** 2 + ((v - .045) / .042) ** 2 + ((w - .07) / .07) ** 2)) + .55 * (F(34, 4, 5.) - .5); wet = sstep(.36, .52, k_) * hat; c = mx(c, (.082, .010, .006), wet * .92)          # what split it
             ro = .36 + .26 * F(40, 3, 8.) + .22 * scr - .10 * wet; dk = np.float32([.020, .020, .022]) * (.7 + .6 * F(40, 3, 3.))[:, None]; d_ = ~hat; c[d_] = dk[d_]; c = mx(c, (.080, .066, .046), sstep(.50, .70, F(16, 4, 11.)) * .45 * d_); ro = np.where(d_, .62 + .2 * (F(60, 3, 4.) - .5), ro); c[lens] = (.78, .74, .62); ro = np.where(lens, .12, ro)
             return c.astype(np.float32), ro.astype(np.float32), (-.00018 * scr * hat + .00012 * np.sin(x * 2600) * np.sin(y * 2600) * soft).astype(np.float32)
+        if KIND == 'drowned':        # bleached orange cover over foam, black webbing, chalky barnacles, blue-black mussels, olive kelp
+            mx = lambda a, b, t: a + (np.asarray(b, np.float32) - a) * np.clip(t, 0, 1)[:, None]; names = ('vest', 'web', 'barn', 'mussel', 'weed'); D = np.stack([kinds.SEA[k].at(P) for k in names], 1); who = np.argmin(D, 1); wv = np.sin(x * 2300 + z * 700) * np.sin(y * 2300); seam = sum(bump(y, q, .0042) for q in kinds.SEAMS)
+            slime = np.clip(sstep(1.42, 1.04, y + .20 * (F(10, 4, 31.) - .5) * 2) * .85 + sstep(.46, .66, F(13, 4, 8.)) * .75 + sstep(-.05, -.5, cav) * .7, 0, 1)
+            V_ = np.tile(np.float32([.440, .135, .045]), (n, 1)) * (.76 + .10 * wv + .34 * F(24, 3, 2.))[:, None]; V_ = mx(V_, np.float32([.400, .165, .070]), sstep(1.10, 1.46, y + .10 * (F(8, 3, 5.) - .5) * 2) * .62); V_ = mx(V_, (.62, .58, .47), sstep(.5, .66, F(30, 3, 7.)) * sstep(.05, .45, cav) * .7); V_ = mx(V_, (.060, .070, .030), slime * .80); V_ = mx(V_, (.10, .05, .03), seam * .55)
+            tape = (np.abs(y - 1.385) < .0135) & (z > 0) | (np.abs(y - 1.395) < .0135) & (z < 0); V_ = mx(V_, np.float32([.40, .42, .40]) * (.8 + .25 * (wv > 0))[:, None], tape * .85 * (F(34, 3, 77.) < .60)); foam = sstep(.965, .99, ridge(x * .8, y * 1.6, z, 17, 9., 2)) * sstep(.50, .60, F(6, 2, 5.)); V_ = mx(V_, (.40, .36, .25), foam * .5)
+            W_ = np.tile(np.float32([.030, .034, .032]), (n, 1)) * (.8 + .5 * F(40, 3, 3.) + .25 * np.sin(y * 3000))[:, None]; W_ = mx(W_, (.060, .078, .034), sstep(.44, .66, F(16, 4, 11.)) * .6)
+            B_ = np.tile(np.float32([.470, .450, .385]), (n, 1)) * (.62 + .62 * F(150, 3, 2.))[:, None]; B_ = mx(B_, (.155, .170, .110), sstep(.44, .68, F(34, 3, 9.)) * .6); B_ = mx(B_, (.030, .028, .024), sstep(.0, -.45, cav) * .92)
+            M_ = np.tile(np.float32([.018, .022, .038]), (n, 1)) * (.6 + .9 * F(120, 3, 2.))[:, None]; M_ = mx(M_, (.145, .115, .095), sstep(.60, .78, F(60, 3, 6.)) * .6); K_ = np.tile(np.float32([.082, .078, .020]), (n, 1)) * (.5 + .95 * F(55, 3, 2.))[:, None]; K_ = mx(K_, (.030, .040, .014), sstep(.45, .68, F(22, 3, 9.)) * .8); K_ = mx(K_, (.17, .12, .035), sstep(.2, .6, cav) * .5)
+            c = np.select([(who == i)[:, None] for i in range(5)], [V_, W_, B_, M_, K_]); ro = np.select([who == i for i in range(5)], [.62 - .26 * slime, np.full(n, .58), .74 + .15 * F(60, 2, 3.), .18 + .25 * F(80, 2, 5.), .16 + .20 * F(50, 2, 4.)]); re = np.select([who == 0, who == 1], [.00014 * wv + .0006 * (F(36, 3, 13.) - .5) - .0006 * foam, .00016 * np.sin(y * 3000)], .0003 * (F(190, 2, 3.) - .5))
+            return c.astype(np.float32), ro.astype(np.float32), re.astype(np.float32)
         if KIND != 'riot': return np.zeros((n, 3), np.float32), np.ones(n, np.float32), np.zeros(n, np.float32)
         m = lambda a, b, t: a + (np.asarray(b, np.float32) - a) * np.clip(t, 0, 1)[:, None]; hard = np.clip(sstep(1.60, 1.63, y) + sstep(.60, .56, y), 0, 1); wv = np.sin(x * 2600) * np.sin(y * 2600) * .5 + .5
         c = np.tile(np.float32([.017, .018, .021]), (n, 1)) * (.7 + .6 * F(30, 3, 2.))[:, None]; c = m(c, (.105, .105, .108), sstep(.10, .55, cav) * sstep(.42, .62, F(40, 3, 7.)) * .8); scr = sstep(.955, .99, ridge(x * .7, y * 2.1, z, 60, 9., 2)) * sstep(.5, .62, F(9, 2, 5.)); c = m(c, (.13, .13, .13), scr * hard * .7)
@@ -203,8 +218,14 @@ class Head:
         c = mix(c, (.075, .060, .045), sstep(-.05, -.45, cav) * .75); wr = ridge(x * .55, y * 1.9, z * .8, 88, 2., 2); wr2 = ridge(x, y * 1.2, z, 210, 5., 2); pore = n3(x * 1500, y * 1500, z * 1500)
         rel = -.00028 * sstep(.80, 1., wr) * (.3 + F(17, 2, 5.)) - .00016 * sstep(.80, .99, wr2) - .00012 * sstep(.62, .85, pore) + .00045 * vein + .0007 * (mid - .5) + .0004 * sstep(.66, .74, F(120, 2, 21.)); rough = .50 + .22 * (fine - .5) + .10 * mid
         c *= (1 - .20 * sstep(.86, .99, wr) - .22 * sstep(.62, .85, pore))[:, None]
+        if SEAWORN:        # bleached by weeks of water: tallow and grey-green, marbled with black veins, slime in the folds
+            c = np.tile(np.float32([.335, .350, .290]), (n, 1)) * (.66 + .55 * mid)[:, None]; c = mix(c, (.155, .205, .165), sstep(.42, .64, big) * .80); c = mix(c, (.190, .150, .185), sstep(.50, .68, F(12, 4, 40.)) * .65); c = mix(c, (.075, .100, .050), sstep(.52, .70, F(19, 4, 70.)) * .70)
+            marb = sstep(.915, .985, ridge(x + .010 * F(40, 2, 9.), y * .85, z + .008 * F(40, 2, 29.), 15, 17., 3)) * sstep(.38, .58, F(7, 2, 33.)); fork = sstep(.93, .99, ridge(x, y, z, 37, 27., 2)) * sstep(.40, .60, F(7, 2, 33.)); mv = np.maximum(marb, .7 * fork); c = mix(c, (.055, .070, .075), mv * .80)
+            c = mix(c, (.34, .27, .235), sstep(.014, .000, wo) * .8); c = mix(c, (.085, .070, .085), sock * .85); c = mix(c, (.120, .095, .105), lip * .8); c = mix(c, (.045, .060, .030), sstep(-.03, -.40, cav) * .80); c = mix(c, (.052, .070, .034), sstep(.55, .10, y) * sstep(.40, .62, F(16, 4, 12.)) * .7)
+            rel = rel + .00040 * mv; rough = .30 + .20 * (fine - .5) + .10 * mid
         # flesh: wet, stringy, darker the deeper it lies
         k = lay == 1; fib = np.sin((x + z * .5) * 2300 + 5 * F(45, 2)) * .5 + .5; fc = np.tile(np.float32([.170, .022, .017]), (n, 1)) * (.40 + .9 * F(70, 3, 5.))[:, None]; fc = mix(fc, (.36, .15, .085), fib * sstep(.45, .7, F(50, 3, 14.)) * .55); fc = mix(fc, (.42, .33, .16), sstep(.60, .74, F(85, 3, 50.)) * .7); fc = mix(fc, (.045, .006, .005), sstep(.45, .68, F(30, 3, 90.)) * .8)
+        if SEAWORN: fc = mix(fc, np.stack([.300 + .10 * fib, .205 + .06 * fib, .175 + .05 * fib], 1) * (.45 + .8 * F(70, 3, 5.))[:, None], np.full(n, .74))          # the sea has washed the blood out of it
         inside = sstep(.0, -.004, mo); fc = mix(fc, np.stack([.16 + .06 * mid, .035 + .02 * mid, .040 + .02 * mid], 1), inside * .7); nz = (1. if FC['nose'] else 0.) * sstep(.032, .016, np.sqrt((x - .003) ** 2 + (y - 1.660) ** 2 + (z - .100) ** 2)); fc = mix(fc, (.022, .010, .008), nz * .95)
         # bone: old ivory, stained in every crack; teeth: brown at the gum, worn at the edge
         bc = np.tile(np.float32([.420, .345, .215]), (n, 1)) * (.65 + .6 * mid)[:, None]; crack = sstep(.90, .985, ridge(x, y, z, 26, 4., 3)); bc = mix(bc, (.055, .018, .010), np.clip(crack + sstep(.52, .70, F(34, 4, 66.)) * .75, 0, 1)); bc = mix(bc, (.16, .07, .035), sstep(.42, .62, F(48, 3, 23.)) * .7); bc = mix(bc, (.10, .010, .007), sstep(-.011, -.001, np.maximum(wo, de)) * .75)
@@ -212,7 +233,7 @@ class Head:
         # the eye: a clouded ball with one hard black point in it
         side = np.where(x > 0, 1, -1) if len(EYES) > 1 else np.sign(EYES[0][0]); d = (P - EYE * np.stack([side * np.ones(n), np.ones(n), np.ones(n)], 1)) / ER; g = np.stack([-.16 * side * np.ones(n), np.full(n, -.05), np.ones(n)], 1); g /= np.linalg.norm(g, axis=1, keepdims=True); ca = (d * g).sum(1); ec = np.tile(np.float32([.30, .235, .130]), (n, 1)) * (.7 + .6 * F(120, 2, 4.))[:, None]; ev = sstep(.86, .98, ridge(x, y, z, 130, 3., 3)); ec = mix(ec, (.22, .020, .012), ev * sstep(.95, .72, ca) * .9); ec = mix(ec, (.15, .025, .016), sstep(.86, .50, ca) * .85)
         ec = mix(ec, np.stack([.23 + .10 * F(300, 2, 5.), .25 + .10 * F(300, 2, 5.), .20 + .08 * F(300, 2, 5.)], 1), sstep(.845, .885, ca) * .95); ec = mix(ec, (.035, .035, .028), bump(ca, .868, .016) * .85); ec = mix(ec, (.012, .012, .011), sstep(.968, .982, ca) * .88)
-        for i, (cc, ro, re) in enumerate(((None, None, None), (fc, .22 + .22 * F(150, 2, 3.), .0005 * (F(260, 2, 9.) - .5)), (bc, .48 + .2 * mid, .0004 * (F(300, 2, 9.) - .5) - .0005 * crack), (tc, .24 + .2 * F(200, 2), .00015 * (F(500, 2, 9.) - .5)), (ec, np.full(n, .05), np.zeros(n)), s.kit(P, x, y, z, F, cav))):
+        for i, (cc, ro, re) in enumerate(((None, None, None), (fc, .22 + .22 * F(150, 2, 3.), .0005 * (F(260, 2, 9.) - .5)), (bc, .48 + .2 * mid, .0004 * (F(300, 2, 9.) - .5) - .0005 * crack), (tc, .24 + .2 * F(200, 2), .00015 * (F(500, 2, 9.) - .5)), (ec, np.full(n, .05), np.zeros(n)), s.kit(P, x, y, z, F, cav) if not SEAWORN else s.kit_only(P, lay == 5, cav))):
             if i: m = lay == i; c[m] = cc[m]; rough = np.where(m, ro, rough); rel = np.where(m, re, rel)
         if WHITE: k_ = lay == 4; c[k_] = c[k_] * .35 + np.float32([.36, .38, .36]) * .75
         c, rough, rel = s.extra(P, lay, c, rough, rel, F, ao, cav)
@@ -224,6 +245,7 @@ class Head:
                 g = np.random.RandomState(int(abs(cx) * 9e4 + y0 * 1e3) + i).rand(4); du = np.abs(u - (g[0] * 2 - 1) * ww); bot = y0 - ln * (.15 + 1.1 * g[1] ** 1.5); wd = .010 + .034 * g[2] ** 2; tail = sstep(bot, bot + .05, y); run = np.maximum(run, sstep(wd * (.55 + .6 * tail), wd * .25 * (.5 + tail), du) * sstep(bot - .002, bot + .008, y) * sstep(y0 + .012, y0 - .004, y))
         dry = (1. if FC['nose'] else 0.) * sstep(.026, .012, np.sqrt((x - .003) ** 2 + (y - 1.660) ** 2 + (z - .104) ** 2)); near = near * (1 - .85 * dry); run = run * (1 - .8 * dry)
         bl = np.clip(np.maximum(near, run) * (lay != 4) * np.where(lay == 3, .35, 1) * np.where(lay == 2, .55, 1), 0, 1); fresh = sstep(.40, .60, F(28, 3, 60.)); bcol = mix(np.tile(np.float32([.040, .012, .007]), (n, 1)), (.085, .0045, .0035), fresh)
+        if SEAWORN: bl = bl * .30 * (lay != 5); bcol = bcol * .6
         c = c + (bcol - c) * (bl * .93)[:, None]; rough = rough + (np.where(fresh > .5, .16, .55) - rough) * bl; rel = rel + .00025 * bl
         gul = sstep(-.005, -.020, mo) * (lay != 3); c = c * (1 - .82 * gul)[:, None]; rough = np.maximum(rough, .62 * gul)          # the throat is black, not glossy
         c *= (.30 + .70 * ao ** 1.3)[:, None]
